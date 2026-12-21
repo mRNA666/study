@@ -60,7 +60,7 @@ public:
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Economy")
 	int32 FenceFavor = AstudyGameState::StartingFenceFavor;
 
-	/** 欠黑社会的钱（含已滚入的利息），下一天利率等规则随后续迭代接入 */
+	/** 欠黑社会的钱（含已滚入的利息）：每天 BeginNewDayOnServer 滚 10%；M2 借还入口尚未迁入 */
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Economy")
 	float LoanBalance = 0.f;
 
@@ -82,9 +82,36 @@ public:
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Daily")
 	int32 RightsBoughtToday = 0;
 
-	/** 今天已经下了几注（后续规则 1~3 注） */
+	/** 今天已经成功结算了几注（每天上限 3，至少 1 注才可准备） */
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Daily")
 	int32 RouletteBetsToday = 0;
+
+	/**
+	 * 今天是否已经满足强制注门槛。
+	 * 实际完成过一注，或当天没有现金（现金为 0 无法下注）时由服务器置 true；换天清零。
+	 * 不直接用 RouletteBetsToday>0 代替，因为“0 现金自动完成”也必须算完成。
+	 */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Daily")
+	bool bMandatoryBetDone = false;
+
+	/** 本日最近一次轮盘请求的结果（只用于 HUD/日志，不参与结算判定；每次换天清掉）。 */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Roulette")
+	bool bHasRouletteResult = false;
+
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Roulette")
+	int32 LastRouletteBetAmount = 0;
+
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Roulette")
+	EStudyRouletteColor LastRouletteBetColor = EStudyRouletteColor::Red;
+
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Roulette")
+	int32 LastRouletteNumber = -1;
+
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Roulette")
+	EStudyRouletteColor LastRouletteResultColor = EStudyRouletteColor::Green;
+
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Roulette")
+	int32 LastRoulettePayout = 0;
 
 	/** 本次下矿还剩多少真实秒（<=0 表示当前没有开采会话） */
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Daily")
@@ -114,6 +141,10 @@ public:
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|State")
 	bool bAlive = true;
 
+	/** 今天是否已满足强制注门槛（一注已结算，或现金为 0）。 */
+	UFUNCTION(BlueprintPure, Category = "Player|State")
+	bool HasCompletedMandatoryBet() const { return bMandatoryBetDone || Cash <= 0; }
+
 	UFUNCTION(BlueprintPure, Category = "Player|State")
 	bool IsReady() const { return bReady; }
 
@@ -134,8 +165,15 @@ public:
 	/** 只在服务器调用：新的一局开始时，把这名真人的状态重置为初始值。 */
 	void InitializeForMatch(int32 InSlot);
 
-	/** 只在服务器调用：新的一天开始，清准备状态与当日次数，跨天资产保留。 */
+	/** 只在服务器调用：新的一天开始，滚欠款利息、清准备/当日次数与轮盘结果，跨天资产保留。 */
 	void BeginNewDayOnServer();
+
+	/** 只在服务器调用：现金为 0 时把强制注标记为已完成（当天一直有效）。 */
+	void RefreshMandatoryBetDoneOnServer();
+
+	/** 只在服务器调用：记录这一笔已经由服务器结算的轮盘结果。 */
+	void RecordRouletteResultOnServer(int32 BetAmount, EStudyRouletteColor BetColor, int32 Number,
+		EStudyRouletteColor ResultColor, int32 Payout);
 
 	/** 只在服务器调用：设置准备状态。业务校验在 GameMode::HandleReadyRequest。 */
 	void SetReadyOnServer(bool bInReady);

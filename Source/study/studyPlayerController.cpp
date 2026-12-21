@@ -146,6 +146,15 @@ void AstudyPlayerController::RequestSellAllGold()
 	ServerRequestSellAllGold();
 }
 
+void AstudyPlayerController::RequestRouletteBet(int32 BetAmount, EStudyRouletteColor Color)
+{
+	UE_LOG(LogTemp, Log, TEXT("[M2Roulette] RequestRouletteBet：本地请求押 %s %d 币 | NetMode=%d | IsLocal=%d"),
+		StudyRouletteColorName(Color), BetAmount, static_cast<int32>(GetNetMode()), IsLocalController() ? 1 : 0);
+
+	// 客户端只发请求；金额范围、次数、是否收工、随机结果与到账全部在服务器判定。
+	ServerRequestRouletteBet(BetAmount, Color);
+}
+
 void AstudyPlayerController::ServerRequestUnload_Implementation()
 {
 	if (AstudyMultiplayerGameMode* GM = GetWorld() ? Cast<AstudyMultiplayerGameMode>(GetWorld()->GetAuthGameMode()) : nullptr)
@@ -159,6 +168,14 @@ void AstudyPlayerController::ServerRequestSellAllGold_Implementation()
 	if (AstudyMultiplayerGameMode* GM = GetWorld() ? Cast<AstudyMultiplayerGameMode>(GetWorld()->GetAuthGameMode()) : nullptr)
 	{
 		GM->HandleSellAllGoldRequest(this);
+	}
+}
+
+void AstudyPlayerController::ServerRequestRouletteBet_Implementation(int32 BetAmount, EStudyRouletteColor Color)
+{
+	if (AstudyMultiplayerGameMode* GM = GetWorld() ? Cast<AstudyMultiplayerGameMode>(GetWorld()->GetAuthGameMode()) : nullptr)
+	{
+		GM->HandleRouletteBetRequest(this, BetAmount, Color);
 	}
 }
 
@@ -357,12 +374,13 @@ void AstudyPlayerController::LogM2ClientSnapshot(const FString& Label) const
 		}
 
 		UE_LOG(LogTemp, Log,
-			TEXT("[M2][%s] Client：slot=%d name=%s cash=%d gold=%.1f stash=%.2f bag=%d favor=%d loan=%.1f rights=%d bets=%d rejected=%d ready=%d alive=%d trips=%d profit=%d zone=%s mineTime=%.1f stop=%.1f"),
+			TEXT("[M2][%s] Client：slot=%d name=%s cash=%d gold=%.1f stash=%.2f carry=%.1f/%.1f bag=%d favor=%d loan=%.1f rights=%d bets=%d betDone=%d rejected=%d ready=%d alive=%d trips=%d profit=%d zone=%s mineTime=%.1f stop=%.1f lastRoulette=%d:%d:%d/%d"),
 			*Label, Slot, *PS->GetPlayerName(), PS->Cash, PS->GoldGrams, PS->StashedGoldGrams,
-			PS->HandicraftBag.Num(), PS->FenceFavor, PS->LoanBalance,
-			PS->RightsBoughtToday, PS->RouletteBetsToday, PS->bBuyerRejectedToday ? 1 : 0,
+			PS->CarriedWeightKg, PS->CarriedGoldGrams, PS->HandicraftBag.Num(), PS->FenceFavor, PS->LoanBalance,
+			PS->RightsBoughtToday, PS->RouletteBetsToday, PS->bMandatoryBetDone ? 1 : 0, PS->bBuyerRejectedToday ? 1 : 0,
 			PS->IsReady() ? 1 : 0, PS->IsAlive() ? 1 : 0, PS->MyTrips, PS->RouletteProfit,
-			PS->IsInMine() ? TEXT("Mine") : TEXT("Camp"), PS->MineTimeLeft, PS->MineStopClockMinutes);
+			PS->IsInMine() ? TEXT("Mine") : TEXT("Camp"), PS->MineTimeLeft, PS->MineStopClockMinutes,
+			PS->bHasRouletteResult ? 1 : 0, PS->LastRouletteNumber, PS->LastRouletteBetAmount, PS->LastRoulettePayout);
 	}
 }
 
@@ -407,9 +425,20 @@ bool AstudyPlayerController::ValidateM2ClientSnapshot(int32 Phase) const
 		Expect(GS->GetClockMinutes() < AstudyGameState::DayStartMinutes + 40.f, TEXT("换天后时钟没有回到 08:00 附近"));
 	}
 
-	Expect(FMath::IsNearlyEqual(GS->BlackMarketDailyRate, 0.65f, 0.0001f), TEXT("共享 BlackMarketDailyRate 初始值不符"));
+	Expect(GS->BlackMarketDailyRate >= AstudyGameState::BlackMarketDailyRateMin - 0.0001f
+		&& GS->BlackMarketDailyRate <= AstudyGameState::BlackMarketDailyRateMax + 0.0001f,
+		TEXT("共享 BlackMarketDailyRate 不在 0.55~0.75 随机区间"));
 	Expect(FMath::IsNearlyEqual(GS->BlackMarketMultiplier, 1.f, 0.0001f), TEXT("共享 BlackMarketMultiplier 初始值不符"));
-	Expect(FMath::IsNearlyEqual(GS->FenceStrictness, 0.f, 0.0001f), TEXT("共享 FenceStrictness 初始值不符"));
+	if (Phase == 3)
+	{
+		Expect(GS->FenceStrictness >= AstudyGameState::FenceStrictnessMin - 0.0001f
+			&& GS->FenceStrictness <= AstudyGameState::FenceStrictnessMax + 0.0001f,
+			TEXT("第 2 天 FenceStrictness 不在 0.05~1 随机区间"));
+	}
+	else
+	{
+		Expect(FMath::IsNearlyEqual(GS->FenceStrictness, 0.f, 0.0001f), TEXT("第 1 天 FenceStrictness 应为 0"));
+	}
 	Expect(FMath::IsNearlyEqual(GS->BuyerQuotaGrams, 2000.f, 0.0001f), TEXT("共享 BuyerQuotaGrams 初始值不符"));
 	Expect(GS->ShelfDay == 0 && GS->Shelf.Num() == 0, TEXT("共享 Shelf 应为空且 ShelfDay=0"));
 
@@ -474,7 +503,9 @@ bool AstudyPlayerController::ValidateM2ClientSnapshot(int32 Phase) const
 			Expect(PS->Cash == 3456, TEXT("slot1 的 Cash 没有正确复制/跨天保留"));
 			Expect(FMath::IsNearlyEqual(PS->GoldGrams, 12.5f, 0.001f), TEXT("slot1 的 GoldGrams 没有正确复制/跨天保留"));
 			Expect(FMath::IsNearlyEqual(PS->StashedGoldGrams, 3.25f, 0.001f), TEXT("slot1 的 StashedGoldGrams 没有正确复制/跨天保留"));
-			Expect(FMath::IsNearlyEqual(PS->LoanBalance, 1000.f, 0.001f), TEXT("slot1 的 LoanBalance 没有正确复制/跨天保留"));
+			// 旧冒烟在 slot1 种下 1000 欠款：第 1 天复制 1000，换天时按 v4.0 滚 10% 利息为 1100。
+			Expect(FMath::IsNearlyEqual(PS->LoanBalance, (Phase == 3) ? 1100.f : 1000.f, 0.01f),
+				TEXT("slot1 的 LoanBalance 没有正确复制/换天滚息"));
 			Expect(PS->FenceFavor == 48, TEXT("slot1 的 FenceFavor 没有正确复制/跨天保留"));
 			Expect(PS->MyTrips == 2 && PS->RouletteProfit == -125, TEXT("slot1 的赛季统计没有正确复制/跨天保留"));
 			Expect(PS->HandicraftBag.Num() == 1, TEXT("slot1 的工艺品背包数量不是 1"));
@@ -948,5 +979,192 @@ void AstudyPlayerController::ClientM2DigSmokeSellAllGold_Implementation()
 {
 #if !UE_BUILD_SHIPPING
 	RequestSellAllGold();
+#endif
+}
+
+bool AstudyPlayerController::ValidateM2DailySnapshot(int32 Phase) const
+{
+#if !UE_BUILD_SHIPPING
+	const UWorld* World = GetWorld();
+	const AstudyGameState* GS = World ? World->GetGameState<AstudyGameState>() : nullptr;
+	const AstudyMultiplayerPlayerState* LocalPS = GetPlayerState<AstudyMultiplayerPlayerState>();
+	FString Failure;
+	auto Expect = [&Failure](bool bCondition, const TCHAR* What)
+	{
+		if (!bCondition && Failure.IsEmpty())
+		{
+			Failure = What;
+		}
+	};
+
+	Expect(GS != nullptr, TEXT("GameState 不存在"));
+	Expect(LocalPS != nullptr, TEXT("本地 PlayerState 不存在"));
+	Expect(Phase == 1 || Phase == 2, TEXT("未知的 M2DailySmoke 阶段"));
+	if (!GS || !LocalPS || (Phase != 1 && Phase != 2))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[M2DailySmoke] Client 校验失败 Phase=%d：%s"), Phase, *Failure);
+		return false;
+	}
+
+	Expect(GS->GetPhase() == EGamePhase::InProgress, TEXT("Phase 不是 InProgress"));
+	Expect(GS->PlayerArray.Num() == AstudyGameState::MaxPlayers, TEXT("客户端看到的 PlayerArray 不是 4 人"));
+	Expect(GS->GetReadyPlayerCount() == 0, TEXT("共享 ReadyPlayerCount 应为 0"));
+	Expect(GS->BlackMarketDailyRate >= AstudyGameState::BlackMarketDailyRateMin - 0.0001f
+		&& GS->BlackMarketDailyRate <= AstudyGameState::BlackMarketDailyRateMax + 0.0001f,
+		TEXT("黑市日价不在 0.55~0.75 区间"));
+	Expect(FMath::IsNearlyEqual(GS->BlackMarketMultiplier, 1.f, 0.0001f), TEXT("市场乘数应为 1"));
+	Expect(GS->ShelfDay == 0 && GS->Shelf.Num() == 0, TEXT("货架未迁入，仍应为空"));
+
+	const AstudyMultiplayerPlayerState* BySlot[AstudyGameState::MaxPlayers] = { nullptr, nullptr, nullptr, nullptr };
+	for (APlayerState* Candidate : GS->PlayerArray)
+	{
+		const AstudyMultiplayerPlayerState* StudyPS = Cast<AstudyMultiplayerPlayerState>(Candidate);
+		Expect(StudyPS != nullptr, TEXT("PlayerArray 里有非 AstudyMultiplayerPlayerState"));
+		if (!StudyPS)
+		{
+			continue;
+		}
+		const int32 Slot = StudyPS->GetSlotIndex();
+		Expect(Slot >= 0 && Slot < AstudyGameState::MaxPlayers && BySlot[Slot] == nullptr,
+			TEXT("SlotIndex 不是唯一的 0-3"));
+		if (Slot >= 0 && Slot < AstudyGameState::MaxPlayers && BySlot[Slot] == nullptr)
+		{
+			BySlot[Slot] = StudyPS;
+		}
+	}
+	for (int32 Slot = 0; Slot < AstudyGameState::MaxPlayers; ++Slot)
+	{
+		Expect(BySlot[Slot] != nullptr, TEXT("缺少某个座位的 PlayerState"));
+	}
+	const AstudyMultiplayerPlayerState* S0 = BySlot[0];
+	const AstudyMultiplayerPlayerState* S1 = BySlot[1];
+	const AstudyMultiplayerPlayerState* S2 = BySlot[2];
+	const AstudyMultiplayerPlayerState* S3 = BySlot[3];
+	if (!S0 || !S1 || !S2 || !S3)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[M2DailySmoke] Client 校验失败 Phase=%d：%s"), Phase, *Failure);
+		return false;
+	}
+
+	if (Phase == 1)
+	{
+		// 第一注通过客户端 RPC 完成后的复制状态：slot0 已中 2 倍；slot1 已下矿并携带 25g。
+		Expect(GS->GetDayIndex() == 1, TEXT("首注阶段应为第 1 天"));
+		Expect(GS->GetClockMinutes() < AstudyGameState::DayEndMinutes - 0.01f, TEXT("首注阶段尚未到 20:00"));
+		Expect(FMath::IsNearlyEqual(GS->FenceStrictness, 0.f, 0.0001f), TEXT("第 1 天严格度应为 0"));
+		Expect(FMath::IsNearlyEqual(GS->BuyerQuotaGrams, 2000.f, 0.01f), TEXT("首注阶段买家额度应仍为 2000"));
+
+		Expect(S0->Cash == 4500, TEXT("[首注] slot0 Cash 应为 4500"));
+		Expect(S0->RouletteBetsToday == 1, TEXT("[首注] slot0 RouletteBetsToday 应为 1"));
+		Expect(S0->bMandatoryBetDone, TEXT("[首注] slot0 强制注应已完成"));
+		Expect(S0->RouletteProfit == 500, TEXT("[首注] slot0 RouletteProfit 应为 +500"));
+		Expect(S0->bHasRouletteResult && S0->LastRouletteNumber == 1, TEXT("[首注] slot0 最近结果应为 1 号"));
+		Expect(S0->LastRouletteBetAmount == 500 && S0->LastRouletteBetColor == EStudyRouletteColor::Red,
+			TEXT("[首注] slot0 最近下注应为 红 500"));
+		Expect(S0->LastRouletteResultColor == EStudyRouletteColor::Red && S0->LastRoulettePayout == 1000,
+			TEXT("[首注] slot0 最近结果应为红/返还 1000"));
+		Expect(!S0->IsInMine() && !S0->IsReady() && S0->RightsBoughtToday == 0, TEXT("[首注] slot0 应在营地、未准备、开采 0 次"));
+
+		Expect(S1->Cash == 2000 && S1->IsInMine(), TEXT("[首注] slot1 应已下矿且现金 2000"));
+		Expect(S1->RightsBoughtToday == 1 && S1->MyTrips == 1, TEXT("[首注] slot1 开采次数/总下矿应为 1"));
+		Expect(FMath::IsNearlyEqual(S1->CarriedWeightKg, 5.f, 0.01f)
+			&& FMath::IsNearlyEqual(S1->CarriedGoldGrams, 25.f, 0.01f),
+			TEXT("[首注] slot1 背负/含金 5kg/25g 未正确复制"));
+		Expect(S1->GoldGrams == 0.f && S1->StashedGoldGrams == 0.f, TEXT("[首注] slot1 不应已有库存/暂存黄金"));
+		Expect(S1->RouletteBetsToday == 0 && !S1->bMandatoryBetDone, TEXT("[首注] slot1 不应已完成强制注"));
+
+		Expect(S2->Cash == 4000 && S2->RouletteBetsToday == 0 && !S2->bMandatoryBetDone,
+			TEXT("[首注] slot2 初始资产/强制注不符"));
+		Expect(S3->Cash == 4000 && S3->RouletteBetsToday == 0 && !S3->bMandatoryBetDone,
+			TEXT("[首注] slot3 初始资产/强制注不符"));
+	}
+	else
+	{
+		// 换天后的复制状态：市场重置、贷款滚息、金重/现金/盈亏保留、当日次数与轮盘结果清零。
+		Expect(GS->GetDayIndex() == 2, TEXT("[次日] 应为第 2 天"));
+		Expect(GS->GetClockMinutes() >= AstudyGameState::DayStartMinutes
+			&& GS->GetClockMinutes() < AstudyGameState::DayStartMinutes + 45.f,
+			TEXT("[次日] 时钟没有回到 08:00 附近"));
+		Expect(GS->FenceStrictness >= AstudyGameState::FenceStrictnessMin - 0.0001f
+			&& GS->FenceStrictness <= AstudyGameState::FenceStrictnessMax + 0.0001f,
+			TEXT("[次日] 第 2 天严格度不在 0.05~1"));
+		Expect(FMath::IsNearlyEqual(GS->BuyerQuotaGrams, 300.f, 0.01f), TEXT("[次日] 买家额度应补到 300"));
+
+		Expect(S0->Cash == 4500 && FMath::IsNearlyEqual(S0->GoldGrams, 2.f, 0.001f), TEXT("[次日] slot0 现金/库存未保留"));
+		Expect(S0->RouletteProfit == 500 && FMath::IsNearlyEqual(S0->LoanBalance, 1100.f, 0.01f),
+			TEXT("[次日] slot0 盈亏/滚息后贷款不符"));
+		Expect(S0->RouletteBetsToday == 0 && S0->RightsBoughtToday == 0 && !S0->bMandatoryBetDone && !S0->bBuyerRejectedToday,
+			TEXT("[次日] slot0 当日次数/强制注/买家拒绝标记未重置"));
+		Expect(!S0->bHasRouletteResult && S0->LastRouletteNumber == -1 && S0->LastRouletteBetAmount == 0
+			&& S0->LastRoulettePayout == 0, TEXT("[次日] slot0 轮盘结果字段未清空"));
+
+		Expect(S1->Cash == 0 && FMath::IsNearlyEqual(S1->GoldGrams, 25.f, 0.001f), TEXT("[次日] slot1 晚归后现金/入库黄金不符"));
+		Expect(S1->StashedGoldGrams == 0.f && S1->CarriedWeightKg == 0.f && S1->CarriedGoldGrams == 0.f,
+			TEXT("[次日] slot1 暂存/背负未清空"));
+		Expect(!S1->IsInMine() && S1->RightsBoughtToday == 0 && S1->RouletteBetsToday == 0,
+			TEXT("[次日] slot1 应回到营地且当日次数清零"));
+		Expect(S1->bMandatoryBetDone && S1->MyTrips == 1, TEXT("[次日] slot1 应因现金为 0 自动完成强制注，且下矿总数保留"));
+
+		Expect(S2->Cash == 21500 && S2->RouletteProfit == 17500, TEXT("[次日] slot2 现金/盈亏不符"));
+		Expect(S2->RouletteBetsToday == 0 && !S2->bMandatoryBetDone, TEXT("[次日] slot2 当日下注清零但强制注不应沿用"));
+		Expect(S3->Cash == 0 && S3->RouletteProfit == -300, TEXT("[次日] slot3 现金/盈亏不符"));
+		Expect(S3->RouletteBetsToday == 0 && S3->bMandatoryBetDone, TEXT("[次日] slot3 现金为 0 应自动完成新一天强制注"));
+	}
+
+	if (!Failure.IsEmpty())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[M2DailySmoke] Client 校验失败 Phase=%d：%s"), Phase, *Failure);
+		return false;
+	}
+
+	UE_LOG(LogTemp, Log, TEXT("[M2DailySmoke] Client 校验通过 Phase=%d（本地 slot=%d）"), Phase, LocalPS->GetSlotIndex());
+	return true;
+#else
+	return false;
+#endif
+}
+
+void AstudyPlayerController::ClientM2DailySmokeBet_Implementation(int32 BetAmount, EStudyRouletteColor Color)
+{
+#if !UE_BUILD_SHIPPING
+	UE_LOG(LogTemp, Log, TEXT("[M2DailySmoke] 客户端收到测试请求：RequestRouletteBet(%s, %d)"),
+		StudyRouletteColorName(Color), BetAmount);
+	RequestRouletteBet(BetAmount, Color);
+#endif
+}
+
+void AstudyPlayerController::ClientM2DailySmokeReady_Implementation(bool bWantsReady)
+{
+#if !UE_BUILD_SHIPPING
+	UE_LOG(LogTemp, Log, TEXT("[M2DailySmoke] 客户端收到测试请求：RequestSetReady(%d)"), bWantsReady ? 1 : 0);
+	RequestSetReady(bWantsReady);
+#endif
+}
+
+void AstudyPlayerController::ClientM2DailySmokeReport_Implementation(int32 Phase)
+{
+#if !UE_BUILD_SHIPPING
+	if (!GetPlayerState<AstudyMultiplayerPlayerState>() || !GetWorld() || !GetWorld()->GetGameState<AstudyGameState>())
+	{
+		FTimerHandle RetryHandle;
+		GetWorldTimerManager().SetTimer(RetryHandle, FTimerDelegate::CreateWeakLambda(this, [this, Phase]()
+		{
+			ClientM2DailySmokeReport(Phase);
+		}), 0.5f, false);
+		return;
+	}
+	LogM2ClientSnapshot(FString::Printf(TEXT("DailyReportPhase%d"), Phase));
+	const bool bSnapshotOk = ValidateM2DailySnapshot(Phase);
+	ServerM2DailySmokeAck(Phase, bSnapshotOk);
+#endif
+}
+
+void AstudyPlayerController::ServerM2DailySmokeAck_Implementation(int32 Phase, bool bSnapshotOk)
+{
+#if !UE_BUILD_SHIPPING
+	if (AstudyMultiplayerGameMode* GM = GetWorld() ? Cast<AstudyMultiplayerGameMode>(GetWorld()->GetAuthGameMode()) : nullptr)
+	{
+		GM->HandleM2DailySmokeAck(this, Phase, bSnapshotOk);
+	}
 #endif
 }

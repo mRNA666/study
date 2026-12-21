@@ -16,14 +16,15 @@ class ADropItem;
  *   - 使用 AstudyGameState 保存共享状态，在 InitGameState 里初始化整局；
  *   - 服务器推进共享时钟（8:00 -> 20:00，1 真实秒 = 1 游戏分钟）；
  *   - 接收客户端的“准备/取消准备”请求，以连接对应的 PlayerState 为准写状态；
- *   - 四名真人全部准备 -> 服务器清当日状态并换到下一天 08:00。
+ *   - 四名真人完成每日强制注并全部准备 -> 服务器清当日状态并换到下一天 08:00。
  *
  * M2 共享世界阶段再增加：
  *   - 一个关卡内同时有营地与矿洞（SharedWorld.umap），进出矿只传送单个玩家；
  *   - 服务器按 PlayerState 维护每人独立的 180 秒开采会话、次数/扣费与回营地。
  *
  * 单机版仍走原来的 BP_FirstPersonGameMode / studyGameMode，不走本类。
- * 矿块破坏/掉落/拾取的服务器权威尚未迁移，市场、下注、终局也仍是后续步骤。
+ * 已接入每日闭环：20:00 晚归费/自动入库、黑市日价重掷、轮盘强制注、第 12 天操作锁定。
+ * 其余市场（正规买家/工艺品/贷款借还）、银行转账与终局投票仍是后续步骤。
  */
 UCLASS()
 class STUDY_API AstudyMultiplayerGameMode : public AGameModeBase
@@ -57,6 +58,9 @@ public:
 	/** 服务器权威入口：在营地把库存黄金全部卖给黑市，按当前行情计价并入账。 */
 	bool HandleSellAllGoldRequest(APlayerController* Requester);
 
+	/** 服务器权威入口：在营地下注一次轮盘（金额与颜色只来自请求，结果由服务器随机并结算）。 */
+	bool HandleRouletteBetRequest(APlayerController* Requester, int32 BetAmount, EStudyRouletteColor Color);
+
 	/** 仅 -M2StateSmoke 冒烟测试用：汇总客户端回传的快照校验结果。 */
 	void HandleM2SmokeAck(APlayerController* Requester, int32 Phase, bool bSnapshotOk);
 
@@ -65,6 +69,9 @@ public:
 
 	/** 仅 -M2DigSmoke 冒烟测试用：汇总客户端回传的洞/掉落/背负校验结果。 */
 	void HandleM2DigSmokeAck(APlayerController* Requester, int32 Phase, bool bSnapshotOk);
+
+	/** 仅 -M2DailySmoke 冒烟测试用：汇总客户端回传的每日闭环快照校验结果。 */
+	void HandleM2DailySmokeAck(APlayerController* Requester, int32 Phase, bool bSnapshotOk);
 
 protected:
 	virtual void InitGameState() override;
@@ -97,6 +104,9 @@ private:
 
 	/** 服务器把一名在矿洞的玩家送回营地并清除其开采会话。 */
 	void ReturnPlayerToCampOnServer(AstudyMultiplayerPlayerState* PS, const FString& Reason);
+
+	/** 20:00 仍在该玩家的矿洞会话里：收 2,000 晚归费，随身金进暂存/回营入仓库，再送回营地。 */
+	void HandleLateReturnOnServer(AstudyMultiplayerPlayerState* PS);
 
 	/** 仅 -M1NetSmoke：四人齐后由服务器推角色移动，验证移动复制。 */
 	float NetSmokeStartTime = -1.f;
@@ -165,4 +175,26 @@ private:
 	int32 M2DigSmokeCashBeforeSell = 0;
 	int32 M2DigSmokeFavorBeforeSell = 0;
 	float M2DigSmokeMultiplierBeforeSell = 1.f;
+
+	// ---------------- 仅 -M2DailySmoke 的每日重置/强制注/晚归/终局锁定开发测试 ----------------
+	void TickM2DailySmoke(double Now);
+	void SendM2DailySmokeReports(int32 Phase);
+	void SendM2DailySmokeBet(AstudyMultiplayerPlayerState* Target, int32 BetAmount, EStudyRouletteColor Color);
+	void SendM2DailySmokeReady(AstudyMultiplayerPlayerState* Target, bool bWantsReady);
+	void RunM2DailySmokeInitialScenario();
+	bool CheckM2DailySmokeDay2State() const;
+	bool AllDailySmokeAcksReceived(int32 Phase) const
+	{
+		return Phase >= 1 && Phase <= 2 && M2DailySmokeAckMask[Phase] == 0xF;
+	}
+
+	bool bM2DailySmokeStarted = false;
+	int32 M2DailySmokeStep = 0;
+	double M2DailySmokeNextActionTime = 0.0;
+	double M2DailySmokeDeadline = 0.0;
+	double M2DailySmokeSatisfiedAt = -1.0;
+	int32 M2DailySmokeAckMask[3] = { 0, 0, 0 };
+	bool M2DailySmokeAckOk[3] = { true, true, true };
+	int32 M2DailySmokeForcedNumber = -1;
+	float M2DailySmokeInitialRate = 0.f;
 };

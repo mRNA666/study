@@ -48,6 +48,13 @@ void AstudyMultiplayerPlayerState::InitializeForMatch(int32 InSlot)
 
 	RightsBoughtToday = 0;
 	RouletteBetsToday = 0;
+	bMandatoryBetDone = false;
+	bHasRouletteResult = false;
+	LastRouletteBetAmount = 0;
+	LastRouletteBetColor = EStudyRouletteColor::Red;
+	LastRouletteNumber = -1;
+	LastRouletteResultColor = EStudyRouletteColor::Green;
+	LastRoulettePayout = 0;
 	MineTimeLeft = 0.f;
 	MineStopClockMinutes = 0.f;
 	Zone = EStudyPlayerZone::Camp;
@@ -73,19 +80,36 @@ void AstudyMultiplayerPlayerState::BeginNewDayOnServer()
 
 	const bool bWasReady = bReady;
 	const bool bWasInMine = Zone != EStudyPlayerZone::Camp;
+	const float LoanBefore = LoanBalance;
+	float LoanInterest = 0.f;
+	if (LoanBalance >= 1.f)
+	{
+		LoanBalance *= (1.f + AstudyGameState::LoanDailyRate);
+		LoanInterest = LoanBalance - LoanBefore;
+	}
 	bReady = false;
 
-	// 只清当日状态。现金、金重、工艺品背包、好感、贷款、存活与赛季统计都不动。
+	// 只清当日状态。现金、金重、工艺品背包、好感、存活与赛季统计都不动；
+	// 欠款按 v4.0 规则每天先滚一次 10% 利息（本息一起滚入 LoanBalance）。
 	RightsBoughtToday = 0;
 	RouletteBetsToday = 0;
 	bBuyerRejectedToday = false;
+	bMandatoryBetDone = false;
+	bHasRouletteResult = false;
+	LastRouletteBetAmount = 0;
+	LastRouletteBetColor = EStudyRouletteColor::Red;
+	LastRouletteNumber = -1;
+	LastRouletteResultColor = EStudyRouletteColor::Green;
+	LastRoulettePayout = 0;
 	MineTimeLeft = 0.f;
 	MineStopClockMinutes = 0.f;
 	Zone = EStudyPlayerZone::Camp;
+	RefreshMandatoryBetDoneOnServer();
 
 	UE_LOG(LogTemp, Log,
-		TEXT("[M2] PlayerState NewDay：%s slot=%d ready=%d->0 rights=0 bets=0 mineTime=0 rejected=0 | 保留 cash=%d gold=%.1f bag=%d favor=%d loan=%.1f"),
-		*GetPlayerName(), SlotIndex, bWasReady ? 1 : 0, Cash, GoldGrams, HandicraftBag.Num(), FenceFavor, LoanBalance);
+		TEXT("[M2] PlayerState NewDay：%s slot=%d ready=%d->0 rights=0 bets=0 betDone=%d mineTime=0 rejected=0 | 保留 cash=%d gold=%.1f bag=%d favor=%d | 贷款 %.1f +利息%.1f -> %.1f"),
+		*GetPlayerName(), SlotIndex, bWasReady ? 1 : 0, bMandatoryBetDone ? 1 : 0, Cash, GoldGrams,
+		HandicraftBag.Num(), FenceFavor, LoanBefore, LoanInterest, LoanBalance);
 
 	if (bWasReady)
 	{
@@ -95,6 +119,35 @@ void AstudyMultiplayerPlayerState::BeginNewDayOnServer()
 	{
 		OnRep_Zone();
 	}
+}
+
+void AstudyMultiplayerPlayerState::RefreshMandatoryBetDoneOnServer()
+{
+	if (!HasAuthority() || bMandatoryBetDone || Cash > 0)
+	{
+		return;
+	}
+
+	// 当天现金为 0 就无法下注，按 v4.0 视为已经完成强制注；当天内一直有效。
+	bMandatoryBetDone = true;
+	UE_LOG(LogTemp, Log, TEXT("[M2Daily] BetRequirement：%s slot=%d 现金为 0，视为已完成当日强制注"),
+		*GetPlayerName(), SlotIndex);
+}
+
+void AstudyMultiplayerPlayerState::RecordRouletteResultOnServer(int32 BetAmount, EStudyRouletteColor BetColor,
+	int32 Number, EStudyRouletteColor ResultColor, int32 Payout)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	bHasRouletteResult = true;
+	LastRouletteBetAmount = BetAmount;
+	LastRouletteBetColor = BetColor;
+	LastRouletteNumber = Number;
+	LastRouletteResultColor = ResultColor;
+	LastRoulettePayout = Payout;
 }
 
 void AstudyMultiplayerPlayerState::SetReadyOnServer(bool bInReady)
@@ -204,6 +257,13 @@ void AstudyMultiplayerPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimePr
 	// 每人当日次数 / 开采会话 / 赛季统计
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, RightsBoughtToday);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, RouletteBetsToday);
+	DOREPLIFETIME(AstudyMultiplayerPlayerState, bMandatoryBetDone);
+	DOREPLIFETIME(AstudyMultiplayerPlayerState, bHasRouletteResult);
+	DOREPLIFETIME(AstudyMultiplayerPlayerState, LastRouletteBetAmount);
+	DOREPLIFETIME(AstudyMultiplayerPlayerState, LastRouletteBetColor);
+	DOREPLIFETIME(AstudyMultiplayerPlayerState, LastRouletteNumber);
+	DOREPLIFETIME(AstudyMultiplayerPlayerState, LastRouletteResultColor);
+	DOREPLIFETIME(AstudyMultiplayerPlayerState, LastRoulettePayout);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, MineTimeLeft);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, MineStopClockMinutes);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, Zone);

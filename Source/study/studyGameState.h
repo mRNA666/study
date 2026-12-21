@@ -56,6 +56,28 @@ public:
 	static constexpr float MineDurationSeconds = 180.f;
 	static constexpr float MaxCarryWeightKg = 50.f;
 
+	/** v4.0 每日强制注 / 轮盘初值 */
+	static constexpr int32 RouletteMinBet = 500;
+	static constexpr int32 RouletteMaxBetsPerDay = 3;
+	static constexpr float RouletteMaxStakeFraction = 0.5f;
+	static constexpr float RouletteRedBlackPayout = 2.f;
+	static constexpr float RouletteGreenPayout = 36.f;
+
+	/** 20:00 还在矿洞的晚归费；现金不够时扣到 0。 */
+	static constexpr int32 LateReturnFee = 2000;
+
+	/** 黑社会日息；只在每天早上滚一次。 */
+	static constexpr float LoanDailyRate = 0.10f;
+
+	/** 黑市每日基础价的重掷区间；第 1 天严格度为 0，之后 0.05~1。 */
+	static constexpr float BlackMarketDailyRateMin = 0.55f;
+	static constexpr float BlackMarketDailyRateMax = 0.75f;
+	static constexpr float FenceStrictnessMin = 0.05f;
+	static constexpr float FenceStrictnessMax = 1.f;
+
+	/** 正规买家双数日补货线：共享池不足 300 g 时补到 300 g。 */
+	static constexpr float BuyerQuotaMinPerWindow = 300.f;
+
 	/** 一天从 8:00 开始，20:00 结束；1 真实秒 = 1 游戏分钟（60 秒 = 1 游戏小时） */
 	static constexpr float DayStartMinutes = 8.f * 60.f;
 	static constexpr float DayEndMinutes = 20.f * 60.f;
@@ -108,6 +130,13 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Match")
 	int32 GetReadyPlayerCount() const { return ReadyPlayerCount; }
 
+	/**
+	 * 某一笔轮盘下注当前允许的金额区间（只读规则计算，不写状态）。
+	 * 现金 0：没有可下注金额；现金不足 500：只能全押剩余现金；否则 500 ~ max(500, 现金一半)。
+	 */
+	static int32 GetRouletteMinStakeForCash(int32 InCash);
+	static int32 GetRouletteMaxStakeForCash(int32 InCash);
+
 	/** 服务器调用：初始化/重开一局共享状态。客户端调用会被忽略。 */
 	void ResetForMatch();
 
@@ -120,7 +149,7 @@ public:
 	/** 只在服务器调用：按固定倍率推进时钟，到 20:00 自动停住（不会自动换天）。 */
 	void AdvanceClockBy(float DeltaRealSeconds);
 
-	/** 只在服务器调用：换到下一天 08:00。终局拦截由 GameMode 负责。 */
+	/** 只在服务器调用：换到下一天 08:00，并重掷黑市日价/严格度、恢复乘数、按双数日补买家额度。 */
 	void BeginNewDay();
 
 	/** 只在服务器调用：按 PlayerArray 重算准备人数并写入共享状态。 */
@@ -138,7 +167,8 @@ public:
 	/** 黑市价乘数随时间回升（旧单机同公式，每秒 +0.0012，封顶 1）。 */
 	void RecoverBlackMarket(float DeltaSeconds);
 
-	// ---------------- 共享：市场（数据已归位，M2 暂未接市场逻辑） ----------------
+	// ---------------- 共享：市场 ----------------
+	// 黑市日价/乘数/严格度已接入每日轮转；正规买家成交与工艺品货架还没迁到 M2。
 
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Market")
 	float BlackMarketDailyRate = InitialBlackMarketDailyRate;

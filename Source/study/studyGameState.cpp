@@ -32,7 +32,8 @@ void AstudyGameState::ResetForMatch()
 	TimeRemaining = 0.f;
 	ReadyPlayerCount = 0;
 
-	BlackMarketDailyRate = InitialBlackMarketDailyRate;
+	// 第 1 天也按 v4.0 规则在 0.55~0.75 随机；第 1 天严格度固定 0。
+	BlackMarketDailyRate = FMath::FRandRange(BlackMarketDailyRateMin, BlackMarketDailyRateMax);
 	BlackMarketMultiplier = 1.f;
 	FenceStrictness = 0.f;
 	BuyerQuotaGrams = InitialBuyerQuotaGrams;
@@ -48,10 +49,10 @@ void AstudyGameState::ResetForMatch()
 
 	SetPhase(EGamePhase::InProgress);
 
-	UE_LOG(LogTemp, Log, TEXT("[M2] GameState ResetForMatch：阶段=%s 第 %d 天 %02d:%02d 准备人数=%d/%d"),
+	UE_LOG(LogTemp, Log, TEXT("[M2] GameState ResetForMatch：阶段=%s 第 %d 天 %02d:%02d 准备人数=%d/%d | 黑市日价=%.3f 乘数=1 严格度=0"),
 		PhaseName(Phase), DayIndex,
 		FMath::FloorToInt(ClockMinutes) / 60, FMath::FloorToInt(ClockMinutes) % 60,
-		ReadyPlayerCount, MaxPlayers);
+		ReadyPlayerCount, MaxPlayers, BlackMarketDailyRate);
 }
 
 void AstudyGameState::SetPhase(EGamePhase NewPhase)
@@ -118,12 +119,50 @@ void AstudyGameState::BeginNewDay()
 	ClockMinutes = DayStartMinutes;
 	TimeRemaining = 0.f;
 
+	// 每天 08:00 的共享市场重置。随机数只在服务器上调用（本函数已经 HasAuthority 守卫）。
+	// 货架/播报/工艺品还没迁到 M2，因此这里不伪造货物：只重置已经迁入的行情字段。
+	BlackMarketDailyRate = FMath::FRandRange(BlackMarketDailyRateMin, BlackMarketDailyRateMax);
+	BlackMarketMultiplier = 1.f;
+	FenceStrictness = (DayIndex <= 1) ? 0.f : FMath::FRandRange(FenceStrictnessMin, FenceStrictnessMax);
+	if (DayIndex % 2 == 0 && BuyerQuotaGrams < BuyerQuotaMinPerWindow)
+	{
+		BuyerQuotaGrams = BuyerQuotaMinPerWindow;
+	}
+
 	// 调用方已经把所有 PlayerState 的 bReady 清掉；这里再按真实玩家重算一次，
 	// 让服务器和客户端看到的 ReadyPlayerCount 都是 0。
 	RefreshReadyPlayerCount();
 
 	// 服务器不会自动触发 RepNotify；手动打一条与客户端相同的日志。
 	OnRep_DayIndex();
+
+	UE_LOG(LogTemp, Log,
+		TEXT("[M2Daily] DayReset：第 %d 天 08:00 | 黑市日价=%.3f 乘数=1.000 严格度=%.3f 买家额度=%.1f | 货架模块尚未迁入（仍为空）"),
+		DayIndex, BlackMarketDailyRate, FenceStrictness, BuyerQuotaGrams);
+}
+
+int32 AstudyGameState::GetRouletteMinStakeForCash(int32 InCash)
+{
+	if (InCash <= 0)
+	{
+		return 0;
+	}
+	// 不足 500 时只能把剩余现金全部押上，不能只押一部分。
+	return (InCash < RouletteMinBet) ? InCash : RouletteMinBet;
+}
+
+int32 AstudyGameState::GetRouletteMaxStakeForCash(int32 InCash)
+{
+	if (InCash <= 0)
+	{
+		return 0;
+	}
+	if (InCash < RouletteMinBet)
+	{
+		return InCash;
+	}
+	const int32 HalfCash = FMath::FloorToInt(static_cast<float>(InCash) * RouletteMaxStakeFraction);
+	return FMath::Min(InCash, FMath::Max(RouletteMinBet, HalfCash));
 }
 
 int32 AstudyGameState::RefreshReadyPlayerCount()

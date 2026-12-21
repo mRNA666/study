@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "Components/Button.h"
+#include "studyMatchTypes.h"
 #include "StudyM2HUDWidget.generated.h"
 
 class UTextBlock;
@@ -47,12 +48,30 @@ public:
 	UFUNCTION()
 	void OnSellButtonClicked();
 
+	/** 轮盘下注额 -/+（只改本地 UI 选中额，不直接改任何玩法状态）。 */
+	UFUNCTION()
+	void OnRouletteMinusClicked();
+
+	UFUNCTION()
+	void OnRoulettePlusClicked();
+
+	/** 三种颜色的下注按钮：只调用 PlayerController::RequestRouletteBet，结果等服务器复制。 */
+	UFUNCTION()
+	void OnRouletteRedClicked();
+
+	UFUNCTION()
+	void OnRouletteBlackClicked();
+
+	UFUNCTION()
+	void OnRouletteGreenClicked();
+
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 
 	void BuildLayout();
 	void Refresh();
+	void SubmitRouletteBet(EStudyRouletteColor Color);
 
 private:
 	UPROPERTY() TObjectPtr<UTextBlock> ClockText;
@@ -64,6 +83,9 @@ private:
 	UPROPERTY() TObjectPtr<UTextBlock> LocalCashText;
 	UPROPERTY() TObjectPtr<UTextBlock> LocalGoldText;
 	UPROPERTY() TObjectPtr<UTextBlock> LocalCarryText;
+	UPROPERTY() TObjectPtr<UTextBlock> MarketText;
+	UPROPERTY() TObjectPtr<UTextBlock> MandatoryBetText;
+	UPROPERTY() TObjectPtr<UTextBlock> RouletteResultText;
 
 	UPROPERTY() TArray<TObjectPtr<UTextBlock>> PlayerNameTexts;
 	UPROPERTY() TArray<TObjectPtr<UTextBlock>> PlayerStateTexts;
@@ -76,7 +98,19 @@ private:
 	UPROPERTY() TObjectPtr<UTextBlock> UnloadButtonText;
 	UPROPERTY() TObjectPtr<UButton> SellButton;
 	UPROPERTY() TObjectPtr<UTextBlock> SellButtonText;
+	UPROPERTY() TObjectPtr<UButton> RouletteMinusButton;
+	UPROPERTY() TObjectPtr<UButton> RoulettePlusButton;
+	UPROPERTY() TObjectPtr<UTextBlock> RouletteStakeText;
+	UPROPERTY() TObjectPtr<UButton> RouletteRedButton;
+	UPROPERTY() TObjectPtr<UButton> RouletteBlackButton;
+	UPROPERTY() TObjectPtr<UButton> RouletteGreenButton;
+	UPROPERTY() TObjectPtr<UTextBlock> RouletteRedText;
+	UPROPERTY() TObjectPtr<UTextBlock> RouletteBlackText;
+	UPROPERTY() TObjectPtr<UTextBlock> RouletteGreenText;
 	UPROPERTY() TObjectPtr<UTextBlock> HintText;
+
+	/** 轮盘 UI 当前选中的筹码数；实际能否下注与结算永远由服务器决定。 */
+	int32 SelectedRouletteStake = 500;
 
 	/** 上一次写日志的界面摘要：只在状态变化时打日志，不按帧刷屏。 */
 	FString LastLoggedHudState;

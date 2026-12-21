@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
+#include "studyMatchTypes.h"
 #include "studyPlayerController.generated.h"
 
 class UInputMappingContext;
@@ -48,6 +49,10 @@ public:
 	/** UI / 蓝图 / 控制台：请求在营地按当前黑市行情卖出全部库存黄金。 */
 	UFUNCTION(BlueprintCallable, Category = "Study|Match")
 	void RequestSellAllGold();
+
+	/** UI / 蓝图 / 控制台：请求在营地按金额与颜色下注一次轮盘（服务器校验金额/次数并生成结果）。 */
+	UFUNCTION(BlueprintCallable, Category = "Study|Match")
+	void RequestRouletteBet(int32 BetAmount, EStudyRouletteColor Color);
 
 	/**
 	 * 服务器命令拥有者客户端把自己的 Pawn 瞬移到目标区域（长距离同图传送）。
@@ -122,6 +127,20 @@ public:
 	UFUNCTION(Client, Reliable)
 	void ClientM2DigSmokeSellAllGold();
 
+	/** 仅 -M2DailySmoke：服务器让某个客户端发起一次真实的轮盘下注/准备 Server RPC。 */
+	UFUNCTION(Client, Reliable)
+	void ClientM2DailySmokeBet(int32 BetAmount, EStudyRouletteColor Color);
+
+	UFUNCTION(Client, Reliable)
+	void ClientM2DailySmokeReady(bool bWantsReady);
+
+	/** 仅 -M2DailySmoke：客户端校验复制下来的新状态并回传 ACK。 */
+	UFUNCTION(Client, Reliable)
+	void ClientM2DailySmokeReport(int32 Phase);
+
+	UFUNCTION(Server, Reliable)
+	void ServerM2DailySmokeAck(int32 Phase, bool bSnapshotOk);
+
 protected:
 
 	/** Input Mapping Contexts */
@@ -167,6 +186,9 @@ protected:
 	UFUNCTION(Server, Reliable)
 	void ServerRequestSellAllGold();
 
+	UFUNCTION(Server, Reliable)
+	void ServerRequestRouletteBet(int32 BetAmount, EStudyRouletteColor Color);
+
 	/** 把本端看到的共享状态和全部 PlayerState 写进日志。 */
 	void LogM2ClientSnapshot(const FString& Label) const;
 
@@ -184,6 +206,9 @@ protected:
 
 	/** 校验 -M2DigSmoke 的某阶段复制结果。 */
 	bool ValidateM2DigSnapshot(int32 Phase, int32 ExpectedHoles, int32 ExpectedDrops, float ExpectedWeight, float ExpectedGold) const;
+
+	/** 校验 -M2DailySmoke 的首注 / 次日快照（轮盘结果、强制注标记、重置与跨天资产）。 */
+	bool ValidateM2DailySnapshot(int32 Phase) const;
 
 	/** M2 最小 HUD 的键盘入口：F = 准备/取消，Tab = 在鼠标模式与第一人称鼠标视角间切换。 */
 	void OnM2ReadyKey();

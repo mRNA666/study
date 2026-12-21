@@ -17,6 +17,36 @@ enum class EStudyPlayerZone : uint8
 	Mine UMETA(DisplayName = "矿洞")
 };
 
+/** M2 轮盘可押的三种颜色（0 号绿，其余 18 红 18 黑）。 */
+UENUM(BlueprintType)
+enum class EStudyRouletteColor : uint8
+{
+	Red		UMETA(DisplayName = "红"),
+	Black	UMETA(DisplayName = "黑"),
+	Green	UMETA(DisplayName = "绿")
+};
+
+/** 欧式轮盘号码 -> 颜色；全服唯一口径。 */
+inline EStudyRouletteColor StudyRouletteColorOf(int32 Number)
+{
+	if (Number == 0)
+	{
+		return EStudyRouletteColor::Green;
+	}
+	return (Number % 2 == 1) ? EStudyRouletteColor::Red : EStudyRouletteColor::Black;
+}
+
+inline const TCHAR* StudyRouletteColorName(EStudyRouletteColor Color)
+{
+	switch (Color)
+	{
+	case EStudyRouletteColor::Red:	return TEXT("红");
+	case EStudyRouletteColor::Black:	return TEXT("黑");
+	case EStudyRouletteColor::Green:	return TEXT("绿");
+	default:							return TEXT("？");
+	}
+}
+
 /**
  * 8 个工艺品品类（用现有 8 个模型命名）
  */

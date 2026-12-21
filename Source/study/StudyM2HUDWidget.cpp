@@ -23,6 +23,8 @@ namespace
 	const FLinearColor M2WarmWhite(0.95f, 0.93f, 0.87f, 1.f);
 	const FLinearColor M2Dim(0.61f, 0.66f, 0.71f, 1.f);
 	const FLinearColor M2Green(0.45f, 0.88f, 0.58f, 1.f);
+	const FLinearColor M2Red(0.72f, 0.16f, 0.17f, 1.f);
+	const FLinearColor M2Black(0.10f, 0.11f, 0.13f, 1.f);
 
 	/** 使用 CoreStyle 默认字体（带 CJK 回退）。 */
 	FSlateFontInfo M2Font(int32 Size, bool bBold = false)
@@ -122,6 +124,97 @@ void UStudyM2HUDWidget::BuildLayout()
 
 		LocalCarryText = MakeM2Text(WidgetTree, TEXT("背负  0.0 / 50.0 kg · 含金 0.0 g"), 16, M2WarmWhite);
 		if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(Box->AddChildToVerticalBox(LocalCarryText)))
+		{
+			S->SetPadding(FMargin(0.f, 2.f, 0.f, 0.f));
+		}
+
+		MarketText = MakeM2Text(WidgetTree, TEXT("黑市 等待行情…"), 15, M2Dim);
+		if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(Box->AddChildToVerticalBox(MarketText)))
+		{
+			S->SetPadding(FMargin(0.f, 9.f, 0.f, 0.f));
+		}
+
+		MandatoryBetText = MakeM2Text(WidgetTree, TEXT("今日强制注：未完成 · 0 / 3 注"), 17, M2Gold, true);
+		if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(Box->AddChildToVerticalBox(MandatoryBetText)))
+		{
+			S->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
+		}
+
+		RouletteResultText = MakeM2Text(WidgetTree, TEXT("轮盘：尚未下注"), 15, M2WarmWhite);
+		if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(Box->AddChildToVerticalBox(RouletteResultText)))
+		{
+			S->SetPadding(FMargin(0.f, 2.f, 0.f, 8.f));
+		}
+
+		// 轮盘筹码：-/+ 只改本地选中额；三种颜色的按钮只发 Server RPC。
+		RouletteMinusButton = WidgetTree->ConstructWidget<UStudyM2ReadyButton>(UStudyM2ReadyButton::StaticClass());
+		RouletteMinusButton->SetBackgroundColor(FLinearColor(0.26f, 0.30f, 0.34f, 1.f));
+		RouletteMinusButton->SetIsEnabled(false);
+		RouletteMinusButton->AddChild(MakeM2Text(WidgetTree, TEXT("－500"), 15, M2WarmWhite, true));
+		RouletteMinusButton->OnClicked.AddDynamic(this, &UStudyM2HUDWidget::OnRouletteMinusClicked);
+
+		RouletteStakeText = MakeM2Text(WidgetTree, TEXT("下注额 500"), 16, M2Gold, true);
+		RouletteStakeText->SetJustification(ETextJustify::Center);
+		USizeBox* StakeBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+		StakeBox->SetWidthOverride(105.f);
+		StakeBox->AddChild(RouletteStakeText);
+
+		RoulettePlusButton = WidgetTree->ConstructWidget<UStudyM2ReadyButton>(UStudyM2ReadyButton::StaticClass());
+		RoulettePlusButton->SetBackgroundColor(FLinearColor(0.26f, 0.30f, 0.34f, 1.f));
+		RoulettePlusButton->SetIsEnabled(false);
+		RoulettePlusButton->AddChild(MakeM2Text(WidgetTree, TEXT("＋500"), 15, M2WarmWhite, true));
+		RoulettePlusButton->OnClicked.AddDynamic(this, &UStudyM2HUDWidget::OnRoulettePlusClicked);
+
+		UHorizontalBox* StakeRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+		StakeRow->AddChildToHorizontalBox(RouletteMinusButton);
+		if (UHorizontalBoxSlot* S = Cast<UHorizontalBoxSlot>(StakeRow->AddChildToHorizontalBox(StakeBox)))
+		{
+			S->SetPadding(FMargin(8.f, 0.f));
+			S->SetVerticalAlignment(VAlign_Center);
+		}
+		StakeRow->AddChildToHorizontalBox(RoulettePlusButton);
+		if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(Box->AddChildToVerticalBox(StakeRow)))
+		{
+			S->SetPadding(FMargin(0.f, 0.f, 0.f, 6.f));
+		}
+
+		auto MakeColorButton = [this](const FString& Label, const FLinearColor& Color, int32 ColorIndex) -> UButton*
+		{
+			UStudyM2ReadyButton* Btn = WidgetTree->ConstructWidget<UStudyM2ReadyButton>(UStudyM2ReadyButton::StaticClass());
+			Btn->SetBackgroundColor(Color);
+			Btn->SetIsEnabled(false);
+			UTextBlock* LabelText = MakeM2Text(WidgetTree, Label, 16, M2WarmWhite, true);
+			Btn->AddChild(LabelText);
+
+			if (ColorIndex == 0)
+			{
+				RouletteRedButton = Btn;
+				RouletteRedText = LabelText;
+				Btn->OnClicked.AddDynamic(this, &UStudyM2HUDWidget::OnRouletteRedClicked);
+			}
+			else if (ColorIndex == 1)
+			{
+				RouletteBlackButton = Btn;
+				RouletteBlackText = LabelText;
+				Btn->OnClicked.AddDynamic(this, &UStudyM2HUDWidget::OnRouletteBlackClicked);
+			}
+			else
+			{
+				RouletteGreenButton = Btn;
+				RouletteGreenText = LabelText;
+				Btn->OnClicked.AddDynamic(this, &UStudyM2HUDWidget::OnRouletteGreenClicked);
+			}
+			return Btn;
+		};
+
+		UHorizontalBox* ColorRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+		ColorRow->AddChildToHorizontalBox(MakeColorButton(TEXT("押红 500"), M2Red, 0));
+		if (UHorizontalBoxSlot* S = Cast<UHorizontalBoxSlot>(ColorRow->AddChildToHorizontalBox(MakeColorButton(TEXT("押黑 500"), M2Black, 1))))
+		{
+			S->SetPadding(FMargin(8.f, 0.f));
+		}
+		ColorRow->AddChildToHorizontalBox(MakeColorButton(TEXT("押绿 500"), FLinearColor(0.15f, 0.47f, 0.25f, 1.f), 2));
+		if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(Box->AddChildToVerticalBox(ColorRow)))
 		{
 			S->SetPadding(FMargin(0.f, 2.f, 0.f, 0.f));
 		}
@@ -251,6 +344,23 @@ void UStudyM2HUDWidget::Refresh()
 	AstudyPlayerController* PC = Cast<AstudyPlayerController>(GetOwningPlayer());
 	const AstudyMultiplayerPlayerState* LocalPS = PC ? PC->GetPlayerState<AstudyMultiplayerPlayerState>() : nullptr;
 
+	auto DisableRouletteControls = [this]()
+	{
+		RouletteMinusButton->SetIsEnabled(false);
+		RoulettePlusButton->SetIsEnabled(false);
+		RouletteMinusButton->SetBackgroundColor(FLinearColor(0.2f, 0.22f, 0.25f, 1.f));
+		RoulettePlusButton->SetBackgroundColor(FLinearColor(0.2f, 0.22f, 0.25f, 1.f));
+		RouletteRedButton->SetIsEnabled(false);
+		RouletteBlackButton->SetIsEnabled(false);
+		RouletteGreenButton->SetIsEnabled(false);
+		RouletteRedButton->SetBackgroundColor(FLinearColor(0.2f, 0.22f, 0.25f, 1.f));
+		RouletteBlackButton->SetBackgroundColor(FLinearColor(0.2f, 0.22f, 0.25f, 1.f));
+		RouletteGreenButton->SetBackgroundColor(FLinearColor(0.2f, 0.22f, 0.25f, 1.f));
+		RouletteRedText->SetColorAndOpacity(FSlateColor(M2Dim));
+		RouletteBlackText->SetColorAndOpacity(FSlateColor(M2Dim));
+		RouletteGreenText->SetColorAndOpacity(FSlateColor(M2Dim));
+	};
+
 	if (!GS)
 	{
 		ClockText->SetText(FText::FromString(TEXT("等待共享状态…")));
@@ -261,6 +371,11 @@ void UStudyM2HUDWidget::Refresh()
 		LocalCashText->SetText(FText::FromString(TEXT("现金  --")));
 		LocalGoldText->SetText(FText::FromString(TEXT("金重  --")));
 		LocalCarryText->SetText(FText::FromString(TEXT("背负  --")));
+		MarketText->SetText(FText::FromString(TEXT("黑市 等待行情…")));
+		MandatoryBetText->SetText(FText::FromString(TEXT("今日强制注：等待状态…")));
+		RouletteResultText->SetText(FText::FromString(TEXT("轮盘：等待状态…")));
+		RouletteStakeText->SetText(FText::FromString(TEXT("下注额 --")));
+		DisableRouletteControls();
 		ReadyButton->SetIsEnabled(false);
 		ReadyButtonText->SetText(FText::FromString(TEXT("等待共享状态…")));
 		EnterMineButton->SetIsEnabled(false);
@@ -289,7 +404,7 @@ void UStudyM2HUDWidget::Refresh()
 	}
 	else
 	{
-		const TCHAR* PhaseLabel = GS->GetPhase() == EGamePhase::WaitingToStart ? TEXT("等待开始") : TEXT("对局已结束");
+		const TCHAR* PhaseLabel = GS->GetPhase() == EGamePhase::WaitingToStart ? TEXT("等待开始") : TEXT("终局锁定 · 待结算");
 		ClockText->SetText(FText::FromString(FString::Printf(TEXT("第 %d / %d 天 · %s"),
 			GS->GetDayIndex(), AstudyGameState::TotalDays, PhaseLabel)));
 	}
@@ -341,7 +456,96 @@ void UStudyM2HUDWidget::Refresh()
 			TEXT("背负  %.1f / %.1f kg · 含金 %.1f g"),
 			LocalPS->CarriedWeightKg, AstudyGameState::MaxCarryWeightKg, LocalPS->CarriedGoldGrams)));
 
-		ReadyButton->SetIsEnabled(bCanAct);
+		// ---------------- 行情 / 每日强制注 / 轮盘入口 ----------------
+		const bool bAtCamp = !LocalPS->IsInMine();
+		const bool bAfterHours = GS->GetClockMinutes() >= AstudyGameState::DayEndMinutes - 0.01f;
+		const bool bMandatoryDone = LocalPS->HasCompletedMandatoryBet();
+		const int32 BetsToday = LocalPS->RouletteBetsToday;
+
+		MarketText->SetText(FText::FromString(FString::Printf(
+			TEXT("黑市到手 %.0f 币/g · 日价 %.0f%% · 乘数 %.3f"),
+			GS->GetFencePricePerGram(LocalPS->FenceFavor),
+			GS->BlackMarketDailyRate * 100.f, GS->BlackMarketMultiplier)));
+
+		if (bMandatoryDone)
+		{
+			if (BetsToday == 0 && LocalPS->Cash <= 0)
+			{
+				MandatoryBetText->SetText(FText::FromString(TEXT("今日强制注：已完成（现金为 0 自动完成） · 0 / 3 注")));
+			}
+			else
+			{
+				MandatoryBetText->SetText(FText::FromString(FString::Printf(
+					TEXT("今日强制注：已完成 · 已下注 %d / %d 注"), BetsToday, AstudyGameState::RouletteMaxBetsPerDay)));
+			}
+			MandatoryBetText->SetColorAndOpacity(FSlateColor(M2Green));
+		}
+		else
+		{
+			MandatoryBetText->SetText(FText::FromString(FString::Printf(
+				TEXT("今日强制注：未完成 · 已下注 %d / %d 注%s"),
+				BetsToday, AstudyGameState::RouletteMaxBetsPerDay,
+				(bAfterHours ? TEXT(" · 收工后仍可补第 1 注") : TEXT(" · 准备前至少 1 注")))));
+			MandatoryBetText->SetColorAndOpacity(FSlateColor(bAfterHours ? M2Gold : M2WarmWhite));
+		}
+
+		if (LocalPS->bHasRouletteResult)
+		{
+			RouletteResultText->SetText(FText::FromString(FString::Printf(
+				TEXT("上注：押%s %d → 开 %d 号%s · 返还 %d 币"),
+				StudyRouletteColorName(LocalPS->LastRouletteBetColor), LocalPS->LastRouletteBetAmount,
+				LocalPS->LastRouletteNumber, StudyRouletteColorName(LocalPS->LastRouletteResultColor),
+				LocalPS->LastRoulettePayout)));
+		}
+		else
+		{
+			RouletteResultText->SetText(FText::FromString(TEXT("轮盘：今日尚未下注")));
+		}
+
+		const int32 MinStake = AstudyGameState::GetRouletteMinStakeForCash(LocalPS->Cash);
+		const int32 MaxStake = AstudyGameState::GetRouletteMaxStakeForCash(LocalPS->Cash);
+		if (MinStake <= 0 || MaxStake < MinStake)
+		{
+			SelectedRouletteStake = 0;
+		}
+		else
+		{
+			SelectedRouletteStake = FMath::Clamp(SelectedRouletteStake, MinStake, MaxStake);
+		}
+
+		// 20:00 后已完成的人不能加注；未完成的人只能补第一注。其他细节仍以服务器为准。
+		const bool bRouletteOpen = bCanAct && bAtCamp && LocalPS->Cash > 0
+			&& BetsToday < AstudyGameState::RouletteMaxBetsPerDay
+			&& (!bAfterHours || BetsToday == 0);
+		const bool bCanChooseStake = bRouletteOpen && MaxStake > MinStake;
+		const bool bCanBet = bRouletteOpen && SelectedRouletteStake >= MinStake && SelectedRouletteStake > 0
+			&& SelectedRouletteStake <= MaxStake;
+
+		RouletteStakeText->SetText(FText::FromString(FString::Printf(
+			TEXT("下注额 %s%s"), *FText::AsNumber(SelectedRouletteStake).ToString(),
+			(bRouletteOpen && LocalPS->Cash < AstudyGameState::RouletteMinBet) ? TEXT("（全押）") : TEXT(""))));
+		RouletteMinusButton->SetIsEnabled(bCanChooseStake && SelectedRouletteStake > MinStake);
+		RoulettePlusButton->SetIsEnabled(bCanChooseStake && SelectedRouletteStake < MaxStake);
+		RouletteMinusButton->SetBackgroundColor((bCanChooseStake && SelectedRouletteStake > MinStake)
+			? FLinearColor(0.26f, 0.30f, 0.34f, 1.f) : FLinearColor(0.2f, 0.22f, 0.25f, 1.f));
+		RoulettePlusButton->SetBackgroundColor((bCanChooseStake && SelectedRouletteStake < MaxStake)
+			? FLinearColor(0.26f, 0.30f, 0.34f, 1.f) : FLinearColor(0.2f, 0.22f, 0.25f, 1.f));
+
+		RouletteRedText->SetText(FText::FromString(FString::Printf(TEXT("押红 %s"), *FText::AsNumber(SelectedRouletteStake).ToString())));
+		RouletteBlackText->SetText(FText::FromString(FString::Printf(TEXT("押黑 %s"), *FText::AsNumber(SelectedRouletteStake).ToString())));
+		RouletteGreenText->SetText(FText::FromString(FString::Printf(TEXT("押绿 %s"), *FText::AsNumber(SelectedRouletteStake).ToString())));
+		RouletteRedButton->SetIsEnabled(bCanBet);
+		RouletteBlackButton->SetIsEnabled(bCanBet);
+		RouletteGreenButton->SetIsEnabled(bCanBet);
+		RouletteRedButton->SetBackgroundColor(bCanBet ? M2Red : FLinearColor(0.2f, 0.22f, 0.25f, 1.f));
+		RouletteBlackButton->SetBackgroundColor(bCanBet ? M2Black : FLinearColor(0.2f, 0.22f, 0.25f, 1.f));
+		RouletteGreenButton->SetBackgroundColor(bCanBet ? FLinearColor(0.15f, 0.47f, 0.25f, 1.f) : FLinearColor(0.2f, 0.22f, 0.25f, 1.f));
+		RouletteRedText->SetColorAndOpacity(FSlateColor(bCanBet ? M2WarmWhite : M2Dim));
+		RouletteBlackText->SetColorAndOpacity(FSlateColor(bCanBet ? M2WarmWhite : M2Dim));
+		RouletteGreenText->SetColorAndOpacity(FSlateColor(bCanBet ? M2WarmWhite : M2Dim));
+
+		const bool bCanClickReady = bCanAct && (LocalPS->IsReady() || bMandatoryDone);
+		ReadyButton->SetIsEnabled(bCanClickReady);
 		if (LocalPS->IsReady())
 		{
 			ReadyButton->SetBackgroundColor(FLinearColor(0.26f, 0.30f, 0.34f, 1.f));
@@ -350,9 +554,24 @@ void UStudyM2HUDWidget::Refresh()
 		}
 		else
 		{
-			ReadyButton->SetBackgroundColor(FLinearColor(0.95f, 0.75f, 0.28f, 1.f));
-			ReadyButtonText->SetColorAndOpacity(FSlateColor(FLinearColor(0.05f, 0.05f, 0.06f, 1.f)));
-			ReadyButtonText->SetText(FText::FromString(bCanAct ? TEXT("我准备好了（F）") : TEXT("当前无法准备")));
+			if (!bCanAct)
+			{
+				ReadyButton->SetBackgroundColor(FLinearColor(0.2f, 0.22f, 0.25f, 1.f));
+				ReadyButtonText->SetColorAndOpacity(FSlateColor(M2Dim));
+				ReadyButtonText->SetText(FText::FromString(TEXT("当前无法准备")));
+			}
+			else if (!bMandatoryDone)
+			{
+				ReadyButton->SetBackgroundColor(FLinearColor(0.28f, 0.25f, 0.18f, 1.f));
+				ReadyButtonText->SetColorAndOpacity(FSlateColor(M2Gold));
+				ReadyButtonText->SetText(FText::FromString(TEXT("先完成今日强制注（F）")));
+			}
+			else
+			{
+				ReadyButton->SetBackgroundColor(FLinearColor(0.95f, 0.75f, 0.28f, 1.f));
+				ReadyButtonText->SetColorAndOpacity(FSlateColor(FLinearColor(0.05f, 0.05f, 0.06f, 1.f)));
+				ReadyButtonText->SetText(FText::FromString(TEXT("我准备好了（F）")));
+			}
 		}
 
 		// 下矿 / 回营地按钮：按当前复制的 Zone 和资源情况切换文字；所有校验仍以服务器为准。
@@ -402,7 +621,6 @@ void UStudyM2HUDWidget::Refresh()
 		}
 
 		// 营地服务按钮：卸货、卖金都只是请求；从不允许在矿洞里直接卸货/卖金。
-		const bool bAtCamp = !LocalPS->IsInMine();
 		const bool bHasCargo = LocalPS->CarriedWeightKg > 0.01f || LocalPS->CarriedGoldGrams > 0.01f;
 		const bool bCanUnload = bCanAct && bAtCamp && bHasCargo;
 		UnloadButton->SetIsEnabled(bCanUnload);
@@ -421,7 +639,8 @@ void UStudyM2HUDWidget::Refresh()
 		}
 
 		const bool bHasBankGold = LocalPS->GoldGrams >= 0.05f;
-		const bool bCanSell = bCanAct && bAtCamp && bHasBankGold;
+		const bool bShopOpen = !bAfterHours;
+		const bool bCanSell = bCanAct && bAtCamp && bHasBankGold && bShopOpen;
 		SellButton->SetIsEnabled(bCanSell);
 		if (bCanSell)
 		{
@@ -436,7 +655,22 @@ void UStudyM2HUDWidget::Refresh()
 		{
 			SellButton->SetBackgroundColor(FLinearColor(0.2f, 0.22f, 0.25f, 1.f));
 			SellButtonText->SetColorAndOpacity(FSlateColor(M2Dim));
-			SellButtonText->SetText(FText::FromString(bAtCamp ? TEXT("卖金（J）· 没有库存黄金") : TEXT("卖金（J）· 回营地后")));
+			if (!bCanAct)
+			{
+				SellButtonText->SetText(FText::FromString(TEXT("卖金（J）· 当前无法卖金")));
+			}
+			else if (!bAtCamp)
+			{
+				SellButtonText->SetText(FText::FromString(TEXT("卖金（J）· 回营地后")));
+			}
+			else if (!bShopOpen)
+			{
+				SellButtonText->SetText(FText::FromString(TEXT("卖金（J）· 已收工，明天再卖")));
+			}
+			else
+			{
+				SellButtonText->SetText(FText::FromString(TEXT("卖金（J）· 没有库存黄金")));
+			}
 		}
 	}
 	else
@@ -449,6 +683,11 @@ void UStudyM2HUDWidget::Refresh()
 		LocalCashText->SetText(FText::FromString(TEXT("现金  --")));
 		LocalGoldText->SetText(FText::FromString(TEXT("金重  --")));
 		LocalCarryText->SetText(FText::FromString(TEXT("背负  --")));
+		MarketText->SetText(FText::FromString(TEXT("黑市 等待行情…")));
+		MandatoryBetText->SetText(FText::FromString(TEXT("今日强制注：等待状态…")));
+		RouletteResultText->SetText(FText::FromString(TEXT("轮盘：等待状态…")));
+		RouletteStakeText->SetText(FText::FromString(TEXT("下注额 --")));
+		DisableRouletteControls();
 		ReadyButton->SetIsEnabled(false);
 		ReadyButton->SetBackgroundColor(FLinearColor(0.2f, 0.22f, 0.25f, 1.f));
 		ReadyButtonText->SetColorAndOpacity(FSlateColor(M2Dim));
@@ -524,8 +763,8 @@ void UStudyM2HUDWidget::Refresh()
 	// ---------------- 操作提示：只根据本地 PlayerController 的鼠标模式显示 ----------------
 	const bool bMouseMode = PC && PC->bShowMouseCursor;
 	HintText->SetText(FText::FromString(bMouseMode
-		? TEXT("鼠标模式：点击按钮操作 · 按 Tab 返回第一人称")
-		: TEXT("F 准备 · G 下矿/回营地 · H 卸货 · J 卖金 · Tab 鼠标模式")));
+		? TEXT("鼠标模式：按钮可操作（含轮盘下注） · 按 Tab 返回第一人称")
+		: TEXT("F 准备 · G 下矿/回营地 · H 卸货 · J 卖金 · Tab 鼠标模式后点轮盘")));
 
 	// 只在界面摘要变化时记一行，方便无截图环境核对“复制状态 -> 实际显示文本”。
 	FString RosterSummary;
@@ -538,14 +777,17 @@ void UStudyM2HUDWidget::Refresh()
 		RosterSummary += PlayerStateTexts[Seat] ? PlayerStateTexts[Seat]->GetText().ToString() : FString(TEXT("?"));
 	}
 	const FString HudSummary = FString::Printf(
-		TEXT("Day=%d Ready=%d/%d LocalSlot=%d LocalReady=%d Cash=%d Gold=%.1f CarryKg=%.1f CarryGold=%.1f InMine=%d Button=\"%s\" MineButton=\"%s\" UnloadButton=\"%s\" SellButton=\"%s\" Enabled=%d Cursor=%d Roster=[%s] Hint=\"%s\""),
-		GS->GetDayIndex(), ReadyCount, AstudyGameState::MaxPlayers,
+		TEXT("Day=%d Phase=%d Ready=%d/%d LocalSlot=%d LocalReady=%d Cash=%d Gold=%.1f CarryKg=%.1f CarryGold=%.1f InMine=%d MandatoryDone=%d Bets=%d Stake=%d LastPayout=%d Button=\"%s\" MineButton=\"%s\" UnloadButton=\"%s\" SellButton=\"%s\" BetStatus=\"%s\" Enabled=%d Cursor=%d Roster=[%s] Hint=\"%s\""),
+		GS->GetDayIndex(), static_cast<int32>(GS->GetPhase()), ReadyCount, AstudyGameState::MaxPlayers,
 		LocalPS ? LocalPS->GetSlotIndex() : -1, LocalPS && LocalPS->IsReady() ? 1 : 0,
 		LocalPS ? LocalPS->Cash : 0, LocalPS ? LocalPS->GoldGrams : 0.f,
 		LocalPS ? LocalPS->CarriedWeightKg : 0.f, LocalPS ? LocalPS->CarriedGoldGrams : 0.f,
 		LocalPS && LocalPS->IsInMine() ? 1 : 0,
+		LocalPS && LocalPS->bMandatoryBetDone ? 1 : 0, LocalPS ? LocalPS->RouletteBetsToday : 0,
+		SelectedRouletteStake, LocalPS ? LocalPS->LastRoulettePayout : 0,
 		*ReadyButtonText->GetText().ToString(), *EnterMineButtonText->GetText().ToString(),
 		*UnloadButtonText->GetText().ToString(), *SellButtonText->GetText().ToString(),
+		*MandatoryBetText->GetText().ToString(),
 		bCanAct ? 1 : 0, bMouseMode ? 1 : 0,
 		*RosterSummary, *HintText->GetText().ToString());
 	if (HudSummary != LastLoggedHudState)
@@ -617,4 +859,68 @@ void UStudyM2HUDWidget::OnSellButtonClicked()
 	}
 	UE_LOG(LogTemp, Log, TEXT("[M2HUD] 卖金按钮点击：只发 RequestSellAllGold 请求"));
 	PC->RequestSellAllGold();
+}
+
+void UStudyM2HUDWidget::OnRouletteMinusClicked()
+{
+	AstudyPlayerController* PC = Cast<AstudyPlayerController>(GetOwningPlayer());
+	const AstudyMultiplayerPlayerState* PS = PC ? PC->GetPlayerState<AstudyMultiplayerPlayerState>() : nullptr;
+	if (!PS)
+	{
+		return;
+	}
+	const int32 MinStake = AstudyGameState::GetRouletteMinStakeForCash(PS->Cash);
+	const int32 MaxStake = AstudyGameState::GetRouletteMaxStakeForCash(PS->Cash);
+	if (MaxStake > 0)
+	{
+		SelectedRouletteStake = FMath::Clamp(FMath::Max(MinStake, SelectedRouletteStake - 500), MinStake, MaxStake);
+		UE_LOG(LogTemp, Log, TEXT("[M2HUD] 轮盘筹码 -：选中 %d（允许区间 %d~%d）"), SelectedRouletteStake, MinStake, MaxStake);
+	}
+}
+
+void UStudyM2HUDWidget::OnRoulettePlusClicked()
+{
+	AstudyPlayerController* PC = Cast<AstudyPlayerController>(GetOwningPlayer());
+	const AstudyMultiplayerPlayerState* PS = PC ? PC->GetPlayerState<AstudyMultiplayerPlayerState>() : nullptr;
+	if (!PS)
+	{
+		return;
+	}
+	const int32 MinStake = AstudyGameState::GetRouletteMinStakeForCash(PS->Cash);
+	const int32 MaxStake = AstudyGameState::GetRouletteMaxStakeForCash(PS->Cash);
+	if (MaxStake > 0)
+	{
+		SelectedRouletteStake = FMath::Clamp(FMath::Min(MaxStake, SelectedRouletteStake + 500), MinStake, MaxStake);
+		UE_LOG(LogTemp, Log, TEXT("[M2HUD] 轮盘筹码 +：选中 %d（允许区间 %d~%d）"), SelectedRouletteStake, MinStake, MaxStake);
+	}
+}
+
+void UStudyM2HUDWidget::OnRouletteRedClicked()
+{
+	SubmitRouletteBet(EStudyRouletteColor::Red);
+}
+
+void UStudyM2HUDWidget::OnRouletteBlackClicked()
+{
+	SubmitRouletteBet(EStudyRouletteColor::Black);
+}
+
+void UStudyM2HUDWidget::OnRouletteGreenClicked()
+{
+	SubmitRouletteBet(EStudyRouletteColor::Green);
+}
+
+void UStudyM2HUDWidget::SubmitRouletteBet(EStudyRouletteColor Color)
+{
+	AstudyPlayerController* PC = Cast<AstudyPlayerController>(GetOwningPlayer());
+	const AstudyMultiplayerPlayerState* PS = PC ? PC->GetPlayerState<AstudyMultiplayerPlayerState>() : nullptr;
+	if (!PC || !PS)
+	{
+		return;
+	}
+
+	// 只发请求。选中额是本地 UI 状态，真正的范围/次数/收工校验和随机结算都在服务器。
+	UE_LOG(LogTemp, Log, TEXT("[M2HUD] 轮盘按钮点击：押%s %d 币 -> 只发 RequestRouletteBet"),
+		StudyRouletteColorName(Color), SelectedRouletteStake);
+	PC->RequestRouletteBet(SelectedRouletteStake, Color);
 }
