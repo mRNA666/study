@@ -1,6 +1,6 @@
 # 脏金 / Dirty Gold
 
-- UE 5.7 + C++ 的第一人称「竞争挖金」原型：挖矿、在黑市赌工艺品的真假、和三个模拟对手抢同一批货。
+- UE 5.9 + C++ 的第一人称「竞争挖金」原型：挖矿、在黑市赌工艺品的真假、和三个模拟对手抢同一批货。
 - 这是一个可玩原型：核心循环（挖矿 → 变现 → 竞争 → 结算）完整，PRD 里的地契、工具铺、岩层分级还没做。
 - > 设计细节见 [`Docs/PRD.md`](Docs/PRD.md)。
 - **demo压缩包**：夸克网盘链接：https://pan.quark.cn/s/7ddce42cf69b?pwd=NDR7 提取码：NDR7
@@ -31,7 +31,7 @@
 
 ## 怎么跑
 
-**环境**：Windows 10/11 · UE 5.7 · VS2022
+**环境**：Windows 10/11 · UE 5.9 · VS2022
 
 1. `git clone` 本仓库（不含角色美术资源，所以看不到自己的手，见「已知限制」）
 2. 右键 `study.uproject` → **Generate Visual Studio project files**

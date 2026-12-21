@@ -11,7 +11,7 @@
 |---|---|
 | 工程路径 | **`E:\UEProjects\myproject`**（2026-10-20 从 D 盘迁入） |
 | 工程类型 | **C++ 空模板**（`Content` 里只有 `Collections` / `Developers`，**连第一人称模板的内容都没有**） |
-| 引擎 | UE 5.7 |
+| 引擎 | UE 5.9 |
 | MCP 桥 | **已装好且正在运行**：端口 **3000**（原生 MCP）+ 8090 / 8091，`bEnableNativeMCP=True`，能力令牌已写进 `Config\DefaultGame.ini` |
 | 编辑器 | 正在运行（PID 36052） |
 | 已启插件 | `ModelingToolsEditorMode`、`McpAutomationBridge` |

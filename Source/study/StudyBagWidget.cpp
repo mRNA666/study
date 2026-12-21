@@ -233,9 +233,10 @@ void UStudyBagWidget::Refresh()
 		}
 		else
 		{
-			SumText->SetText(FText::FromString(FString::Printf(
+			const FString Summary = FString::Printf(
 				TEXT("共 %d 件（已鉴定 %d 件）   已鉴定部分估值：%d 币"),
-				Count, AppraisedCount, FMath::RoundToInt(RealSum))));
+				Count, AppraisedCount, static_cast<int32>(FMath::RoundToInt(RealSum)));
+			SumText->SetText(FText::FromString(Summary));
 		}
 	}
 }
