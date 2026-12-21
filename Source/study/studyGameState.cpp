@@ -1,8 +1,10 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 
 #include "studyGameState.h"
 #include "Net/UnrealNetwork.h"
+#include "GameFramework/PlayerState.h"
+#include "studyMultiplayerPlayerState.h"
 
 namespace
 {
@@ -16,6 +18,40 @@ namespace
 		default:							return TEXT("未知");
 		}
 	}
+}
+
+void AstudyGameState::ResetForMatch()
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	DayIndex = 1;
+	ClockMinutes = DayStartMinutes;
+	TimeRemaining = 0.f;
+	ReadyPlayerCount = 0;
+
+	BlackMarketDailyRate = InitialBlackMarketDailyRate;
+	BlackMarketMultiplier = 1.f;
+	FenceStrictness = 0.f;
+	BuyerQuotaGrams = InitialBuyerQuotaGrams;
+	ShelfDay = 0;
+	Shelf.Reset();
+
+	FinalCash = 0;
+	FinalUnsoldCash = 0;
+	FinalLoanDebt = 0;
+	NoticeGoldGrams = 0.f;
+	NoticeText.Reset();
+	NoticeTimeLeft = 0.f;
+
+	SetPhase(EGamePhase::InProgress);
+
+	UE_LOG(LogTemp, Log, TEXT("[M2] GameState ResetForMatch：阶段=%s 第 %d 天 %02d:%02d 准备人数=%d/%d"),
+		PhaseName(Phase), DayIndex,
+		FMath::FloorToInt(ClockMinutes) / 60, FMath::FloorToInt(ClockMinutes) % 60,
+		ReadyPlayerCount, MaxPlayers);
 }
 
 void AstudyGameState::SetPhase(EGamePhase NewPhase)
@@ -34,7 +70,7 @@ void AstudyGameState::SetPhase(EGamePhase NewPhase)
 	Phase = NewPhase;
 
 	// 服务器上不会自动触发 OnRep（那只在复制时触发），手动调一次，
-	// 保证"服务器"和"客户端"走同一段逻辑
+	// 保证“服务器”和“客户端”走同一段日志。
 	OnRep_Phase();
 }
 
@@ -45,8 +81,112 @@ void AstudyGameState::SetClock(float InMinutes, int32 InDay)
 		return;
 	}
 
+	const bool bDayChanged = (DayIndex != InDay);
 	ClockMinutes = InMinutes;
 	DayIndex = InDay;
+
+	if (bDayChanged)
+	{
+		OnRep_DayIndex();
+	}
+}
+
+void AstudyGameState::AdvanceClockBy(float DeltaRealSeconds)
+{
+	if (!HasAuthority() || Phase != EGamePhase::InProgress || DeltaRealSeconds <= 0.f)
+	{
+		return;
+	}
+
+	if (ClockMinutes >= DayEndMinutes)
+	{
+		return;
+	}
+
+	const float GameMinutesPerRealSecond = 60.f / FMath::Max(RealSecondsPerGameHour, 1.f);
+	ClockMinutes = FMath::Min(ClockMinutes + DeltaRealSeconds * GameMinutesPerRealSecond, DayEndMinutes);
+}
+
+void AstudyGameState::BeginNewDay()
+{
+	if (!HasAuthority() || DayIndex >= TotalDays)
+	{
+		return;
+	}
+
+	DayIndex++;
+	ClockMinutes = DayStartMinutes;
+	TimeRemaining = 0.f;
+
+	// 调用方已经把所有 PlayerState 的 bReady 清掉；这里再按真实玩家重算一次，
+	// 让服务器和客户端看到的 ReadyPlayerCount 都是 0。
+	RefreshReadyPlayerCount();
+
+	// 服务器不会自动触发 RepNotify；手动打一条与客户端相同的日志。
+	OnRep_DayIndex();
+}
+
+int32 AstudyGameState::RefreshReadyPlayerCount()
+{
+	if (!HasAuthority())
+	{
+		return ReadyPlayerCount;
+	}
+
+	int32 Count = 0;
+	for (const APlayerState* PlayerState : PlayerArray)
+	{
+		if (const AstudyMultiplayerPlayerState* StudyPS = Cast<AstudyMultiplayerPlayerState>(PlayerState))
+		{
+			const int32 Slot = StudyPS->GetSlotIndex();
+			if (Slot >= 0 && Slot < MaxPlayers && StudyPS->IsReady())
+			{
+				Count++;
+			}
+		}
+	}
+
+	if (ReadyPlayerCount != Count)
+	{
+		ReadyPlayerCount = Count;
+		OnRep_ReadyPlayerCount();
+	}
+
+	return Count;
+}
+
+void AstudyGameState::SetTimeRemaining(float NewRemaining)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	TimeRemaining = FMath::Max(NewRemaining, 0.f);
+}
+
+void AstudyGameState::SetFinalCash(int32 InCash)
+{
+	if (HasAuthority())
+	{
+		FinalCash = InCash;
+	}
+}
+
+void AstudyGameState::SetFinalUnsoldCash(int32 InCash)
+{
+	if (HasAuthority())
+	{
+		FinalUnsoldCash = InCash;
+	}
+}
+
+void AstudyGameState::SetFinalLoanDebt(int32 InDebt)
+{
+	if (HasAuthority())
+	{
+		FinalLoanDebt = InDebt;
+	}
 }
 
 void AstudyGameState::ShowGoldNotice(float Grams, float Seconds)
@@ -83,99 +223,23 @@ void AstudyGameState::TickNotice(float DeltaSeconds)
 	NoticeTimeLeft = FMath::Max(NoticeTimeLeft - DeltaSeconds, 0.f);
 }
 
-void AstudyGameState::SetTimeRemaining(float NewRemaining)
-{
-	if (!HasAuthority())
-	{
-		return;
-	}
-
-	TimeRemaining = FMath::Max(NewRemaining, 0.f);
-}
-
-void AstudyGameState::AddGoldGrams(int32 PlayerIndex, float Grams)
-{
-	if (!HasAuthority() || PlayerIndex < 0 || Grams <= 0.f)
-	{
-		return;
-	}
-
-	if (!PlayerGoldGrams.IsValidIndex(PlayerIndex))
-	{
-		PlayerGoldGrams.SetNum(PlayerIndex + 1);
-	}
-
-	PlayerGoldGrams[PlayerIndex] += Grams;
-	UnloadCount++;
-
-	// 注意：这里**只加金重**。现金要等玩家把金卖给商人（SellAllGold）才会产生。
-	UE_LOG(LogTemp, Log, TEXT("[Match] 玩家 %d 卸货 +%.1f g，金重累计 %.1f g（第 %d 趟）"),
-		PlayerIndex, Grams, PlayerGoldGrams[PlayerIndex], UnloadCount);
-}
-
-int32 AstudyGameState::GetCash(int32 PlayerIndex) const
-{
-	return PlayerCash.IsValidIndex(PlayerIndex) ? PlayerCash[PlayerIndex] : 0;
-}
-
-bool AstudyGameState::SpendCash(int32 PlayerIndex, int32 Amount)
-{
-	if (!HasAuthority() || PlayerIndex < 0 || Amount <= 0)
-	{
-		return false;
-	}
-
-	if (GetCash(PlayerIndex) < Amount)
-	{
-		return false;
-	}
-
-	PlayerCash[PlayerIndex] -= Amount;
-	UE_LOG(LogTemp, Log, TEXT("[Match] 玩家 %d 花了 %d 币，剩 %d 币"),
-		PlayerIndex, Amount, PlayerCash[PlayerIndex]);
-	return true;
-}
-
-int32 AstudyGameState::SellAllGold(int32 PlayerIndex, int32 PricePerGram)
-{
-	if (!HasAuthority() || PlayerIndex < 0 || PricePerGram <= 0)
-	{
-		return 0;
-	}
-
-	if (!PlayerGoldGrams.IsValidIndex(PlayerIndex))
-	{
-		return 0;
-	}
-
-	const float Grams = PlayerGoldGrams[PlayerIndex];
-	if (Grams <= 0.f)
-	{
-		return 0;
-	}
-
-	const int32 Earned = FMath::RoundToInt(Grams * static_cast<float>(PricePerGram));
-
-	if (!PlayerCash.IsValidIndex(PlayerIndex))
-	{
-		PlayerCash.SetNum(PlayerIndex + 1);
-	}
-	PlayerCash[PlayerIndex] += Earned;
-	PlayerGoldGrams[PlayerIndex] = 0.f;
-
-	UE_LOG(LogTemp, Log, TEXT("[Match] 玩家 %d 卖掉 %.1f g（单价 %d）→ +%d 币，现金 %d"),
-		PlayerIndex, Grams, PricePerGram, Earned, PlayerCash[PlayerIndex]);
-	return Earned;
-}
-
-float AstudyGameState::GetGoldGrams(int32 PlayerIndex) const
-{
-	return PlayerGoldGrams.IsValidIndex(PlayerIndex) ? PlayerGoldGrams[PlayerIndex] : 0.f;
-}
-
 void AstudyGameState::OnRep_Phase()
 {
 	UE_LOG(LogTemp, Log, TEXT("[Match] 阶段 -> %s"), PhaseName(Phase));
+}
+
+void AstudyGameState::OnRep_DayIndex()
+{
+	UE_LOG(LogTemp, Log, TEXT("[M2] DayReplicated：第 %d 天 %02d:%02d | 阶段=%s | 准备=%d/%d"),
+		DayIndex,
+		FMath::FloorToInt(ClockMinutes) / 60, FMath::FloorToInt(ClockMinutes) % 60,
+		PhaseName(Phase), ReadyPlayerCount, MaxPlayers);
+}
+
+void AstudyGameState::OnRep_ReadyPlayerCount()
+{
+	UE_LOG(LogTemp, Log, TEXT("[M2] ReadyCountReplicated：%d / %d | 第 %d 天"),
+		ReadyPlayerCount, MaxPlayers, DayIndex);
 }
 
 void AstudyGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -184,14 +248,20 @@ void AstudyGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
 
 	DOREPLIFETIME(AstudyGameState, Phase);
 	DOREPLIFETIME(AstudyGameState, TimeRemaining);
-	DOREPLIFETIME(AstudyGameState, PlayerGoldGrams);
-	DOREPLIFETIME(AstudyGameState, UnloadCount);
-	DOREPLIFETIME(AstudyGameState, PlayerCash);
 	DOREPLIFETIME(AstudyGameState, DayIndex);
 	DOREPLIFETIME(AstudyGameState, ClockMinutes);
+	DOREPLIFETIME(AstudyGameState, ReadyPlayerCount);
+
+	DOREPLIFETIME(AstudyGameState, BlackMarketDailyRate);
+	DOREPLIFETIME(AstudyGameState, BlackMarketMultiplier);
+	DOREPLIFETIME(AstudyGameState, FenceStrictness);
+	DOREPLIFETIME(AstudyGameState, BuyerQuotaGrams);
+	DOREPLIFETIME(AstudyGameState, ShelfDay);
+	DOREPLIFETIME(AstudyGameState, Shelf);
+
 	DOREPLIFETIME(AstudyGameState, FinalCash);
 	DOREPLIFETIME(AstudyGameState, FinalUnsoldCash);
-	DOREPLIFETIME(AstudyGameState, MineStopClockMinutes);
+	DOREPLIFETIME(AstudyGameState, FinalLoanDebt);
 	DOREPLIFETIME(AstudyGameState, NoticeGoldGrams);
 	DOREPLIFETIME(AstudyGameState, NoticeText);
 	DOREPLIFETIME(AstudyGameState, NoticeTimeLeft);

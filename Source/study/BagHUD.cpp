@@ -163,9 +163,10 @@ void ABagHUD::DrawHUD()
 				BoxX + BoxPadX, BoxY + BoxPadY, nullptr, ClockScale, /*bScalePosition*/ false);
 
 			// 在矿洞里：显示开采到几点收工
-			if (GS->GetMineStopClock() > 0.f)
+			const UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
+			if (GI && GI->MineStopClockMinutes > 0.f)
 			{
-				const int32 StopMin = FMath::FloorToInt(GS->GetMineStopClock());
+				const int32 StopMin = FMath::FloorToInt(GI->MineStopClockMinutes);
 				const FString MineText = FString::Printf(TEXT("开采至   %02d:%02d"), StopMin / 60, StopMin % 60);
 
 				const float MineScale = FontScale * 0.95f;
@@ -255,14 +256,9 @@ void ABagHUD::DrawHUD()
 
 	// 金重 = 现在背包里背着的黄金（交进卸货区/暂存点后就清零）
 	float GoldGrams = Character->GetCarriedGoldGrams();
-	int32 Cash = 0;
-	if (const UWorld* World = GetWorld())
-	{
-		if (const AstudyGameState* GS = World->GetGameState<AstudyGameState>())
-		{
-			Cash = GS->GetCash(0);
-		}
-	}
+	// 现金的真值在单机 GameInstance；M2 联机后改读本地 PlayerState，不再从共享 GameState 取。
+	const UstudyGameInstance* Run = Cast<UstudyGameInstance>(UGameplayStatics::GetGameInstance(this));
+	const int32 Cash = Run ? Run->Cash : 0;
 
 	const float LabelScale = FontScale * 0.52f;
 	const float ValueScale = FontScale * 0.90f;
@@ -503,8 +499,10 @@ void ABagHUD::DrawSettlement()
 	const FString TitleText = TEXT("本局结束");
 	const FString GoldLabel = TEXT("最终现金");
 	const FString GoldText = FText::AsNumber(GS->GetFinalCash()).ToString();
+	const UstudyGameInstance* Run = Cast<UstudyGameInstance>(UGameplayStatics::GetGameInstance(World));
+	const int32 UnloadCount = Run ? Run->UnloadCount : 0;
 	const FString InfoText = FString::Printf(TEXT("卸货 %d 趟   ·   未卖黄金已按 65%% 折算"),
-		GS->GetUnloadCount());
+		UnloadCount);
 	const FString HintText = TEXT("按  R  再来一局");
 
 	auto Measure = [this](const FString& S, float Scale) -> FVector2D
