@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 
 #include "MineGenerator.h"
@@ -12,11 +12,17 @@
 #include "Engine/StaticMesh.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/BoxComponent.h"
+#include "Components/SceneComponent.h"
 
 AMineGenerator::AMineGenerator()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.bStartWithTickEnabled = true;
+
+	// 以前矿洞生成器只放在原点，可以没有根组件；现在它要和营地共处一张地图并摆在远处，
+	// 没有根组件的话 Actor 的摆放位置不会保存/生效。Root 不影响原有几何生成。
+	SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
+	SetRootComponent(SceneRoot);
 
 	// 内部空间 8 米见方（4 个 2 米的块）× 4 米高（2 层）；
 	// 墙厚 2 圈 = 4 米。想更大就调 RoomSizeCm，但块数会按平方涨。

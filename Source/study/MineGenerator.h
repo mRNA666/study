@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 #pragma once
 
@@ -9,6 +9,7 @@
 class ADigVolume;
 class ADropItem;
 class UMaterialInterface;
+class USceneComponent;
 
 /**
  * 程序生成矿洞。
@@ -32,6 +33,10 @@ public:
 	AMineGenerator();
 
 	virtual void Tick(float DeltaSeconds) override;
+
+	/** 根组件只用来保存关卡里摆放的 Actor 变换；矿洞几何仍按它的世界坐标生成。 */
+	UPROPERTY(VisibleAnywhere, Category = "Mine")
+	TObjectPtr<USceneComponent> SceneRoot;
 
 	// ---------------- 尺寸 ----------------
 

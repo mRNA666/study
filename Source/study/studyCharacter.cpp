@@ -271,6 +271,12 @@ void AstudyCharacter::UpdateFocus()
 
 void AstudyCharacter::TryPickup()
 {
+	// M2 共享世界：拾取/入包装尚未迁到服务器权威，先禁止客户端本地改变背包装态。
+	if (GetPlayerState<AstudyMultiplayerPlayerState>())
+	{
+		return;
+	}
+
 	UE_LOG(LogTemplateCharacter, Warning, TEXT("[Bag] 按了 E，准星对准的是：%s"),
 		FocusedDrop ? *GetNameSafe(FocusedDrop) : TEXT("（没对准任何石头）"));
 
@@ -809,6 +815,12 @@ void AstudyCharacter::ToggleHeadLight()
 
 void AstudyCharacter::OnPickupPressed()
 {
+	// M2 共享世界：旧的本地拾取/商人对话先不参与联机（等服务器权威版本替换）。
+	if (GetPlayerState<AstudyMultiplayerPlayerState>())
+	{
+		return;
+	}
+
 	// 面板/加载/结算期间 E 不响应（否则会和面板叠在一起）
 	if (IsGameplayInputBlocked())
 	{
@@ -974,6 +986,13 @@ void AstudyCharacter::DoJumpEnd()
 }
 void AstudyCharacter::DoDig()
 {
+	// M2 共享世界：块破坏/掉落的服务器权威迁移是下一步；现在禁止本地 CarveAt/SpawnDrop，
+	// 避免客户端各自挖自己的副本、刷出只存在于本地的矿石。
+	if (GetPlayerState<AstudyMultiplayerPlayerState>())
+	{
+		return;
+	}
+
 	if (IsGameplayInputBlocked())
 	{
 		return;
@@ -1012,6 +1031,15 @@ void AstudyCharacter::DoDig()
 
 void AstudyCharacter::DoDigRepeat()
 {
+	if (GetPlayerState<AstudyMultiplayerPlayerState>())
+	{
+		if (UWorld* World = GetWorld())
+		{
+			World->GetTimerManager().ClearTimer(DigRepeatHandle);
+		}
+		return;
+	}
+
 	UWorld* World = GetWorld();
 	if (!World)
 	{

@@ -48,14 +48,25 @@ M2-B1 新增了一个纯 C++ 的最小准备 HUD：左上显示共享时间/准�
 的准备状态，底部是准备按钮。
 详见 [`Docs/M2-联机状态底座说明.md`](Docs/M2-联机状态底座说明.md)。
 
-这一版还没有挖矿/市场/下注/终局同步，仍属于 M2 开发中的早期步骤，不是完整联机可玩版。
-在 `/Game/Maps/NetTest` 用 Listen Server 开 4 人 PIE 后：
+这一版还没有服务器权威挖矿/市场/下注/终局同步，仍属于 M2 开发中的早期步骤，不是完整联机可玩版。
+在 **`/Game/Maps/SharedWorld`** 用 Listen Server 开 4 人 PIE 后，四人在同一张地图的营地里；
+可以逐人下矿到同一张地图的矿洞区域（不切关卡），每人独立 180 秒倒计时、独立回营地：
 
 - **F**：准备 / 取消准备
+- **G**：下矿（扣 4,000 币、今日次数 +1） / 提前回营地（不退款）
 - **Tab**：切换鼠标模式，呼出鼠标后可以直接点底部的准备按钮；再按 Tab 回到第一人称鼠标视角
 - 也可以在每个 PIE 窗口的控制台直接输入 `StudyReady`、`StudyUnready`、`StudyState`
 
-自动复现验证运行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-state-smoke.ps1`。
+这一轮的矿洞目前只完成了**共享场景 + 进出矿/倒计时权限**；矿体破坏、掉落、拾取仍是旧的本地逻辑，
+M2 客户端暂时禁用左键挖矿和 E 拾取，下一步才迁服务器权威。
+详见 [`Docs/M2-统一共享世界说明.md`](Docs/M2-统一共享世界说明.md)。
+
+自动复现验证（都隐藏窗口，不弹黑窗）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-state-smoke.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-world-smoke.ps1
+```
 
 
 
@@ -86,4 +97,5 @@ M2-B1 新增了一个纯 C++ 的最小准备 HUD：左上显示共享时间/准�
 | Tab | 旧单机：资产排行 · M2 联机：切换鼠标模式（点击 HUD 按钮） |
 | T | 头灯开关 |
 | F | M2 联机：准备 / 取消准备 |
+| G | M2 联机：下矿 / 提前回营地 |
 | Esc | 关面板 / 暂停菜单 |

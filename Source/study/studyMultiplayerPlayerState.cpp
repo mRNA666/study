@@ -48,6 +48,7 @@ void AstudyMultiplayerPlayerState::InitializeForMatch(int32 InSlot)
 	RouletteBetsToday = 0;
 	MineTimeLeft = 0.f;
 	MineStopClockMinutes = 0.f;
+	Zone = EStudyPlayerZone::Camp;
 
 	MyTrips = 0;
 	RouletteProfit = 0;
@@ -56,7 +57,7 @@ void AstudyMultiplayerPlayerState::InitializeForMatch(int32 InSlot)
 	bAlive = true;
 
 	UE_LOG(LogTemp, Log,
-		TEXT("[M2] PlayerState InitializeForMatch：%s slot=%d cash=%d gold=%.1f bag=%d favor=%d loan=%.1f ready=%d alive=%d"),
+		TEXT("[M2] PlayerState InitializeForMatch：%s slot=%d cash=%d gold=%.1f bag=%d favor=%d loan=%.1f ready=%d alive=%d zone=Camp"),
 		*GetPlayerName(), SlotIndex, Cash, GoldGrams, HandicraftBag.Num(), FenceFavor, LoanBalance,
 		bReady ? 1 : 0, bAlive ? 1 : 0);
 }
@@ -69,6 +70,7 @@ void AstudyMultiplayerPlayerState::BeginNewDayOnServer()
 	}
 
 	const bool bWasReady = bReady;
+	const bool bWasInMine = Zone != EStudyPlayerZone::Camp;
 	bReady = false;
 
 	// 只清当日状态。现金、金重、工艺品背包、好感、贷款、存活与赛季统计都不动。
@@ -77,6 +79,7 @@ void AstudyMultiplayerPlayerState::BeginNewDayOnServer()
 	bBuyerRejectedToday = false;
 	MineTimeLeft = 0.f;
 	MineStopClockMinutes = 0.f;
+	Zone = EStudyPlayerZone::Camp;
 
 	UE_LOG(LogTemp, Log,
 		TEXT("[M2] PlayerState NewDay：%s slot=%d ready=%d->0 rights=0 bets=0 mineTime=0 rejected=0 | 保留 cash=%d gold=%.1f bag=%d favor=%d loan=%.1f"),
@@ -85,6 +88,10 @@ void AstudyMultiplayerPlayerState::BeginNewDayOnServer()
 	if (bWasReady)
 	{
 		OnRep_Ready();
+	}
+	if (bWasInMine)
+	{
+		OnRep_Zone();
 	}
 }
 
@@ -97,6 +104,54 @@ void AstudyMultiplayerPlayerState::SetReadyOnServer(bool bInReady)
 
 	bReady = bInReady;
 	OnRep_Ready();
+}
+
+void AstudyMultiplayerPlayerState::BeginMiningSessionOnServer(int32 Price, float DurationSeconds, float StopClockMinutes)
+{
+	if (!HasAuthority() || Zone != EStudyPlayerZone::Camp)
+	{
+		return;
+	}
+
+	// 这些数值已在 GameMode::HandleMineActionRequest 校验过；这里只写本 PlayerState 的
+	// 服务器副本，随后由属性复制发给所有客户端。
+	Cash = FMath::Max(0, Cash - Price);
+	RightsBoughtToday++;
+	MyTrips++;
+	Zone = EStudyPlayerZone::Mine;
+	MineTimeLeft = FMath::Max(0.f, DurationSeconds);
+	MineStopClockMinutes = FMath::Max(0.f, StopClockMinutes);
+
+	OnRep_Cash();
+	OnRep_Zone();
+}
+
+void AstudyMultiplayerPlayerState::TickMiningSessionOnServer(float DeltaSeconds)
+{
+	if (!HasAuthority() || Zone != EStudyPlayerZone::Mine)
+	{
+		return;
+	}
+
+	MineTimeLeft = FMath::Max(0.f, MineTimeLeft - FMath::Max(DeltaSeconds, 0.f));
+}
+
+void AstudyMultiplayerPlayerState::EndMiningSessionOnServer()
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	const bool bWasInMine = Zone == EStudyPlayerZone::Mine;
+	Zone = EStudyPlayerZone::Camp;
+	MineTimeLeft = 0.f;
+	MineStopClockMinutes = 0.f;
+
+	if (bWasInMine)
+	{
+		OnRep_Zone();
+	}
 }
 
 void AstudyMultiplayerPlayerState::OnRep_SlotIndex()
@@ -115,6 +170,15 @@ void AstudyMultiplayerPlayerState::OnRep_Ready()
 {
 	UE_LOG(LogTemp, Log, TEXT("[M2] ReadyReplicated：%s slot=%d ready=%d"),
 		*GetPlayerName(), SlotIndex, bReady ? 1 : 0);
+}
+
+void AstudyMultiplayerPlayerState::OnRep_Zone()
+{
+	UE_LOG(LogTemp, Log,
+		TEXT("[M2World] ZoneReplicated：%s slot=%d zone=%s mineTime=%.1f stopClock=%.1f cash=%d rights=%d trips=%d"),
+		*GetPlayerName(), SlotIndex,
+		Zone == EStudyPlayerZone::Mine ? TEXT("Mine") : TEXT("Camp"),
+		MineTimeLeft, MineStopClockMinutes, Cash, RightsBoughtToday, MyTrips);
 }
 
 void AstudyMultiplayerPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -138,6 +202,7 @@ void AstudyMultiplayerPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimePr
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, RouletteBetsToday);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, MineTimeLeft);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, MineStopClockMinutes);
+	DOREPLIFETIME(AstudyMultiplayerPlayerState, Zone);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, MyTrips);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, RouletteProfit);
 

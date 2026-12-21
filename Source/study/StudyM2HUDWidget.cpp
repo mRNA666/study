@@ -102,7 +102,13 @@ void UStudyM2HUDWidget::BuildLayout()
 		LocalStateText = MakeM2Text(WidgetTree, TEXT("状态：等待玩家状态复制"), 16, M2Dim);
 		if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(Box->AddChildToVerticalBox(LocalStateText)))
 		{
-			S->SetPadding(FMargin(0.f, 2.f, 0.f, 5.f));
+			S->SetPadding(FMargin(0.f, 2.f, 0.f, 2.f));
+		}
+
+		LocalZoneText = MakeM2Text(WidgetTree, TEXT("位置：营地"), 17, M2WarmWhite, true);
+		if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(Box->AddChildToVerticalBox(LocalZoneText)))
+		{
+			S->SetPadding(FMargin(0.f, 0.f, 0.f, 5.f));
 		}
 
 		LocalCashText = MakeM2Text(WidgetTree, TEXT("现金  4,000 币"), 19, M2Gold, true);
@@ -163,13 +169,27 @@ void UStudyM2HUDWidget::BuildLayout()
 	ReadyButtonText = MakeM2Text(WidgetTree, TEXT("等待入座…"), 22, FLinearColor(0.05f, 0.05f, 0.06f, 1.f), true);
 	ReadyButton->AddChild(ReadyButtonText);
 	ReadyButton->OnClicked.AddDynamic(this, &UStudyM2HUDWidget::OnReadyButtonClicked);
-	if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(ActionBox->AddChildToVerticalBox(ReadyButton)))
+
+	EnterMineButton = WidgetTree->ConstructWidget<UStudyM2ReadyButton>(UStudyM2ReadyButton::StaticClass());
+	EnterMineButton->SetBackgroundColor(FLinearColor(0.16f, 0.44f, 0.54f, 1.f));
+	EnterMineButton->SetIsEnabled(false);
+	EnterMineButtonText = MakeM2Text(WidgetTree, TEXT("等待入座…"), 22, M2WarmWhite, true);
+	EnterMineButton->AddChild(EnterMineButtonText);
+	EnterMineButton->OnClicked.AddDynamic(this, &UStudyM2HUDWidget::OnEnterMineButtonClicked);
+
+	UHorizontalBox* ButtonRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	ButtonRow->AddChildToHorizontalBox(ReadyButton);
+	if (UHorizontalBoxSlot* S = Cast<UHorizontalBoxSlot>(ButtonRow->AddChildToHorizontalBox(EnterMineButton)))
+	{
+		S->SetPadding(FMargin(14.f, 0.f, 0.f, 0.f));
+	}
+	if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(ActionBox->AddChildToVerticalBox(ButtonRow)))
 	{
 		S->SetHorizontalAlignment(HAlign_Center);
 		S->SetPadding(FMargin(0.f, 0.f, 0.f, 8.f));
 	}
 
-	HintText = MakeM2Text(WidgetTree, TEXT("按 F 准备 / 取消 · 按 Tab 呼出鼠标可点击按钮"), 16, M2WarmWhite, true);
+	HintText = MakeM2Text(WidgetTree, TEXT("F 准备 / 取消 · G 下矿 / 回营地 · Tab 呼出鼠标可点按钮"), 16, M2WarmWhite, true);
 	HintText->SetJustification(ETextJustify::Center);
 	HintText->SetShadowOffset(FVector2D(1.5f, 1.5f));
 	HintText->SetShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.95f));
@@ -205,10 +225,15 @@ void UStudyM2HUDWidget::Refresh()
 		ReadySummaryText->SetText(FText::FromString(TEXT("已准备 -- / --")));
 		LocalNameText->SetText(FText::FromString(TEXT("你 · 等待入座")));
 		LocalStateText->SetText(FText::FromString(TEXT("状态：尚未连接")));
+		LocalZoneText->SetText(FText::FromString(TEXT("位置：等待连接")));
 		LocalCashText->SetText(FText::FromString(TEXT("现金  --")));
 		LocalGoldText->SetText(FText::FromString(TEXT("金重  --")));
 		ReadyButton->SetIsEnabled(false);
 		ReadyButtonText->SetText(FText::FromString(TEXT("等待共享状态…")));
+		EnterMineButton->SetIsEnabled(false);
+		EnterMineButton->SetBackgroundColor(FLinearColor(0.2f, 0.22f, 0.25f, 1.f));
+		EnterMineButtonText->SetColorAndOpacity(FSlateColor(M2Dim));
+		EnterMineButtonText->SetText(FText::FromString(TEXT("等待共享状态…")));
 		return;
 	}
 
@@ -254,6 +279,20 @@ void UStudyM2HUDWidget::Refresh()
 			LocalStateText->SetColorAndOpacity(FSlateColor(M2Dim));
 		}
 
+		if (LocalPS->IsInMine())
+		{
+			const int32 LeftSec = FMath::Max(0, FMath::CeilToInt(LocalPS->MineTimeLeft));
+			const int32 StopMin = FMath::FloorToInt(LocalPS->MineStopClockMinutes);
+			LocalZoneText->SetText(FText::FromString(FString::Printf(
+				TEXT("位置：矿洞 · 剩余 %02d:%02d · 收工 %02d:%02d"), LeftSec / 60, LeftSec % 60, StopMin / 60, StopMin % 60)));
+			LocalZoneText->SetColorAndOpacity(FSlateColor(M2Gold));
+		}
+		else
+		{
+			LocalZoneText->SetText(FText::FromString(TEXT("位置：营地")));
+			LocalZoneText->SetColorAndOpacity(FSlateColor(M2WarmWhite));
+		}
+
 		LocalCashText->SetText(FText::FromString(FString::Printf(
 			TEXT("现金  %s 币"), *FText::AsNumber(LocalPS->Cash).ToString())));
 		LocalGoldText->SetText(FText::FromString(FString::Printf(TEXT("金重  %.1f g"), LocalPS->GoldGrams)));
@@ -271,18 +310,70 @@ void UStudyM2HUDWidget::Refresh()
 			ReadyButtonText->SetColorAndOpacity(FSlateColor(FLinearColor(0.05f, 0.05f, 0.06f, 1.f)));
 			ReadyButtonText->SetText(FText::FromString(bCanAct ? TEXT("我准备好了（F）") : TEXT("当前无法准备")));
 		}
+
+		// 下矿 / 回营地按钮：按当前复制的 Zone 和资源情况切换文字；所有校验仍以服务器为准。
+		if (LocalPS->IsInMine())
+		{
+			EnterMineButton->SetIsEnabled(bCanAct);
+			EnterMineButton->SetBackgroundColor(FLinearColor(0.28f, 0.32f, 0.36f, 1.f));
+			EnterMineButtonText->SetColorAndOpacity(FSlateColor(M2WarmWhite));
+			EnterMineButtonText->SetText(FText::FromString(TEXT("回营地（G）")));
+		}
+		else
+		{
+			const bool bHasRights = LocalPS->RightsBoughtToday < AstudyGameState::MaxMineRightsPerDay;
+			const bool bCanPay = LocalPS->Cash >= AstudyGameState::MineRightPrice;
+			const bool bShopOpen = GS->GetClockMinutes() < AstudyGameState::DayEndMinutes - 0.01f;
+			const bool bCanEnter = bCanAct && bHasRights && bCanPay && bShopOpen;
+			EnterMineButton->SetIsEnabled(bCanEnter);
+			if (bCanEnter)
+			{
+				EnterMineButton->SetBackgroundColor(FLinearColor(0.16f, 0.44f, 0.54f, 1.f));
+				EnterMineButtonText->SetColorAndOpacity(FSlateColor(M2WarmWhite));
+				EnterMineButtonText->SetText(FText::FromString(FString::Printf(
+					TEXT("下矿（G） · %s 币"), *FText::AsNumber(AstudyGameState::MineRightPrice).ToString())));
+			}
+			else
+			{
+				EnterMineButton->SetBackgroundColor(FLinearColor(0.2f, 0.22f, 0.25f, 1.f));
+				EnterMineButtonText->SetColorAndOpacity(FSlateColor(M2Dim));
+				if (!bCanAct)
+				{
+					EnterMineButtonText->SetText(FText::FromString(TEXT("当前无法下矿")));
+				}
+				else if (!bHasRights)
+				{
+					EnterMineButtonText->SetText(FText::FromString(FString::Printf(
+						TEXT("今日已下矿 %d/%d 次"), LocalPS->RightsBoughtToday, AstudyGameState::MaxMineRightsPerDay)));
+				}
+				else if (!bCanPay)
+				{
+					EnterMineButtonText->SetText(FText::FromString(TEXT("现金不足（下矿需 4,000）")));
+				}
+				else
+				{
+					EnterMineButtonText->SetText(FText::FromString(TEXT("已到收工时间")));
+				}
+			}
+		}
 	}
 	else
 	{
 		LocalNameText->SetText(FText::FromString(TEXT("你 · 等待入座")));
 		LocalStateText->SetText(FText::FromString(TEXT("状态：等待玩家状态复制")));
 		LocalStateText->SetColorAndOpacity(FSlateColor(M2Dim));
+		LocalZoneText->SetText(FText::FromString(TEXT("位置：等待连接")));
+		LocalZoneText->SetColorAndOpacity(FSlateColor(M2Dim));
 		LocalCashText->SetText(FText::FromString(TEXT("现金  --")));
 		LocalGoldText->SetText(FText::FromString(TEXT("金重  --")));
 		ReadyButton->SetIsEnabled(false);
 		ReadyButton->SetBackgroundColor(FLinearColor(0.2f, 0.22f, 0.25f, 1.f));
 		ReadyButtonText->SetColorAndOpacity(FSlateColor(M2Dim));
 		ReadyButtonText->SetText(FText::FromString(TEXT("等待入座…")));
+		EnterMineButton->SetIsEnabled(false);
+		EnterMineButton->SetBackgroundColor(FLinearColor(0.2f, 0.22f, 0.25f, 1.f));
+		EnterMineButtonText->SetColorAndOpacity(FSlateColor(M2Dim));
+		EnterMineButtonText->SetText(FText::FromString(TEXT("等待入座…")));
 	}
 
 	// ---------------- 四人列表：按座位号取 PlayerArray 里的复制状态 ----------------
@@ -343,7 +434,7 @@ void UStudyM2HUDWidget::Refresh()
 	const bool bMouseMode = PC && PC->bShowMouseCursor;
 	HintText->SetText(FText::FromString(bMouseMode
 		? TEXT("鼠标模式：点击按钮操作 · 按 Tab 返回第一人称")
-		: TEXT("按 F 准备 / 取消 · 按 Tab 呼出鼠标可点击按钮")));
+		: TEXT("F 准备 / 取消 · G 下矿 / 回营地 · Tab 呼出鼠标可点按钮")));
 
 	// 只在界面摘要变化时记一行，方便无截图环境核对“复制状态 -> 实际显示文本”。
 	FString RosterSummary;
@@ -356,11 +447,13 @@ void UStudyM2HUDWidget::Refresh()
 		RosterSummary += PlayerStateTexts[Seat] ? PlayerStateTexts[Seat]->GetText().ToString() : FString(TEXT("?"));
 	}
 	const FString HudSummary = FString::Printf(
-		TEXT("Day=%d Ready=%d/%d LocalSlot=%d LocalReady=%d Cash=%d Gold=%.1f Button=\"%s\" Enabled=%d Cursor=%d Roster=[%s] Hint=\"%s\""),
+		TEXT("Day=%d Ready=%d/%d LocalSlot=%d LocalReady=%d Cash=%d Gold=%.1f InMine=%d Button=\"%s\" MineButton=\"%s\" Enabled=%d Cursor=%d Roster=[%s] Hint=\"%s\""),
 		GS->GetDayIndex(), ReadyCount, AstudyGameState::MaxPlayers,
 		LocalPS ? LocalPS->GetSlotIndex() : -1, LocalPS && LocalPS->IsReady() ? 1 : 0,
 		LocalPS ? LocalPS->Cash : 0, LocalPS ? LocalPS->GoldGrams : 0.f,
-		*ReadyButtonText->GetText().ToString(), bCanAct ? 1 : 0, bMouseMode ? 1 : 0,
+		LocalPS && LocalPS->IsInMine() ? 1 : 0,
+		*ReadyButtonText->GetText().ToString(), *EnterMineButtonText->GetText().ToString(),
+		bCanAct ? 1 : 0, bMouseMode ? 1 : 0,
 		*RosterSummary, *HintText->GetText().ToString());
 	if (HudSummary != LastLoggedHudState)
 	{
@@ -388,4 +481,25 @@ void UStudyM2HUDWidget::OnReadyButtonClicked()
 	UE_LOG(LogTemp, Log, TEXT("[M2HUD] 准备按钮点击：slot=%d 当前 ready=%d -> 请求 ready=%d"),
 		PS->GetSlotIndex(), PS->IsReady() ? 1 : 0, bWantsReady ? 1 : 0);
 	PC->RequestSetReady(bWantsReady);
+}
+
+void UStudyM2HUDWidget::OnEnterMineButtonClicked()
+{
+	AstudyPlayerController* PC = Cast<AstudyPlayerController>(GetOwningPlayer());
+	if (!PC)
+	{
+		return;
+	}
+
+	const AstudyMultiplayerPlayerState* PS = PC->GetPlayerState<AstudyMultiplayerPlayerState>();
+	if (!PS)
+	{
+		return;
+	}
+
+	const bool bEnterMine = !PS->IsInMine();
+	UE_LOG(LogTemp, Log, TEXT("[M2HUD] 下矿/回营地按钮点击：slot=%d 当前 zone=%s -> 请求 %s"),
+		PS->GetSlotIndex(), PS->IsInMine() ? TEXT("Mine") : TEXT("Camp"),
+		bEnterMine ? TEXT("下矿") : TEXT("回营地"));
+	PC->RequestMineAction(bEnterMine);
 }

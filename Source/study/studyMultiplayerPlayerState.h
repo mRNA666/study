@@ -67,7 +67,11 @@ public:
 
 	// ---------------- 每人当日次数 / 开采会话 ----------------
 
-	/** 今天已经买了几次开采权（后续规则上限 3） */
+	/** 当前所在区域：营地或矿洞（共享世界用，由服务器写入） */
+	UPROPERTY(ReplicatedUsing = OnRep_Zone, BlueprintReadOnly, Category = "Player|State")
+	EStudyPlayerZone Zone = EStudyPlayerZone::Camp;
+
+	/** 今天已经买了几次开采权（M2 共享世界当前上限 3） */
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Daily")
 	int32 RightsBoughtToday = 0;
 
@@ -109,6 +113,12 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Player|State")
 	bool IsAlive() const { return bAlive; }
 
+	UFUNCTION(BlueprintPure, Category = "Player|State")
+	bool IsInMine() const { return Zone == EStudyPlayerZone::Mine; }
+
+	UFUNCTION(BlueprintPure, Category = "Player|State")
+	EStudyPlayerZone GetZone() const { return Zone; }
+
 	// ---------------- 服务器状态迁移入口 ----------------
 
 	/** 只允许服务器调用：分配座位号（M1 接口，保留）。 */
@@ -123,6 +133,18 @@ public:
 	/** 只在服务器调用：设置准备状态。业务校验在 GameMode::HandleReadyRequest。 */
 	void SetReadyOnServer(bool bInReady);
 
+	/**
+	 * 只在服务器调用：开始一次开采会话。费用/次数/会话时间由 GameMode 校验并传入。
+	 * 传送到矿洞 spawn 点在 GameMode 里做；这里只改每个 PlayerState 自己的状态。
+	 */
+	void BeginMiningSessionOnServer(int32 Price, float DurationSeconds, float StopClockMinutes);
+
+	/** 只在服务器调用：推进这名玩家自己的开采倒计时。 */
+	void TickMiningSessionOnServer(float DeltaSeconds);
+
+	/** 只在服务器调用：结束开采会话并把 Zone 切回营地（不退款、不改已用次数）。 */
+	void EndMiningSessionOnServer();
+
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 protected:
@@ -134,4 +156,7 @@ protected:
 
 	UFUNCTION()
 	void OnRep_Ready();
+
+	UFUNCTION()
+	void OnRep_Zone();
 };

@@ -37,6 +37,10 @@ public:
 	UFUNCTION()
 	void OnReadyButtonClicked();
 
+	/** 下矿 / 提前回营地按钮：同样只发请求，状态由服务器复制回来。 */
+	UFUNCTION()
+	void OnEnterMineButtonClicked();
+
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
@@ -50,6 +54,7 @@ private:
 
 	UPROPERTY() TObjectPtr<UTextBlock> LocalNameText;
 	UPROPERTY() TObjectPtr<UTextBlock> LocalStateText;
+	UPROPERTY() TObjectPtr<UTextBlock> LocalZoneText;
 	UPROPERTY() TObjectPtr<UTextBlock> LocalCashText;
 	UPROPERTY() TObjectPtr<UTextBlock> LocalGoldText;
 
@@ -58,6 +63,8 @@ private:
 
 	UPROPERTY() TObjectPtr<UButton> ReadyButton;
 	UPROPERTY() TObjectPtr<UTextBlock> ReadyButtonText;
+	UPROPERTY() TObjectPtr<UButton> EnterMineButton;
+	UPROPERTY() TObjectPtr<UTextBlock> EnterMineButtonText;
 	UPROPERTY() TObjectPtr<UTextBlock> HintText;
 
 	/** 上一次写日志的界面摘要：只在状态变化时打日志，不按帧刷屏。 */

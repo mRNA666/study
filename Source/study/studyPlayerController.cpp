@@ -15,6 +15,9 @@
 #include "studyMultiplayerPlayerState.h"
 #include "studyGameState.h"
 #include "InputCoreTypes.h"
+#include "EngineUtils.h"
+#include "studyCharacter.h"
+#include "GameFramework/CharacterMovementComponent.h"
 
 AstudyPlayerController::AstudyPlayerController()
 {
@@ -79,6 +82,7 @@ void AstudyPlayerController::SetupInputComponent()
 	{
 		InputComponent->BindKey(EKeys::F, IE_Pressed, this, &AstudyPlayerController::OnM2ReadyKey);
 		InputComponent->BindKey(EKeys::Tab, IE_Pressed, this, &AstudyPlayerController::OnM2CursorKey);
+		InputComponent->BindKey(EKeys::G, IE_Pressed, this, &AstudyPlayerController::OnM2MineKey);
 	}
 	
 }
@@ -102,6 +106,54 @@ void AstudyPlayerController::RequestSetReady(bool bWantsReady)
 
 	// 不在本地改 PlayerState.bReady：服务器校验并修改后，由属性复制更新到这里。
 	ServerSetReady(bWantsReady);
+}
+
+void AstudyPlayerController::RequestMineAction(bool bEnterMine)
+{
+	UE_LOG(LogTemp, Log, TEXT("[M2World] RequestMineAction：本地请求 %s | NetMode=%d | IsLocal=%d"),
+		bEnterMine ? TEXT("下矿") : TEXT("提前回营地"), static_cast<int32>(GetNetMode()), IsLocalController() ? 1 : 0);
+
+	// 只发请求；扣钱、次数、Zone、传送全部由服务器校验后决定。
+	ServerRequestMineAction(bEnterMine);
+}
+
+void AstudyPlayerController::ServerRequestMineAction_Implementation(bool bEnterMine)
+{
+	AstudyMultiplayerGameMode* GM = GetWorld() ? Cast<AstudyMultiplayerGameMode>(GetWorld()->GetAuthGameMode()) : nullptr;
+	if (!GM)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[M2World] ServerRequestMineAction：当前不是 M2 联机 GameMode，忽略（%s）"), *GetNameSafe(this));
+		return;
+	}
+
+	GM->HandleMineActionRequest(this, bEnterMine);
+}
+
+void AstudyPlayerController::ClientM2TeleportPawn_Implementation(FVector Location, FRotator Rotation)
+{
+	if (!IsLocalController())
+	{
+		return;
+	}
+
+	APawn* LocalPawn = GetPawn();
+	if (!LocalPawn)
+	{
+		return;
+	}
+
+	if (ACharacter* LocalCharacter = Cast<ACharacter>(LocalPawn))
+	{
+		if (UCharacterMovementComponent* Move = LocalCharacter->GetCharacterMovement())
+		{
+			Move->StopMovementImmediately();
+		}
+	}
+
+	LocalPawn->TeleportTo(Location, Rotation, false, true);
+	SetControlRotation(Rotation);
+	UE_LOG(LogTemp, Log, TEXT("[M2World] Client 收到服务器传送：本地 Pawn -> loc=%s rot=%s"),
+		*Location.ToCompactString(), *Rotation.ToCompactString());
 }
 
 void AstudyPlayerController::ServerSetReady_Implementation(bool bWantsReady)
@@ -132,6 +184,14 @@ void AstudyPlayerController::StudyState()
 	LogM2ClientSnapshot(TEXT("Console"));
 }
 
+void AstudyPlayerController::StudyMine()
+{
+	if (const AstudyMultiplayerPlayerState* PS = GetPlayerState<AstudyMultiplayerPlayerState>())
+	{
+		RequestMineAction(!PS->IsInMine());
+	}
+}
+
 void AstudyPlayerController::OnM2ReadyKey()
 {
 	AstudyMultiplayerPlayerState* PS = GetPlayerState<AstudyMultiplayerPlayerState>();
@@ -144,6 +204,21 @@ void AstudyPlayerController::OnM2ReadyKey()
 	UE_LOG(LogTemp, Log, TEXT("[M2HUD] 按 F：slot=%d 当前 ready=%d -> 请求 ready=%d"),
 		PS->GetSlotIndex(), PS->IsReady() ? 1 : 0, bWantsReady ? 1 : 0);
 	RequestSetReady(bWantsReady);
+}
+
+void AstudyPlayerController::OnM2MineKey()
+{
+	AstudyMultiplayerPlayerState* PS = GetPlayerState<AstudyMultiplayerPlayerState>();
+	if (!PS)
+	{
+		return;
+	}
+
+	const bool bEnterMine = !PS->IsInMine();
+	UE_LOG(LogTemp, Log, TEXT("[M2HUD] 按 G：slot=%d 当前 zone=%s -> 请求 %s"),
+		PS->GetSlotIndex(), PS->IsInMine() ? TEXT("Mine") : TEXT("Camp"),
+		bEnterMine ? TEXT("下矿") : TEXT("提前回营地"));
+	RequestMineAction(bEnterMine);
 }
 
 void AstudyPlayerController::OnM2CursorKey()
@@ -219,11 +294,12 @@ void AstudyPlayerController::LogM2ClientSnapshot(const FString& Label) const
 		}
 
 		UE_LOG(LogTemp, Log,
-			TEXT("[M2][%s] Client：slot=%d name=%s cash=%d gold=%.1f stash=%.2f bag=%d favor=%d loan=%.1f rights=%d bets=%d rejected=%d ready=%d alive=%d trips=%d profit=%d"),
+			TEXT("[M2][%s] Client：slot=%d name=%s cash=%d gold=%.1f stash=%.2f bag=%d favor=%d loan=%.1f rights=%d bets=%d rejected=%d ready=%d alive=%d trips=%d profit=%d zone=%s mineTime=%.1f stop=%.1f"),
 			*Label, Slot, *PS->GetPlayerName(), PS->Cash, PS->GoldGrams, PS->StashedGoldGrams,
 			PS->HandicraftBag.Num(), PS->FenceFavor, PS->LoanBalance,
 			PS->RightsBoughtToday, PS->RouletteBetsToday, PS->bBuyerRejectedToday ? 1 : 0,
-			PS->IsReady() ? 1 : 0, PS->IsAlive() ? 1 : 0, PS->MyTrips, PS->RouletteProfit);
+			PS->IsReady() ? 1 : 0, PS->IsAlive() ? 1 : 0, PS->MyTrips, PS->RouletteProfit,
+			PS->IsInMine() ? TEXT("Mine") : TEXT("Camp"), PS->MineTimeLeft, PS->MineStopClockMinutes);
 	}
 }
 
@@ -324,6 +400,7 @@ bool AstudyPlayerController::ValidateM2ClientSnapshot(int32 Phase) const
 		const bool bAlive = PS->IsAlive();
 
 		Expect(bAlive, TEXT("PlayerState bAlive 初始应为 true"));
+		Expect(PS->GetZone() == EStudyPlayerZone::Camp, TEXT("M2 状态冒烟期间不应有人离开营地"));
 		Expect(PS->IsReady() == bExpectedReady, TEXT("某人的 bReady 与阶段预期不符"));
 		Expect(PS->RightsBoughtToday == (bPendingDailyMarkers ? 1 : 0), TEXT("RightsBoughtToday 未按预期复制/清零"));
 		Expect(PS->RouletteBetsToday == (bPendingDailyMarkers ? 1 : 0), TEXT("RouletteBetsToday 未按预期复制/清零"));
@@ -403,6 +480,237 @@ void AstudyPlayerController::ServerM2SmokeAck_Implementation(int32 Phase, bool b
 	if (GM)
 	{
 		GM->HandleM2SmokeAck(this, Phase, bSnapshotOk);
+	}
+#endif
+}
+
+void AstudyPlayerController::LogM2WorldSnapshot(const FString& Label) const
+{
+	const UWorld* World = GetWorld();
+	const AstudyGameState* GS = World ? World->GetGameState<AstudyGameState>() : nullptr;
+	if (!GS)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[M2WorldSmoke][%s] Client：没有 GameState"), *Label);
+		return;
+	}
+
+	UE_LOG(LogTemp, Log,
+		TEXT("[M2WorldSmoke][%s] Client：NetMode=%d Map=%s Day=%d Clock=%.2f Ready=%d/%d | 以下按座位列出复制状态与本端看到的角色位置"),
+		*Label, static_cast<int32>(GetNetMode()), *World->GetMapName(), GS->GetDayIndex(), GS->GetClockMinutes(),
+		GS->GetReadyPlayerCount(), AstudyGameState::MaxPlayers);
+
+	for (int32 Seat = 0; Seat < AstudyGameState::MaxPlayers; ++Seat)
+	{
+		const AstudyMultiplayerPlayerState* PS = nullptr;
+		for (APlayerState* Candidate : GS->PlayerArray)
+		{
+			const AstudyMultiplayerPlayerState* StudyPS = Cast<AstudyMultiplayerPlayerState>(Candidate);
+			if (StudyPS && StudyPS->GetSlotIndex() == Seat)
+			{
+				PS = StudyPS;
+				break;
+			}
+		}
+
+		FVector CharacterLocation = FVector::ZeroVector;
+		bool bHasCharacter = false;
+		for (TActorIterator<AstudyCharacter> It(World); It; ++It)
+		{
+			const AstudyMultiplayerPlayerState* CharPS = It->GetPlayerState<AstudyMultiplayerPlayerState>();
+			if (CharPS && CharPS->GetSlotIndex() == Seat)
+			{
+				CharacterLocation = It->GetActorLocation();
+				bHasCharacter = true;
+				break;
+			}
+		}
+
+		if (!PS)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[M2WorldSmoke][%s] Client：slot %d 没有 PlayerState"), *Label, Seat);
+			continue;
+		}
+
+		UE_LOG(LogTemp, Log,
+			TEXT("[M2WorldSmoke][%s] Client：slot=%d zone=%s cash=%d rights=%d trips=%d mineTime=%.1f stop=%.1f ready=%d pawnFound=%d loc=%s"),
+			*Label, Seat, PS->IsInMine() ? TEXT("Mine") : TEXT("Camp"), PS->Cash,
+			PS->RightsBoughtToday, PS->MyTrips, PS->MineTimeLeft, PS->MineStopClockMinutes,
+			PS->IsReady() ? 1 : 0, bHasCharacter ? 1 : 0, *CharacterLocation.ToCompactString());
+	}
+}
+
+bool AstudyPlayerController::ValidateM2WorldSnapshot(int32 Phase) const
+{
+#if !UE_BUILD_SHIPPING
+	const UWorld* World = GetWorld();
+	const AstudyGameState* GS = World ? World->GetGameState<AstudyGameState>() : nullptr;
+	const AstudyMultiplayerPlayerState* LocalPS = GetPlayerState<AstudyMultiplayerPlayerState>();
+	FString Failure;
+
+	auto Expect = [&Failure](bool bCondition, const TCHAR* What)
+	{
+		if (!bCondition && Failure.IsEmpty())
+		{
+			Failure = What;
+		}
+	};
+
+	Expect(GS != nullptr, TEXT("GameState 不存在"));
+	Expect(LocalPS != nullptr, TEXT("本地 PlayerState 不存在"));
+	Expect(Phase >= 0 && Phase <= 4, TEXT("未知的共享世界冒烟阶段"));
+	if (!GS || !LocalPS || Phase < 0 || Phase > 4)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[M2WorldSmoke] Client 校验失败 Phase=%d：%s"), Phase, *Failure);
+		return false;
+	}
+
+	Expect(World->GetMapName().Contains(TEXT("SharedWorld")), TEXT("当前客户端不在 SharedWorld 统一地图里"));
+	Expect(GS->GetPhase() == EGamePhase::InProgress, TEXT("共享 Phase 不是 InProgress"));
+	Expect(GS->PlayerArray.Num() == AstudyGameState::MaxPlayers, TEXT("客户端看到的 PlayerArray 不是 4 人"));
+	Expect(GS->GetDayIndex() == (Phase == 4 ? 2 : 1), TEXT("DayIndex 与共享世界阶段预期不符"));
+	Expect(GS->GetReadyPlayerCount() == 0, TEXT("共享世界冒烟期间 ReadyCount 应一直为 0"));
+
+	// 每阶段预期：[Phase][Slot]。0=营地，1=矿洞。
+	static const bool bMine[5][4] = {
+		{ false, false, false, false },
+		{ true,  false, false, false },
+		{ false, true,  false, false },
+		{ false, false, false, false },
+		{ false, false, false, false }
+	};
+	static const int32 ExpectedCash[5][4] = {
+		{ 4000, 4000, 4000, 4000 },
+		{ 0,    4000, 4000, 4000 },
+		{ 0,    0,    4000, 4000 },
+		{ 0,    0,    4000, 4000 },
+		{ 0,    0,    0,    4000 }
+	};
+	static const int32 ExpectedRights[5][4] = {
+		{ 0, 0, 0, 0 },
+		{ 1, 0, 0, 0 },
+		{ 1, 1, 0, 0 },
+		{ 1, 1, 0, 0 },
+		{ 0, 0, 0, 0 }
+	};
+	static const int32 ExpectedTrips[5][4] = {
+		{ 0, 0, 0, 0 },
+		{ 1, 0, 0, 0 },
+		{ 1, 1, 0, 0 },
+		{ 1, 1, 0, 0 },
+		{ 1, 1, 1, 0 }
+	};
+
+	const AstudyMultiplayerPlayerState* BySlot[AstudyGameState::MaxPlayers] = { nullptr, nullptr, nullptr, nullptr };
+	for (APlayerState* Candidate : GS->PlayerArray)
+	{
+		const AstudyMultiplayerPlayerState* StudyPS = Cast<AstudyMultiplayerPlayerState>(Candidate);
+		Expect(StudyPS != nullptr, TEXT("PlayerArray 里有非 AstudyMultiplayerPlayerState"));
+		if (!StudyPS)
+		{
+			continue;
+		}
+		const int32 Seat = StudyPS->GetSlotIndex();
+		Expect(Seat >= 0 && Seat < AstudyGameState::MaxPlayers && BySlot[Seat] == nullptr,
+			TEXT("PlayerState 的 SlotIndex 不是唯一的 0-3"));
+		if (Seat >= 0 && Seat < AstudyGameState::MaxPlayers && BySlot[Seat] == nullptr)
+		{
+			BySlot[Seat] = StudyPS;
+		}
+	}
+
+	for (int32 Seat = 0; Seat < AstudyGameState::MaxPlayers; ++Seat)
+	{
+		const AstudyMultiplayerPlayerState* PS = BySlot[Seat];
+		Expect(PS != nullptr, TEXT("缺少某个座位的 PlayerState"));
+		if (!PS)
+		{
+			continue;
+		}
+
+		const bool bExpectMine = bMine[Phase][Seat];
+		Expect(PS->IsInMine() == bExpectMine, TEXT("某人的 Zone 与阶段预期不符"));
+		Expect(PS->Cash == ExpectedCash[Phase][Seat], TEXT("某人的 Cash 与阶段预期不符"));
+		Expect(PS->RightsBoughtToday == ExpectedRights[Phase][Seat], TEXT("某人的 RightsBoughtToday 与阶段预期不符"));
+		Expect(PS->MyTrips == ExpectedTrips[Phase][Seat], TEXT("某人的 MyTrips 与阶段预期不符"));
+		Expect(!PS->IsReady(), TEXT("共享世界冒烟期间有人处于已准备状态"));
+
+		if (bExpectMine)
+		{
+			Expect(PS->MineTimeLeft > 150.f && PS->MineTimeLeft <= AstudyGameState::MineDurationSeconds,
+				TEXT("矿洞倒计时不在预期的 150~180 秒窗口"));
+			Expect(PS->MineStopClockMinutes > GS->GetClockMinutes(), TEXT("矿洞收工时间应晚于当前共享时钟"));
+		}
+		else
+		{
+			Expect(PS->MineTimeLeft == 0.f && PS->MineStopClockMinutes == 0.f, TEXT("不在矿洞的人不应有开采倒计时"));
+		}
+
+		// 位置也校验：每个客户端都应看到对应座位在正确区域（证明确实只传送了那个人）。
+		FVector CharacterLocation = FVector::ZeroVector;
+		bool bHasCharacter = false;
+		for (TActorIterator<AstudyCharacter> It(World); It; ++It)
+		{
+			const AstudyMultiplayerPlayerState* CharPS = It->GetPlayerState<AstudyMultiplayerPlayerState>();
+			if (CharPS && CharPS->GetSlotIndex() == Seat)
+			{
+				CharacterLocation = It->GetActorLocation();
+				bHasCharacter = true;
+				break;
+			}
+		}
+		Expect(bHasCharacter, TEXT("客户端少看到了一个角色"));
+		if (bHasCharacter)
+		{
+			if (bExpectMine)
+			{
+				Expect(CharacterLocation.Y > 6000.f
+					&& FVector::Dist2D(CharacterLocation, FVector(0.f, 6500.f, 0.f)) < 450.f,
+					TEXT("该在矿洞的角色没有出现在矿洞区域"));
+			}
+			else
+			{
+				Expect(FMath::Abs(CharacterLocation.Y) < 1500.f, TEXT("该在营地的角色没有出现在营地区域"));
+			}
+		}
+	}
+
+	if (!Failure.IsEmpty())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[M2WorldSmoke] Client 校验失败 Phase=%d：%s"), Phase, *Failure);
+		return false;
+	}
+
+	UE_LOG(LogTemp, Log, TEXT("[M2WorldSmoke] Client 校验通过 Phase=%d（本地 slot=%d）"), Phase, LocalPS->GetSlotIndex());
+	return true;
+#else
+	return false;
+#endif
+}
+
+void AstudyPlayerController::ClientM2WorldSmokeMineAction_Implementation(bool bEnterMine)
+{
+#if !UE_BUILD_SHIPPING
+	UE_LOG(LogTemp, Log, TEXT("[M2WorldSmoke] 客户端收到服务器测试请求：RequestMineAction(%d)"), bEnterMine ? 1 : 0);
+	RequestMineAction(bEnterMine);
+#endif
+}
+
+void AstudyPlayerController::ClientM2WorldSmokeReport_Implementation(int32 Phase)
+{
+#if !UE_BUILD_SHIPPING
+	LogM2WorldSnapshot(FString::Printf(TEXT("ReportPhase%d"), Phase));
+	const bool bSnapshotOk = ValidateM2WorldSnapshot(Phase);
+	ServerM2WorldSmokeAck(Phase, bSnapshotOk);
+#endif
+}
+
+void AstudyPlayerController::ServerM2WorldSmokeAck_Implementation(int32 Phase, bool bSnapshotOk)
+{
+#if !UE_BUILD_SHIPPING
+	AstudyMultiplayerGameMode* GM = GetWorld() ? Cast<AstudyMultiplayerGameMode>(GetWorld()->GetAuthGameMode()) : nullptr;
+	if (GM)
+	{
+		GM->HandleM2WorldSmokeAck(this, Phase, bSnapshotOk);
 	}
 #endif
 }

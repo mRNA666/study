@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
+#include "studyMatchTypes.h"
 #include "studyMultiplayerGameMode.generated.h"
 
 class AstudyGameState;
@@ -16,8 +17,12 @@ class AstudyMultiplayerPlayerState;
  *   - 接收客户端的“准备/取消准备”请求，以连接对应的 PlayerState 为准写状态；
  *   - 四名真人全部准备 -> 服务器清当日状态并换到下一天 08:00。
  *
+ * M2 共享世界阶段再增加：
+ *   - 一个关卡内同时有营地与矿洞（SharedWorld.umap），进出矿只传送单个玩家；
+ *   - 服务器按 PlayerState 维护每人独立的 180 秒开采会话、次数/扣费与回营地。
+ *
  * 单机版仍走原来的 BP_FirstPersonGameMode / studyGameMode，不走本类。
- * 挖矿、市场、下注、终局等规则尚未迁移，M2 目前只跑通“状态复制 + 准备换天”。
+ * 矿块破坏/掉落/拾取的服务器权威尚未迁移，市场、下注、终局也仍是后续步骤。
  */
 UCLASS()
 class STUDY_API AstudyMultiplayerGameMode : public AGameModeBase
@@ -39,8 +44,17 @@ public:
 	 */
 	bool HandleReadyRequest(APlayerController* Requester, bool bWantsReady);
 
+	/**
+	 * 服务器权威入口：下矿 / 提前回营地请求（原型阶段由 HUD 按钮或 G 键触发）。
+	 * 传送到哪个坐标由服务器的地图 spawn 标记决定；客户端只传一个 bool。
+	 */
+	bool HandleMineActionRequest(APlayerController* Requester, bool bEnterMine);
+
 	/** 仅 -M2StateSmoke 冒烟测试用：汇总客户端回传的快照校验结果。 */
 	void HandleM2SmokeAck(APlayerController* Requester, int32 Phase, bool bSnapshotOk);
+
+	/** 仅 -M2WorldSmoke 冒烟测试用：汇总客户端回传的共享世界快照校验结果。 */
+	void HandleM2WorldSmokeAck(APlayerController* Requester, int32 Phase, bool bSnapshotOk);
 
 protected:
 	virtual void InitGameState() override;
@@ -61,6 +75,18 @@ private:
 
 	/** 把服务器当前完整状态写进日志，便于和客户端快照对照。 */
 	void LogServerSnapshot(const TCHAR* Label) const;
+
+	/** 只有服务器调用：推进所有在矿洞里的玩家的独立倒计时并处理超时/20:00 回营地。 */
+	void TickMiningSessions(float DeltaSeconds);
+
+	/** 从地图标记里找某座位、某区域的传送目标（没找到时给安全兜底）。 */
+	FTransform FindM2SpawnTransform(EStudyPlayerZone Zone, int32 Slot) const;
+
+	/** 只传送这一名玩家的 Pawn 到目标区域（不切关卡，不影响其他玩家）。 */
+	bool TeleportPlayerToZone(AstudyMultiplayerPlayerState* PS, EStudyPlayerZone Zone) const;
+
+	/** 服务器把一名在矿洞的玩家送回营地并清除其开采会话。 */
+	void ReturnPlayerToCampOnServer(AstudyMultiplayerPlayerState* PS, const FString& Reason);
 
 	/** 仅 -M1NetSmoke：四人齐后由服务器推角色移动，验证移动复制。 */
 	float NetSmokeStartTime = -1.f;
@@ -87,4 +113,21 @@ private:
 	double M2SmokeSatisfiedAt = -1.0;
 	int32 M2SmokeAckMask[4] = { 0, 0, 0, 0 };
 	bool M2SmokeAckOk[4] = { true, true, true, true };
+
+	// ---------------- 仅 -M2WorldSmoke 的统一共享世界开发测试 ----------------
+	void TickM2WorldSmoke(double Now);
+	void SendM2WorldReports(int32 Phase);
+	void SendM2WorldMineAction(AstudyMultiplayerPlayerState* Target, bool bEnterMine);
+	bool AllWorldSmokeAcksReceived(int32 Phase) const
+	{
+		return Phase >= 0 && Phase < 5 && M2WorldSmokeAckMask[Phase] == 0xF;
+	}
+
+	bool bM2WorldSmokeStarted = false;
+	int32 M2WorldSmokeStep = 0;
+	double M2WorldSmokeNextActionTime = 0.0;
+	double M2WorldSmokeDeadline = 0.0;
+	double M2WorldSmokeSatisfiedAt = -1.0;
+	int32 M2WorldSmokeAckMask[5] = { 0, 0, 0, 0, 0 };
+	bool M2WorldSmokeAckOk[5] = { true, true, true, true, true };
 };

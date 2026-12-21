@@ -33,6 +33,21 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Study|Match")
 	void RequestSetReady(bool bWantsReady);
 
+	/**
+	 * UI / 蓝图 / 控制台调用：bEnterMine=true 请求下矿，false 请求提前回营地。
+	 * 只发 Server RPC；传送、扣费、次数、会话时间都以服务器校验和复制为准。
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Study|Match")
+	void RequestMineAction(bool bEnterMine);
+
+	/**
+	 * 服务器命令拥有者客户端把自己的 Pawn 瞬移到目标区域（长距离同图传送）。
+	 * 仅靠 CharacterMovement 的普通位置纠偏在跨区域大跳时会被客户端以
+	 * “base 未解析”为由忽略，所以由服务器显式发一条 Reliable Client RPC 让本地 Pawn TeleportTo。
+	 */
+	UFUNCTION(Client, Reliable)
+	void ClientM2TeleportPawn(FVector Location, FRotator Rotation);
+
 	/** 控制台：StudyReady / StudyUnready / StudyState，便于无 UI 时调试状态复制。 */
 	UFUNCTION(Exec)
 	void StudyReady();
@@ -42,6 +57,10 @@ public:
 
 	UFUNCTION(Exec)
 	void StudyState();
+
+	/** 控制台：按当前复制下来的所在区域，切换请求下矿 / 提前回营地。 */
+	UFUNCTION(Exec)
+	void StudyMine();
 
 	/** 仅 -M2StateSmoke 冒烟：服务器让某个客户端发起一次真实的 Server RPC 准备请求。 */
 	UFUNCTION(Client, Reliable)
@@ -54,6 +73,18 @@ public:
 	/** 仅 -M2StateSmoke 冒烟：客户端把快照校验结果回传服务器。 */
 	UFUNCTION(Server, Reliable)
 	void ServerM2SmokeAck(int32 Phase, bool bSnapshotOk);
+
+	/** 仅 -M2WorldSmoke：服务器让某个客户端发起一次真实的下矿 / 回营地请求。 */
+	UFUNCTION(Client, Reliable)
+	void ClientM2WorldSmokeMineAction(bool bEnterMine);
+
+	/** 仅 -M2WorldSmoke：客户端打印并校验统一共享世界快照，再把结果 ACK 回服务器。 */
+	UFUNCTION(Client, Reliable)
+	void ClientM2WorldSmokeReport(int32 Phase);
+
+	/** 仅 -M2WorldSmoke：客户端把共享世界快照校验结果回传服务器。 */
+	UFUNCTION(Server, Reliable)
+	void ServerM2WorldSmokeAck(int32 Phase, bool bSnapshotOk);
 
 protected:
 
@@ -90,14 +121,25 @@ protected:
 	UFUNCTION(Server, Reliable)
 	void ServerSetReady(bool bWantsReady);
 
+	/** 客户端 -> 服务器的下矿 / 回营地请求。服务器只认这条连接对应的 PlayerState。 */
+	UFUNCTION(Server, Reliable)
+	void ServerRequestMineAction(bool bEnterMine);
+
 	/** 把本端看到的共享状态和全部 PlayerState 写进日志。 */
 	void LogM2ClientSnapshot(const FString& Label) const;
 
 	/** 校验本端快照是否符合 -M2StateSmoke 的某个阶段；不符合时输出第一条差异。 */
 	bool ValidateM2ClientSnapshot(int32 Phase) const;
 
+	/** 逐行打印客户端看到的 Zone、每人倒计时、四个角色位置（共享世界验证用）。 */
+	void LogM2WorldSnapshot(const FString& Label) const;
+
+	/** 校验 -M2WorldSmoke 的某阶段快照。 */
+	bool ValidateM2WorldSnapshot(int32 Phase) const;
+
 	/** M2 最小 HUD 的键盘入口：F = 准备/取消，Tab = 在鼠标模式与第一人称鼠标视角间切换。 */
 	void OnM2ReadyKey();
 	void OnM2CursorKey();
+	void OnM2MineKey();
 	void ToggleM2CursorMode();
 };

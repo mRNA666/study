@@ -50,6 +50,11 @@ public:
 	static constexpr int32 StartingCash = 4000;
 	static constexpr int32 StartingFenceFavor = 60;
 
+	/** M2 共享世界：下矿一次的固定费用、每天上限、一次开采实时秒数（与旧单机当前口径一致） */
+	static constexpr int32 MineRightPrice = 4000;
+	static constexpr int32 MaxMineRightsPerDay = 3;
+	static constexpr float MineDurationSeconds = 180.f;
+
 	/** 一天从 8:00 开始，20:00 结束；1 真实秒 = 1 游戏分钟（60 秒 = 1 游戏小时） */
 	static constexpr float DayStartMinutes = 8.f * 60.f;
 	static constexpr float DayEndMinutes = 20.f * 60.f;

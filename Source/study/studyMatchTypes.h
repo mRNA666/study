@@ -9,6 +9,14 @@
 #include "CoreMinimal.h"
 #include "studyMatchTypes.generated.h"
 
+/** M2 统一共享世界里，玩家目前所在的区域（由服务器写、复制给客户端）。 */
+UENUM(BlueprintType)
+enum class EStudyPlayerZone : uint8
+{
+	Camp UMETA(DisplayName = "营地"),
+	Mine UMETA(DisplayName = "矿洞")
+};
+
 /**
  * 8 个工艺品品类（用现有 8 个模型命名）
  */
