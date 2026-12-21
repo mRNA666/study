@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameStateBase.h"
+#include "studyMatchTypes.h"
 #include "studyGameState.generated.h"
 
 /**
@@ -23,9 +24,18 @@ enum class EGamePhase : uint8
 	Finished		UMETA(DisplayName = "已结束")
 };
 
+class AstudyMultiplayerPlayerState;
+
 /**
- * 一局比赛的共享状态：现在什么阶段、还剩多少秒。
- * 只存"所有人都该知道的数据"，规则和流程放在 GameMode。
+ * 一局比赛的“共享状态”：只存所有真人玩家都该看到、且由服务器唯一写入的真值。
+ *
+ * M2 状态底座里已经归位的有：
+ *   - 阶段 / 第几天 / 时钟 / 准备人数
+ *   - 黑市日价、砸价乘数、黑商严格度、正规买家额度、货架
+ *   - 旧单机结算面板还依赖的最终数字与提示文字（M2 尚未接入新终局）
+ *
+ * 每人的现金、金重、背包、贷款、次数、准备/存活不在这里，见
+ * AstudyMultiplayerPlayerState。规则流程由 AstudyMultiplayerGameMode 在服务器上跑。
  */
 UCLASS()
 class STUDY_API AstudyGameState : public AGameStateBase
@@ -33,46 +43,55 @@ class STUDY_API AstudyGameState : public AGameStateBase
 	GENERATED_BODY()
 
 public:
+	// ---------------- M2 对局规则常量（与旧单机当前基线一致） ----------------
+
+	static constexpr int32 MaxPlayers = 4;
+	static constexpr int32 TotalDays = 12;
+	static constexpr int32 StartingCash = 4000;
+	static constexpr int32 StartingFenceFavor = 60;
+
+	/** 一天从 8:00 开始，20:00 结束；1 真实秒 = 1 游戏分钟（60 秒 = 1 游戏小时） */
+	static constexpr float DayStartMinutes = 8.f * 60.f;
+	static constexpr float DayEndMinutes = 20.f * 60.f;
+	static constexpr float RealSecondsPerGameHour = 60.f;
+
+	/** 正规基准价：1 g 黄金 = 1000 币 */
+	static constexpr int32 BasePricePerGram = 1000;
+
+	/** 黑市初始日价 / 正规买家一季初始额度 */
+	static constexpr float InitialBlackMarketDailyRate = 0.65f;
+	static constexpr float InitialBuyerQuotaGrams = 2000.f;
+
+	/** 旧单机结算面板用过的黑市系数，保留给仍在引用它的单机代码。 */
+	static constexpr float BlackMarketRate = 0.65f;
+
+	// ---------------- 共享：阶段 / 时间 ----------------
+
 	/** 当前阶段 */
 	UPROPERTY(ReplicatedUsing = OnRep_Phase, BlueprintReadOnly, Category = "Match")
 	EGamePhase Phase = EGamePhase::WaitingToStart;
 
-	/** 距离结束还剩多少秒（只在 InProgress 阶段有意义） */
+	/** 距离结束还剩多少秒（M2 底座暂未使用，保留给后续规则） */
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Match")
 	float TimeRemaining = 0.f;
 
-	/** 第几天（从 1 开始）。跨关卡的真值在 GameInstance 里，这里只是给 HUD 看的副本 */
-	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Match")
+	/** 第几天（从 1 开始，最多 TotalDays 天） */
+	UPROPERTY(ReplicatedUsing = OnRep_DayIndex, BlueprintReadOnly, Category = "Match")
 	int32 DayIndex = 1;
 
-	/** 游戏内时间，单位分钟。480 = 8:00，1080 = 18:00 */
+	/** 游戏内时间，单位分钟。480 = 8:00，1200 = 20:00 */
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Match")
-	float ClockMinutes = 480.f;
+	float ClockMinutes = DayStartMinutes;
 
-	/** 结算时的最终现金（含未卖金重的折算） */
-	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Match")
-	int32 FinalCash = 0;
+	/** 已经点准备的真实玩家人数（服务器扫描 PlayerArray 后写入） */
+	UPROPERTY(ReplicatedUsing = OnRep_ReadyPlayerCount, BlueprintReadOnly, Category = "Match")
+	int32 ReadyPlayerCount = 0;
 
-	/** 结算时，未卖掉的黄金折算出了多少币（明细用） */
-	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Match")
-	int32 FinalUnsoldCash = 0;
+	UFUNCTION(BlueprintPure, Category = "Match")
+	EGamePhase GetPhase() const { return Phase; }
 
-	int32 GetFinalUnsoldCash() const { return FinalUnsoldCash; }
-	void SetFinalUnsoldCash(int32 InCash) { FinalUnsoldCash = InCash; }
-
-	/** 结算时被扣掉的黑社会的放数（没还的部分直接进这里，显示用） */
-	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Match")
-	int32 FinalLoanDebt = 0;
-
-	int32 GetFinalLoanDebt() const { return FinalLoanDebt; }
-	void SetFinalLoanDebt(int32 InDebt) { FinalLoanDebt = InDebt; }
-
-	/** 本次开采按游戏时钟几点收工（0 = 不在矿里，HUD 不显示） */
-	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Match")
-	float MineStopClockMinutes = 0.f;
-
-	float GetMineStopClock() const { return MineStopClockMinutes; }
-	void SetMineStopClock(float InMinutes) { MineStopClockMinutes = InMinutes; }
+	UFUNCTION(BlueprintPure, Category = "Match")
+	float GetTimeRemaining() const { return TimeRemaining; }
 
 	UFUNCTION(BlueprintPure, Category = "Match")
 	int32 GetDayIndex() const { return DayIndex; }
@@ -81,18 +100,81 @@ public:
 	float GetClockMinutes() const { return ClockMinutes; }
 
 	UFUNCTION(BlueprintPure, Category = "Match")
-	int32 GetFinalCash() const { return FinalCash; }
+	int32 GetReadyPlayerCount() const { return ReadyPlayerCount; }
 
-	/** 服务器调用：更新天数与时钟 */
+	/** 服务器调用：初始化/重开一局共享状态。客户端调用会被忽略。 */
+	void ResetForMatch();
+
+	/** 只在服务器调用：切阶段 */
+	void SetPhase(EGamePhase NewPhase);
+
+	/** 只在服务器调用：更新天数与时钟 */
 	void SetClock(float InMinutes, int32 InDay);
 
-	/** 服务器调用：结算分数 */
-	void SetFinalCash(int32 InCash) { FinalCash = InCash; }
+	/** 只在服务器调用：按固定倍率推进时钟，到 20:00 自动停住（不会自动换天）。 */
+	void AdvanceClockBy(float DeltaRealSeconds);
 
-	/** 黑市收购价系数（好感度"熟人"档 65%，见 PRD §2.9） */
-	static constexpr float BlackMarketRate = 0.65f;
+	/** 只在服务器调用：换到下一天 08:00。终局拦截由 GameMode 负责。 */
+	void BeginNewDay();
 
-	// ---------------- 回营地提示 ----------------
+	/** 只在服务器调用：按 PlayerArray 重算准备人数并写入共享状态。 */
+	int32 RefreshReadyPlayerCount();
+
+	/** 只在服务器调用：更新剩余时间（后续规则用） */
+	void SetTimeRemaining(float NewRemaining);
+
+	// ---------------- 共享：市场（数据已归位，M2 暂未接市场逻辑） ----------------
+
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Market")
+	float BlackMarketDailyRate = InitialBlackMarketDailyRate;
+
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Market")
+	float BlackMarketMultiplier = 1.f;
+
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Market")
+	float FenceStrictness = 0.f;
+
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Market")
+	float BuyerQuotaGrams = InitialBuyerQuotaGrams;
+
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Market")
+	int32 ShelfDay = 0;
+
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Market")
+	TArray<FShelfSlot> Shelf;
+
+	// ---------------- 旧单机 HUD 仍读取的共享显示字段 ----------------
+	// M2 联机底座不修改这些字段；它们不是每名玩家的真值。
+
+	/** 单机结算时的最终现金（含未卖金重的折算） */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Match")
+	int32 FinalCash = 0;
+
+	/** 单机结算时，未卖掉的黄金折算出了多少币（明细用） */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Match")
+	int32 FinalUnsoldCash = 0;
+
+	/** 单机结算时被扣掉的黑社会的放数 */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Match")
+	int32 FinalLoanDebt = 0;
+
+	UFUNCTION(BlueprintPure, Category = "Match")
+	int32 GetFinalCash() const { return FinalCash; }
+
+	int32 GetFinalUnsoldCash() const { return FinalUnsoldCash; }
+
+	int32 GetFinalLoanDebt() const { return FinalLoanDebt; }
+
+	/** 服务器调用：结算现金（仅旧单机流程使用） */
+	void SetFinalCash(int32 InCash);
+
+	/** 服务器调用：结算未卖黄金折现（仅旧单机流程使用） */
+	void SetFinalUnsoldCash(int32 InCash);
+
+	/** 服务器调用：结算扣掉的贷款（仅旧单机流程使用） */
+	void SetFinalLoanDebt(int32 InDebt);
+
+	// ---------------- 旧单机回营地提示（共享显示字段） ----------------
 
 	/** 这一趟从矿洞带回来多少克黄金（0 = 不显示） */
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Match")
@@ -110,7 +192,7 @@ public:
 	const FString& GetNoticeText() const { return NoticeText; }
 	float GetNoticeTimeLeft() const { return NoticeTimeLeft; }
 
-	/** 服务器调用：弹一条"本趟带回 xx g"的提示 */
+	/** 服务器调用：弹一条“本趟带回 xx g”的提示 */
 	void ShowGoldNotice(float Grams, float Seconds);
 
 	/** 服务器调用：弹一条纯文字提示 */
@@ -119,68 +201,18 @@ public:
 	/** 服务器每帧调用：把提示的剩余时间往下扣 */
 	void TickNotice(float DeltaSeconds);
 
-	/**
-	 * 每个玩家已交回的黄金克数。索引 = 玩家序号。
-	 * 现在单机只有索引 0；联机时改成按 PlayerState 映射。
-	 */
-	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Match")
-	TArray<float> PlayerGoldGrams;
-
-	/** 一共卸了几趟货 */
-	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Match")
-	int32 UnloadCount = 0;
-
-	/** 读某个玩家已交回的黄金（索引越界返回 0） */
-	UFUNCTION(BlueprintPure, Category = "Match")
-	float GetGoldGrams(int32 PlayerIndex) const;
-
-	/** 一共卸了几趟货（结算面板显示用） */
-	int32 GetUnloadCount() const { return UnloadCount; }
-
-	/**
-	 * 每个玩家的现金（币）。索引 = 玩家序号；现在单机只有 0。
-	 * 注意：现金**不会**在卸货时自动产生 —— 必须把金重卖给商人（见 SellAllGold）。
-	 */
-	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Match")
-	TArray<int32> PlayerCash;
-
-	/** 读某个玩家的现金（索引越界返回 0） */
-	UFUNCTION(BlueprintPure, Category = "Match")
-	int32 GetCash(int32 PlayerIndex) const;
-
-	/** 花现金：够就扣掉并返回 true，不够返回 false 不扣 */
-	bool SpendCash(int32 PlayerIndex, int32 Amount);
-
-	/**
-	 * 把某个玩家的全部金重按 PricePerGram 卖掉（PRD §2.9 的成交公式）。
-	 * @param PricePerGram  实际成交单价 = 正规基准价 × 好感度系数 × 市场乘数
-	 * @return 这次得到的现金（没有金可卖返回 0）
-	 */
-	int32 SellAllGold(int32 PlayerIndex, int32 PricePerGram);
-
-	/** 只在服务器调用：卸货时**只加金重**，不产生现金 */
-	void AddGoldGrams(int32 PlayerIndex, float Grams);
-
-	/** 正规基准价：1 g 黄金 = 1000 币（PRD §2.9 成交公式里的"正规基准价"） */
-	static constexpr int32 BasePricePerGram = 1000;
-
-	/** 读阶段。HUD / Character 用这个，不要直接碰成员变量 */
-	UFUNCTION(BlueprintPure, Category = "Match")
-	EGamePhase GetPhase() const { return Phase; }
-
-	UFUNCTION(BlueprintPure, Category = "Match")
-	float GetTimeRemaining() const { return TimeRemaining; }
-
-	/** 只在服务器调用：切阶段 */
-	void SetPhase(EGamePhase NewPhase);
-
-	/** 只在服务器调用：更新剩余时间 */
-	void SetTimeRemaining(float NewRemaining);
-
 protected:
 	/** 阶段变化时的回调。服务器手动调一次，客户端由复制触发 —— 两边行为一致 */
 	UFUNCTION()
 	void OnRep_Phase();
+
+	/** 天数变化时在客户端打一行日志（验证共享状态复制用） */
+	UFUNCTION()
+	void OnRep_DayIndex();
+
+	/** 准备人数变化时在客户端打一行日志 */
+	UFUNCTION()
+	void OnRep_ReadyPlayerCount();
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 };

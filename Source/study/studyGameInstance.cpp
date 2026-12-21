@@ -39,6 +39,7 @@ void UstudyGameInstance::ResetRun()
 
 	// 赛季统计
 	MyTrips = 0;
+	UnloadCount = 0;
 	RouletteProfit = 0;
 
 	// 对手也要重新开局

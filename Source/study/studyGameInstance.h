@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Engine/GameInstance.h"
+#include "studyMatchTypes.h"
 #include "studyGameInstance.generated.h"
 
 /**
@@ -14,79 +15,13 @@
  * 存在 GameState 里，一传送就归零了。GameInstance 是整个进程唯一的，所以放这里。
  */
 /**
- * 8 个工艺品品类（用现有 8 个模型命名）
- */
-enum class EHandicraftCategory : uint8
-{
-	GoldLock = 0,	// 金锁
-	GoldMask,		// 金面具
-	GoldEgg,		// 金蛋
-	GoldToad,		// 金蟾
-	GoldGoblet,		// 金杯
-	GoldShield,		// 金盾
-	GoldLamp,		// 金灯
-	GoldStatue,		// 金像
-	Count
-};
-
-/** 一件工艺品 */
-USTRUCT(BlueprintType)
-struct FHandicraftItem
-{
-	GENERATED_BODY()
-
-	/** 0~7，对应 EHandicraftCategory */
-	UPROPERTY(BlueprintReadOnly, Category = "Handicraft")
-	int32 Category = 0;
-
-	/** 标称金重（g） */
-	UPROPERTY(BlueprintReadOnly, Category = "Handicraft")
-	float NominalGrams = 0.f;
-
-	/** 真实含金量 0~1（玩家看不到，除非花 500 鉴定） */
-	UPROPERTY(BlueprintReadOnly, Category = "Handicraft")
-	float RealPurity = 0.f;
-
-	/** 黑商报的含金量 0~1（可能吹高） */
-	UPROPERTY(BlueprintReadOnly, Category = "Handicraft")
-	float DeclaredPurity = 0.f;
-
-	/** 买入价（币） */
-	UPROPERTY(BlueprintReadOnly, Category = "Handicraft")
-	int32 Price = 0;
-
-	/** 是否已经花 500 鉴定过 */
-	UPROPERTY(BlueprintReadOnly, Category = "Handicraft")
-	bool bAppraised = false;
-
-	/** 老板话术 */
-	UPROPERTY(BlueprintReadOnly, Category = "Handicraft")
-	FString SalesPitch;
-};
-
-/** 货架上的一格（含"被谁买走了"） */
-USTRUCT(BlueprintType)
-struct FShelfSlot
-{
-	GENERATED_BODY()
-
-	UPROPERTY(BlueprintReadOnly, Category = "Handicraft")
-	FHandicraftItem Item;
-
-	UPROPERTY(BlueprintReadOnly, Category = "Handicraft")
-	bool bSold = false;
-
-	UPROPERTY(BlueprintReadOnly, Category = "Handicraft")
-	FString BuyerName;
-};
-
-/**
  * 一个「模拟对手」的状态。
  *
  * 它不是一个真的 AI 角色 —— 没有寻路、没有模型，只是一套跟着游戏时钟跑的小状态机。
  * 这样排行榜上会有人跟你抢，但不用为寻路/AI 控制器再花两天。
  *
- * 放在 FHandicraftItem 之后：对手也会从黑商柜台买工艺品，得把买到的货存起来。
+ * 工艺品 / 货架共用类型在 studyMatchTypes.h。对手也会从黑商柜台买工艺品，
+ * 所以这里也要存 FHandicraftItem；这些都是旧单机运行时状态，尚未迁到服务器权威状态。
  */
 USTRUCT(BlueprintType)
 struct FRivalState
@@ -207,6 +142,10 @@ public:
 	/** 这局总共下过几次矿（买开采权就算一次） */
 	UPROPERTY(BlueprintReadOnly, Category = "Stats")
 	int32 MyTrips = 0;
+
+	/** 这局一共在营地卸了几趟货（只给旧单机结算面板显示用） */
+	UPROPERTY(BlueprintReadOnly, Category = "Stats")
+	int32 UnloadCount = 0;
 
 	/** 轮盘赌的净盈亏（赢了 +返还-押注，输了 -押注）。称号「赌得最赚」用它 */
 	UPROPERTY(BlueprintReadOnly, Category = "Stats")

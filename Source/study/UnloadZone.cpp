@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 
 #include "UnloadZone.h"
@@ -6,7 +6,6 @@
 #include "Components/StaticMeshComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "studyCharacter.h"
-#include "studyGameState.h"
 #include "studyGameInstance.h"
 
 AUnloadZone::AUnloadZone()
@@ -63,23 +62,27 @@ void AUnloadZone::OnTriggerBeginOverlap(UPrimitiveComponent* /*OverlappedComp*/,
 		return;
 	}
 
-	// 记到 GameState 上。
-	// 现在单机，玩家序号固定 0；将来联机时改成按 PlayerId 映射。
+	UstudyGameInstance* GI = Cast<UstudyGameInstance>(UGameplayStatics::GetGameInstance(this));
+	if (!GI)
+	{
+		return;
+	}
+
+	// 单机版：真值在 GameInstance 里。M2 联机版必须改走各自 PlayerState 的服务器权威入口，
+	// 不能再把一个人的收益写到共享 GameState。
 	if (bStashOnly)
 	{
 		// 矿洞里的暂存点：先存进 GameInstance，等玩家回到营地才一次性结算。
 		// 切关卡会销毁 GameState，所以必须存到 GameInstance 才活得下来。
-		if (UstudyGameInstance* GI = Cast<UstudyGameInstance>(UGameplayStatics::GetGameInstance(this)))
-		{
-			GI->StashedGoldGrams += Delivered;
-			UE_LOG(LogTemp, Log, TEXT("[Stash] 暂存 +%.1f g，累计 %.1f g（回营地后结算）"),
-				Delivered, GI->StashedGoldGrams);
-		}
+		GI->StashedGoldGrams += Delivered;
+		UE_LOG(LogTemp, Log, TEXT("[Stash] 暂存 +%.1f g，累计 %.1f g（回营地后结算）"),
+			Delivered, GI->StashedGoldGrams);
 		return;
 	}
 
-	if (AstudyGameState* GS = GetWorld() ? GetWorld()->GetGameState<AstudyGameState>() : nullptr)
-	{
-		GS->AddGoldGrams(0, Delivered);
-	}
+	// 营地卸货：进入玩家可出售的金重，并记一次卸货。
+	GI->GoldGrams += Delivered;
+	GI->UnloadCount++;
+	UE_LOG(LogTemp, Log, TEXT("[Bag] 营地卸货：+%.1f g，可售金重 %.1f g，累计卸货 %d 趟"),
+		Delivered, GI->GoldGrams, GI->UnloadCount);
 }

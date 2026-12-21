@@ -491,9 +491,10 @@ void UStudyHUDWidget::Refresh()
 			FString::Printf(TEXT("第 %d/%d 天    %02d:%02d"),
 				GS->GetDayIndex(), UstudyGameInstance::TotalDays, Total / 60, Total % 60)));
 
-		if (GS->GetMineStopClock() > 0.f)
+		const UstudyGameInstance* GI = Cast<UstudyGameInstance>(UGameplayStatics::GetGameInstance(this));
+		if (GI && GI->MineStopClockMinutes > 0.f)
 		{
-			const int32 Stop = FMath::FloorToInt(GS->GetMineStopClock());
+			const int32 Stop = FMath::FloorToInt(GI->MineStopClockMinutes);
 			MineTimeText->SetText(FText::FromString(FString::Printf(TEXT("开采至   %02d:%02d"), Stop / 60, Stop % 60)));
 			MineTimeText->SetVisibility(ESlateVisibility::HitTestInvisible);
 		}
@@ -627,12 +628,13 @@ void UStudyHUDWidget::Refresh()
 			const int32 Unsold = GS->GetFinalUnsoldCash();
 			const int32 Sold = Total - Unsold;
 			const int32 LoanDebt = GS->GetFinalLoanDebt();
+			const UstudyGameInstance* SettlementRun = Cast<UstudyGameInstance>(UGameplayStatics::GetGameInstance(this));
 
 			SettlementCashText->SetText(FText::FromString(FText::AsNumber(Total).ToString()));
 
 			FString Info = FString::Printf(
 				TEXT("卖金所得 %d  +  未卖黄金折算 %d\n卸货 %d 趟"),
-				Sold, Unsold, GS->GetUnloadCount());
+				Sold, Unsold, SettlementRun ? SettlementRun->UnloadCount : 0);
 
 			if (LoanDebt > 0)
 			{

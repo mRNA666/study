@@ -7,6 +7,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "EnhancedInputComponent.h"
 #include "InputActionValue.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -25,12 +26,21 @@
 #include "Kismet/GameplayStatics.h"
 #include "LadderActor.h"
 #include "EngineUtils.h"
+#include "UObject/ConstructorHelpers.h"
 #include "study.h"
+#include "studyMultiplayerPlayerState.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 DEFINE_LOG_CATEGORY(LogTemplateCharacter);
 
 AstudyCharacter::AstudyCharacter()
 {
+	// ---- M1 联机骨架 ----
+	// 角色需要被服务器复制到其他客户端；移动由 CharacterMovement 负责复制。
+	bReplicates = true;
+	GetCharacterMovement()->SetIsReplicated(true);
+
 	// Set size for collision capsule
 	GetCapsuleComponent()->InitCapsuleSize(55.f, 96.0f);
 	
@@ -79,11 +89,43 @@ AstudyCharacter::AstudyCharacter()
 	HeadLight->SetLightColor(FLinearColor(1.f, 0.94f, 0.82f));
 	HeadLight->SetCastShadows(true);
 
+	// 没有角色模型（别人 clone 仓库后没有 Content/Characters）时，其他玩家只能看到一个胶囊。
+	// 这里给远程视角加一个最简占位柱，让 M1 的“四人在同一世界互相看见”可验证。
+	// 它只对非拥有者可见（OwnerNoSee）；真模型存在时在 BeginPlay 里隐藏。
+	MultiplayerFallbackBody = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("MultiplayerFallbackBody"));
+	MultiplayerFallbackBody->SetupAttachment(GetCapsuleComponent());
+	MultiplayerFallbackBody->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	MultiplayerFallbackBody->SetGenerateOverlapEvents(false);
+	MultiplayerFallbackBody->SetOnlyOwnerSee(false);
+	MultiplayerFallbackBody->SetOwnerNoSee(true);
+	MultiplayerFallbackBody->SetRelativeLocation(FVector(0.f, 0.f, -12.f));
+	MultiplayerFallbackBody->SetRelativeScale3D(FVector(0.42f, 0.42f, 1.6f));
+
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> FallbackCylinderMesh(
+		TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	if (FallbackCylinderMesh.Succeeded())
+	{
+		MultiplayerFallbackBody->SetStaticMesh(FallbackCylinderMesh.Object);
+	}
+
 }
 
 void AstudyCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+
+	// M1：有完整角色网格就显示网格；没有网格才显示占位柱（只对远程玩家可见）。
+	if (MultiplayerFallbackBody)
+	{
+		const bool bHasThirdPersonMesh = GetMesh() && GetMesh()->GetSkeletalMeshAsset() != nullptr;
+		MultiplayerFallbackBody->SetVisibility(!bHasThirdPersonMesh);
+	}
+
+#if !UE_BUILD_SHIPPING
+	// M1 联机冒烟测试用：每个客户端都能从日志看到它拿到了几个角色（1 个自己 + 3 个远程）。
+	UE_LOG(LogTemp, Log, TEXT("[NetTest] Character BeginPlay: %s | NetMode=%d | LocalRole=%d | LocallyControlled=%d"),
+		*GetName(), static_cast<int32>(GetNetMode()), static_cast<int32>(GetLocalRole()), IsLocallyControlled() ? 1 : 0);
+#endif
 
 	// 相机位置：由 CameraOffset 决定（可在角色蓝图的类默认值里调）
 	if (UCameraComponent* Cam = GetFirstPersonCameraComponent())
@@ -146,6 +188,24 @@ void AstudyCharacter::Tick(float DeltaSeconds)
 	{
 		TransitionTimeLeft = FMath::Max(TransitionTimeLeft - DeltaSeconds, 0.f);
 	}
+
+#if !UE_BUILD_SHIPPING
+	// 仅开发冒烟测试：-M1NetSmoke 时每秒打一次服务器/各客户端看到的角色位置。
+	if (FParse::Param(FCommandLine::Get(), TEXT("M1NetSmoke")) && GetWorld())
+	{
+		const float Now = GetWorld()->GetTimeSeconds();
+		if (Now >= NextNetSmokeLogTime)
+		{
+			NextNetSmokeLogTime = Now + 1.f;
+			const AstudyMultiplayerPlayerState* PS = GetPlayerState<AstudyMultiplayerPlayerState>();
+			UE_LOG(LogTemp, Log, TEXT("[M1Smoke] %s | NetMode=%d | Slot=%d | LocallyControlled=%d | Loc=%s"),
+				*GetName(), static_cast<int32>(GetNetMode()),
+				PS ? PS->GetSlotIndex() : -1,
+				IsLocallyControlled() ? 1 : 0,
+				*GetActorLocation().ToCompactString());
+		}
+	}
+#endif
 
 	// ---- 脚步：按"走过的距离"触发，而不是按时间 ----
 	// 按时间触发的话，跑起来脚步会变稀、慢走会变密，听起来很假。

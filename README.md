@@ -1,6 +1,6 @@
 # 脏金 / Dirty Gold
 
-- UE 5.7 + C++ 的第一人称「竞争挖金」原型：挖矿、在黑市赌工艺品的真假、和三个模拟对手抢同一批货。
+- UE 5.9 + C++ 的第一人称「竞争挖金」原型：挖矿、在黑市赌工艺品的真假、和三个模拟对手抢同一批货。
 - 这是一个可玩原型：核心循环（挖矿 → 变现 → 竞争 → 结算）完整，PRD 里的地契、工具铺、岩层分级还没做。
 - > 设计细节见 [`Docs/PRD.md`](Docs/PRD.md)。
 - **demo压缩包**：夸克网盘链接：https://pan.quark.cn/s/7ddce42cf69b?pwd=NDR7 提取码：NDR7
@@ -31,13 +31,24 @@
 
 ## 怎么跑
 
-**环境**：Windows 10/11 · UE 5.7 · VS2022
+**环境**：Windows 10/11 · UE 5.9 · VS2022
 
 1. `git clone` 本仓库（不含角色美术资源，所以看不到自己的手，见「已知限制」）
 2. 右键 `study.uproject` → **Generate Visual Studio project files**
 3. 打开 `study.sln`，配置 **Development Editor / Win64**，生成 `studyEditor`
    （或直接双击 `study.uproject`，提示「重新编译模块」时选「是」）
 4. 打开 `/Game/Maps/Camp`，点 **Play**
+
+### 联机 M2 状态底座
+
+`feature/m2-state-base` 分支在 M1 四人骨架之上接了服务器权威的状态底座：
+共享的日期/时钟/准备人数/市场字段在 `AstudyGameState`，每人的现金/金重/背包/好感/贷款/次数/准备/存活在
+`AstudyMultiplayerPlayerState`；客户端只发 `RequestSetReady` Server RPC，四人全准备后由服务器换天并复制。
+详见 [`Docs/M2-联机状态底座说明.md`](Docs/M2-联机状态底座说明.md)。
+
+这一版还没有联机 UI 与挖矿/市场/下注/终局同步，仍属于 M2 开发中的第一步，不是完整联机可玩版。
+在 `/Game/Maps/NetTest` 用 Listen Server 开 4 人 PIE 后，各窗口控制台可用 `StudyReady`、`StudyUnready`、`StudyState` 调试；
+自动复现验证运行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-state-smoke.ps1`。
 
 
 
@@ -51,7 +62,7 @@
   因此**移动、跳跃、挖矿、交易、HUD 全部正常**，只是看不到自己的手。
   想要完整的手部：在 UE 里 `Add Feature or Content Pack → First Person`，或在角色蓝图里指定任意人形骨骼网格。
 - **商人是引擎自带的圆柱**（`/Engine/BasicShapes/Cylinder`），不依赖任何项目美术资源 —— 保证 clone 即可见。
-- 目前只有 **Camp / Mine1** 两张地图。
+- 地图有 **Camp / Mine1**（旧单机流程）和 **NetTest**（M1/M2 联机测试场）。
 
 ---
 

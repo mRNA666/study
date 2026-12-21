@@ -1,0 +1,137 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/PlayerState.h"
+#include "studyGameState.h"
+#include "studyMultiplayerPlayerState.generated.h"
+
+/**
+ * M2 联机的“每人独立状态”。
+ *
+ * 这里只放属于某一个真人的真值：现金、金重、工艺品背包、黑商好感、贷款、
+ * 当日次数、准备与本局存活状态等。服务器修改；属性每帧由引擎复制给所有客户端。
+ *
+ * 注意：PlayerState 不是 GameInstance。客户端本地不能直接改这些字段来“生效”：
+ * 所有写入都走 GameMode 的服务器权威入口，再由复制更新到各端。
+ */
+UCLASS()
+class STUDY_API AstudyMultiplayerPlayerState : public APlayerState
+{
+	GENERATED_BODY()
+
+public:
+	AstudyMultiplayerPlayerState();
+
+	// ---------------- 身份 ----------------
+
+	/** 0-3；服务器在 PostLogin 时分配，客户端只读取复制下来的值 */
+	UPROPERTY(ReplicatedUsing = OnRep_SlotIndex, BlueprintReadOnly, Category = "Multiplayer")
+	int32 SlotIndex = -1;
+
+	UFUNCTION(BlueprintPure, Category = "Multiplayer")
+	int32 GetSlotIndex() const { return SlotIndex; }
+
+	// ---------------- 每人资产 / 成长 ----------------
+
+	/** 现金（币），只由服务器动作修改 */
+	UPROPERTY(ReplicatedUsing = OnRep_Cash, BlueprintReadOnly, Category = "Player|Economy")
+	int32 Cash = AstudyGameState::StartingCash;
+
+	/** 已经带回营地、还没卖出的黄金（g） */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Economy")
+	float GoldGrams = 0.f;
+
+	/** 矿洞暂存点里还没结算回营地的黄金（g） */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Economy")
+	float StashedGoldGrams = 0.f;
+
+	/** 每人自己的工艺品背包 */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Economy")
+	TArray<FHandicraftItem> HandicraftBag;
+
+	/** 对黑商的好感度 0~100 */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Economy")
+	int32 FenceFavor = AstudyGameState::StartingFenceFavor;
+
+	/** 欠黑社会的钱（含已滚入的利息），下一天利率等规则随后续迭代接入 */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Economy")
+	float LoanBalance = 0.f;
+
+	/** 本次正规买家窗口是否还没抽检过（每人各自的新手保护） */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Market")
+	bool bBuyerFirstPass = true;
+
+	/** 今天是否已经被正规买家拒绝 */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Market")
+	bool bBuyerRejectedToday = false;
+
+	// ---------------- 每人当日次数 / 开采会话 ----------------
+
+	/** 今天已经买了几次开采权（后续规则上限 3） */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Daily")
+	int32 RightsBoughtToday = 0;
+
+	/** 今天已经下了几注（后续规则 1~3 注） */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Daily")
+	int32 RouletteBetsToday = 0;
+
+	/** 本次下矿还剩多少真实秒（<=0 表示当前没有开采会话） */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Daily")
+	float MineTimeLeft = 0.f;
+
+	/** 本次开采按游戏时钟几点收工（0 = 当前不在矿里） */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Daily")
+	float MineStopClockMinutes = 0.f;
+
+	// ---------------- 每人赛季统计 ----------------
+
+	/** 这一局总共下过几次矿 */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Stats")
+	int32 MyTrips = 0;
+
+	/** 轮盘赌净盈亏 */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Stats")
+	int32 RouletteProfit = 0;
+
+	// ---------------- 准备 / 存活 ----------------
+
+	/** 是否已经准备换到下一天（服务器改，复制给所有客户端） */
+	UPROPERTY(ReplicatedUsing = OnRep_Ready, BlueprintReadOnly, Category = "Player|State")
+	bool bReady = false;
+
+	/** 是否仍在局内（被处决/淘汰后为 false；离开房间的玩家会被直接移除 PlayerState） */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|State")
+	bool bAlive = true;
+
+	UFUNCTION(BlueprintPure, Category = "Player|State")
+	bool IsReady() const { return bReady; }
+
+	UFUNCTION(BlueprintPure, Category = "Player|State")
+	bool IsAlive() const { return bAlive; }
+
+	// ---------------- 服务器状态迁移入口 ----------------
+
+	/** 只允许服务器调用：分配座位号（M1 接口，保留）。 */
+	void SetSlotIndex(int32 InSlotIndex);
+
+	/** 只在服务器调用：新的一局开始时，把这名真人的状态重置为初始值。 */
+	void InitializeForMatch(int32 InSlot);
+
+	/** 只在服务器调用：新的一天开始，清准备状态与当日次数，跨天资产保留。 */
+	void BeginNewDayOnServer();
+
+	/** 只在服务器调用：设置准备状态。业务校验在 GameMode::HandleReadyRequest。 */
+	void SetReadyOnServer(bool bInReady);
+
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+protected:
+	UFUNCTION()
+	void OnRep_SlotIndex();
+
+	UFUNCTION()
+	void OnRep_Cash();
+
+	UFUNCTION()
+	void OnRep_Ready();
+};

@@ -413,7 +413,6 @@ void AstudyGameMode::Tick(float DeltaSeconds)
 	{
 		GI->MineTimeLeft = 0.f;
 		GI->MineStopClockMinutes = 0.f;
-		GS->SetMineStopClock(0.f);
 
 		// 背包里没交的黄金先带走，别让人白挖
 		UstudyGameInstance::CollectCarriedGoldFromPlayers(GetWorld());
@@ -434,21 +433,15 @@ void AstudyGameMode::Tick(float DeltaSeconds)
 	if (MapName.Contains(TEXT("Mine")) && GI->MineTimeLeft > 0.f)
 	{
 		GI->MineTimeLeft -= DeltaSeconds;
-		GS->SetMineStopClock(GI->MineStopClockMinutes);
 
 		if (GI->MineTimeLeft <= 0.f)
 		{
 			GI->MineTimeLeft = 0.f;
-			GS->SetMineStopClock(0.f);
 
 			UE_LOG(LogTemp, Log, TEXT("[Mine] 开采时间到，强制送回营地"));
 
 			BeginReturnToCamp(TEXT("返回营地......"));
 		}
-	}
-	else if (GS->GetMineStopClock() != 0.f)
-	{
-		GS->SetMineStopClock(0.f);
 	}
 
 	// 最后一天 20:00 → 结算。
