@@ -73,7 +73,8 @@ try {
         $clientExtraArgs += '-M1NetSmoke'
     }
 
-    $server = Start-Process -FilePath $EditorCmd -PassThru -ArgumentList $serverArgs
+    # Headless smoke: keep the console window hidden so repeated UnrealEditor-Cmd launches do not pop up on screen.
+    $server = Start-Process -FilePath $EditorCmd -PassThru -WindowStyle Hidden -ArgumentList $serverArgs
     $owned.Add($server)
 
     if (-not (Wait-LogPattern -Path $serverLog -Pattern '\[M2\] InitGameState' -TimeoutSec 90)) {
@@ -89,7 +90,7 @@ try {
             "-abslog=$clientLog", '-log'
         )
         $clientArgs += $clientExtraArgs
-        $client = Start-Process -FilePath $EditorCmd -PassThru -ArgumentList $clientArgs
+        $client = Start-Process -FilePath $EditorCmd -PassThru -WindowStyle Hidden -ArgumentList $clientArgs
         $owned.Add($client)
 
         $deadline = (Get-Date).AddSeconds(85)

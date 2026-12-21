@@ -41,13 +41,20 @@
 
 ### 联机 M2 状态底座
 
-`feature/m2-state-base` 分支在 M1 四人骨架之上接了服务器权威的状态底座：
+`main` 上已经在 M1 四人骨架之上接了服务器权威的状态底座：
 共享的日期/时钟/准备人数/市场字段在 `AstudyGameState`，每人的现金/金重/背包/好感/贷款/次数/准备/存活在
 `AstudyMultiplayerPlayerState`；客户端只发 `RequestSetReady` Server RPC，四人全准备后由服务器换天并复制。
+M2-B1 新增了一个纯 C++ 的最小准备 HUD：左上显示共享时间/准备人数/自己的现金，右上列出 `Player1–4`
+的准备状态，底部是准备按钮。
 详见 [`Docs/M2-联机状态底座说明.md`](Docs/M2-联机状态底座说明.md)。
 
-这一版还没有联机 UI 与挖矿/市场/下注/终局同步，仍属于 M2 开发中的第一步，不是完整联机可玩版。
-在 `/Game/Maps/NetTest` 用 Listen Server 开 4 人 PIE 后，各窗口控制台可用 `StudyReady`、`StudyUnready`、`StudyState` 调试；
+这一版还没有挖矿/市场/下注/终局同步，仍属于 M2 开发中的早期步骤，不是完整联机可玩版。
+在 `/Game/Maps/NetTest` 用 Listen Server 开 4 人 PIE 后：
+
+- **F**：准备 / 取消准备
+- **Tab**：切换鼠标模式，呼出鼠标后可以直接点底部的准备按钮；再按 Tab 回到第一人称鼠标视角
+- 也可以在每个 PIE 窗口的控制台直接输入 `StudyReady`、`StudyUnready`、`StudyState`
+
 自动复现验证运行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-state-smoke.ps1`。
 
 
@@ -76,6 +83,7 @@
 | **1 – 6** | 对话里选第 1–6 个选项（也可以直接用鼠标点） |
 | **↑ ↓ / 滚轮** | 对话列表翻页（卖工艺品 / 听泉鉴宝）；PageUp / PageDown 一次翻一页 |
 | B | 工艺品背包 |
-| Tab | 资产排行 |
+| Tab | 旧单机：资产排行 · M2 联机：切换鼠标模式（点击 HUD 按钮） |
 | T | 头灯开关 |
+| F | M2 联机：准备 / 取消准备 |
 | Esc | 关面板 / 暂停菜单 |

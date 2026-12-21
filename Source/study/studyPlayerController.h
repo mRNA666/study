@@ -95,4 +95,9 @@ protected:
 
 	/** 校验本端快照是否符合 -M2StateSmoke 的某个阶段；不符合时输出第一条差异。 */
 	bool ValidateM2ClientSnapshot(int32 Phase) const;
+
+	/** M2 最小 HUD 的键盘入口：F = 准备/取消，Tab = 在鼠标模式与第一人称鼠标视角间切换。 */
+	void OnM2ReadyKey();
+	void OnM2CursorKey();
+	void ToggleM2CursorMode();
 };

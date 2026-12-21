@@ -3,6 +3,7 @@
 #include "studyGameState.h"
 #include "studyPlayerController.h"
 #include "studyCharacter.h"
+#include "StudyM2HUD.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
@@ -67,7 +68,10 @@ AstudyMultiplayerGameMode::AstudyMultiplayerGameMode()
 	// 每人状态放 AstudyMultiplayerPlayerState；它是每名玩家独立的、会从服务器复制。
 	PlayerStateClass = AstudyMultiplayerPlayerState::StaticClass();
 
-	// 这个 GameMode 不设 HUDClass —— 旧 BagHUD / 单机 UI 不参与联机测试。
+	// M2：每个本地客户端创建专用的最小准备 HUD（只读复制状态，按钮走 RequestSetReady）。
+	// 旧 BagHUD / 单机 UI 不参与联机测试；Dedicated Server 不会创建控件。
+	HUDClass = AStudyM2HUD::StaticClass();
+
 	bStartPlayersAsSpectators = false;
 }
 

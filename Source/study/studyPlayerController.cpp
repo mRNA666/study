@@ -14,6 +14,7 @@
 #include "studyMultiplayerGameMode.h"
 #include "studyMultiplayerPlayerState.h"
 #include "studyGameState.h"
+#include "InputCoreTypes.h"
 
 AstudyPlayerController::AstudyPlayerController()
 {
@@ -71,6 +72,14 @@ void AstudyPlayerController::SetupInputComponent()
 			}
 		}
 	}
+
+	// M2 最小 HUD 的快捷键。只对拥有 AstudyMultiplayerPlayerState 的本地玩家生效，
+	// 旧单机 Camp 没这类 PlayerState，两个处理函数会直接返回。
+	if (IsLocalPlayerController() && InputComponent)
+	{
+		InputComponent->BindKey(EKeys::F, IE_Pressed, this, &AstudyPlayerController::OnM2ReadyKey);
+		InputComponent->BindKey(EKeys::Tab, IE_Pressed, this, &AstudyPlayerController::OnM2CursorKey);
+	}
 	
 }
 
@@ -121,6 +130,52 @@ void AstudyPlayerController::StudyUnready()
 void AstudyPlayerController::StudyState()
 {
 	LogM2ClientSnapshot(TEXT("Console"));
+}
+
+void AstudyPlayerController::OnM2ReadyKey()
+{
+	AstudyMultiplayerPlayerState* PS = GetPlayerState<AstudyMultiplayerPlayerState>();
+	if (!PS)
+	{
+		return;
+	}
+
+	const bool bWantsReady = !PS->IsReady();
+	UE_LOG(LogTemp, Log, TEXT("[M2HUD] 按 F：slot=%d 当前 ready=%d -> 请求 ready=%d"),
+		PS->GetSlotIndex(), PS->IsReady() ? 1 : 0, bWantsReady ? 1 : 0);
+	RequestSetReady(bWantsReady);
+}
+
+void AstudyPlayerController::OnM2CursorKey()
+{
+	// Tab 在旧单机里还由 Character 的 OnRankPressed 处理；这里只接管 M2 联机客户端。
+	if (!GetPlayerState<AstudyMultiplayerPlayerState>())
+	{
+		return;
+	}
+
+	ToggleM2CursorMode();
+}
+
+void AstudyPlayerController::ToggleM2CursorMode()
+{
+	const bool bEnterMouseMode = !bShowMouseCursor;
+	SetShowMouseCursor(bEnterMouseMode);
+
+	if (bEnterMouseMode)
+	{
+		FInputModeGameAndUI Mode;
+		Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+		Mode.SetHideCursorDuringCapture(false);
+		SetInputMode(Mode);
+	}
+	else
+	{
+		SetInputMode(FInputModeGameOnly());
+	}
+
+	UE_LOG(LogTemp, Log, TEXT("[M2HUD] 鼠标模式 -> %s（Tab 切换；F 在任何模式下都可准备/取消）"),
+		bEnterMouseMode ? TEXT("开") : TEXT("关"));
 }
 
 void AstudyPlayerController::LogM2ClientSnapshot(const FString& Label) const
