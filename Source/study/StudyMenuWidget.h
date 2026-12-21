@@ -8,18 +8,27 @@
 class UBorder;
 class UButton;
 class UCanvasPanel;
+class UEditableTextBox;
 class UTextBlock;
 class UVerticalBox;
 class USlider;
 
+/** 主菜单当前显示的页。 */
+enum class EStudyMenuPage : uint8
+{
+	None,
+	Main,
+	ModeSelect,
+	Help,
+	Multiplayer,
+	Settings
+};
+
 /**
- * 主菜单 + ESC 设置菜单。
+ * 主菜单 + 模式选择 + 游戏说明 + 多人游戏入口 + ESC 设置菜单。
  *
- * 两个页共用一个控件：主菜单是开场那张黑屏，设置页是 ESC 弹的半透明页。
- * 全部用 C++ 建树，不依赖任何 UMG 资产 —— 和 StudyHUDWidget 一个路子。
- *
- * 打开时会 SetGamePaused(true)，所以游戏时钟会停住，不会在菜单里流失开采时间。
- * 关闭时把音量 / 头灯亮度应用到游戏。
+ * 全部用 C++ 建树，不依赖 UMG 资产。打开菜单时暂停世界并锁定角色输入；
+ * 关闭后恢复输入并应用音量/头灯设置。
  */
 UCLASS()
 class STUDY_API UStudyMenuWidget : public UUserWidget
@@ -27,21 +36,21 @@ class STUDY_API UStudyMenuWidget : public UUserWidget
 	GENERATED_BODY()
 
 public:
-	/** 开场主菜单（不透明的黑底） */
+	/** 开场主菜单（不透明的黑底）。 */
 	void ShowMainMenu();
 
-	/** ESC 设置菜单（半透明，能看见后面的游戏画面） */
+	/** ESC 设置菜单（半透明，能看见后面的游戏画面）。 */
 	void ShowPauseMenu();
 
-	/** 全部隐藏 + 解除暂停 + 应用设置 */
+	/** 全部隐藏 + 解除暂停 + 应用设置。 */
 	void CloseMenu();
 
-	/** ESC：菜单没开就开（设置页），开了就关 */
+	/** ESC：菜单没开就开设置页，开了就在设置页关闭/返回。 */
 	void TogglePauseMenu();
 
 	bool IsMenuOpen() const { return bMenuOpen; }
 
-	/** 把当前的音量 / 头灯亮度应用到游戏 */
+	/** 把当前的音量 / 头灯亮度应用到游戏。 */
 	void ApplySettings();
 
 protected:
@@ -50,40 +59,45 @@ protected:
 	virtual FReply NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
 
 	UFUNCTION() void OnStartClicked();
+	UFUNCTION() void OnSinglePlayerClicked();
+	UFUNCTION() void OnMultiplayerClicked();
+	UFUNCTION() void OnHelpClicked();
+	UFUNCTION() void OnSettingsClicked();
+	UFUNCTION() void OnBackClicked();
+	UFUNCTION() void OnHostClicked();
+	UFUNCTION() void OnJoinClicked();
 	UFUNCTION() void OnResumeClicked();
 	UFUNCTION() void OnQuitClicked();
 	UFUNCTION() void OnVolumeChanged(float Value);
 	UFUNCTION() void OnHeadLightChanged(float Value);
 
 	void BuildLayout();
-	void ShowMenu(bool bMain);
+	void ShowPage(EStudyMenuPage Page);
+	void GoBack();
 	void SetInputLocked(bool bLocked);
 	void UpdateLabels();
+	void StartHost();
+	void StartJoin();
 
-	/** 整块黑底（主菜单不透明 / 设置页半透明） */
-	UPROPERTY()
-	TObjectPtr<UBorder> RootBorder;
+	/** 整块黑底（主菜单系列页不透明 / ESC 设置页半透明）。 */
+	UPROPERTY() TObjectPtr<UBorder> RootBorder;
 
-	UPROPERTY()
-	TObjectPtr<UVerticalBox> MainPage;
+	UPROPERTY() TObjectPtr<UVerticalBox> MainPage;
+	UPROPERTY() TObjectPtr<UVerticalBox> ModePage;
+	UPROPERTY() TObjectPtr<UVerticalBox> HelpPage;
+	UPROPERTY() TObjectPtr<UVerticalBox> MultiplayerPage;
+	UPROPERTY() TObjectPtr<UVerticalBox> PausePage;
 
-	UPROPERTY()
-	TObjectPtr<UVerticalBox> PausePage;
-
-	UPROPERTY()
-	TObjectPtr<USlider> VolumeSlider;
-
-	UPROPERTY()
-	TObjectPtr<USlider> HeadLightSlider;
-
-	UPROPERTY()
-	TObjectPtr<UTextBlock> VolumeValueText;
-
-	UPROPERTY()
-	TObjectPtr<UTextBlock> HeadLightValueText;
+	UPROPERTY() TObjectPtr<USlider> VolumeSlider;
+	UPROPERTY() TObjectPtr<USlider> HeadLightSlider;
+	UPROPERTY() TObjectPtr<UTextBlock> VolumeValueText;
+	UPROPERTY() TObjectPtr<UTextBlock> HeadLightValueText;
+	UPROPERTY() TObjectPtr<UTextBlock> SettingsBackText;
+	UPROPERTY() TObjectPtr<UEditableTextBox> JoinAddressBox;
 
 	bool bMenuOpen = false;
+	EStudyMenuPage CurrentPage = EStudyMenuPage::None;
 
-	/** true = 现在显示的是开场主菜单（没有「继续游戏」按钮） */
-	bool bMainMenuMode = true;
+	/** true = 设置页是从主菜单点“设置”进来的，返回时回主菜单而不是继续游戏。 */
+	bool bSettingsFromMain = false;
 };

@@ -7,6 +7,8 @@
 #include "Kismet/GameplayStatics.h"
 #include "studyCharacter.h"
 #include "studyGameInstance.h"
+#include "studyMultiplayerPlayerState.h"
+#include "studyPlayerController.h"
 
 AUnloadZone::AUnloadZone()
 {
@@ -46,6 +48,24 @@ void AUnloadZone::OnTriggerBeginOverlap(UPrimitiveComponent* /*OverlappedComp*/,
 	AstudyCharacter* Character = Cast<AstudyCharacter>(OtherActor);
 	if (!Character)
 	{
+		return;
+	}
+
+	// M2 营地卸货区：只有拥有者客户端发请求，由服务器把自己的携带金转入个人仓库。
+	if (const AstudyMultiplayerPlayerState* M2PS = Character->GetPlayerState<AstudyMultiplayerPlayerState>())
+	{
+		if (!Character->IsLocallyControlled() || M2PS->IsInMine())
+		{
+			return;
+		}
+		if (M2PS->CarriedWeightKg > 0.01f || M2PS->CarriedGoldGrams > 0.01f)
+		{
+			if (AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(Character->GetController()))
+			{
+				UE_LOG(LogTemp, Log, TEXT("[M2Gold] 进入营地卸货区：发 RequestUnload（只发请求，入账由服务器校验）"));
+				StudyPC->RequestUnload();
+			}
+		}
 		return;
 	}
 

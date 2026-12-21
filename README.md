@@ -39,42 +39,40 @@
    （或直接双击 `study.uproject`，提示「重新编译模块」时选「是」）
 4. 打开 `/Game/Maps/Camp`，点 **Play**
 
-### 联机 M2 状态底座
+### Camp 联机 M2 与主菜单
 
-`main` 上已经在 M1 四人骨架之上接了服务器权威的状态底座：
-共享的日期/时钟/准备人数/市场字段在 `AstudyGameState`，每人的现金/金重/背包/好感/贷款/次数/准备/存活在
-`AstudyMultiplayerPlayerState`；客户端只发 `RequestSetReady` Server RPC，四人全准备后由服务器换天并复制。
-M2-B1 新增了一个纯 C++ 的最小准备 HUD：左上显示共享时间/准备人数/自己的现金，右上列出 `Player1–4`
-的准备状态，底部是准备按钮。
-详见 [`Docs/M2-联机状态底座说明.md`](Docs/M2-联机状态底座说明.md)。
+现在主菜单（`StudyMenuWidget`）保留了「脏  金 / D I R T Y   G O L D」大标题，下面依次是
+**开始游戏 / 游戏说明 / 设置 / 退出游戏**；「开始游戏」再选择 **单人游戏（原三个 AI 对手）** 或
+**多人游戏（四名真人，无 AI）**。多人页提供「创建房间（主机）」和输入主机地址「加入房间」。
 
-这一版已能跑通“下注→下矿→挖矿→拾取→回营地→卸货→黑市整批卖金→四人准备换天”的 M2 服务器权威每日闭环：
-每日强制注、20:00 晚归费和随身金自动入库、黑市日价/严格度/乘数重置、第 12 天锁定都已经接上。
-但还没有工艺品/正规买家/借款还款/银行转账/终局同步，不是完整联机可玩版。
-在 **`/Game/Maps/SharedWorld`** 用 Listen Server 开 4 人 PIE 后，四人在同一张地图的营地里；
-可以逐人下矿到同一张地图的矿洞区域（不切关卡），每人独立 180 秒倒计时、独立回营地：
+- **单人游戏**：仍走原 `studyGameMode` + `studyGameInstance` + 铁头/独眼/疤脸三个 AI 对手；
+  `Camp` / `Mine1` 两关和原有商人、工艺品、贷款、排行、结算都保留。
+- **多人游戏**：以原 **`/Game/Maps/Camp`** 为唯一联机地图，由主机的 Listen Server 使用
+  `studyMultiplayerGameMode` 启动；运行时在 Camp 远离营地的 (0,6500,0) 布置共享矿洞（82 块）。
+  不再有 SharedWorld / NetTest 测试关卡。玩家使用原 Camp 的商人、床、轮盘赌台按 **E** 交互
+  （沿用的 `StudyHUDWidget` 对话界面，没有新的按钮式 M2 HUD）。联机状态由
+  `AstudyGameState` / 各人的 `AstudyMultiplayerPlayerState` 保存并复制。
 
-- **F**：准备 / 取消准备（必须先实际下注一注，或现金为 0 自动完成；否则准备会被服务器拒绝）
-- **G**：下矿（扣 4,000 币、今日次数 +1） / 提前回营地（不退款）
-- **Tab**：切换鼠标模式，呼出鼠标后可以点底部按钮和轮盘按钮；再按 Tab 回到第一人称鼠标视角
-- 也可以在每个 PIE 窗口的控制台直接输入 `StudyReady`、`StudyUnready`、`StudyState`
+联机中已接通的商人交互：
 
-矿洞已接入**服务器权威挖矿**：客户端左键只发瞄准方向，服务器重新射线、改洞数组并生成掉落；
-客户端用复制的 `DigHoles` 重建显示网格；E 拾取也由服务器校验距离/遮挡/负重后累积到 PlayerState 的
-`CarriedWeightKg / CarriedGoldGrams`，HUD 显示背负重量/含金。回到营地后：
+| Camp 里的 NPC / 设施 | M2 下当前可用 |
+|---|---|
+| 矿长 | 买开采权并下矿：扣 4,000 币、每日 3 次、只传送本人到 Camp 内的共享矿洞；到期/20:00 由服务器送回营地（F/G/H/J 快捷键已移除） |
+| 床 | 准备 / 取消准备；未完成每日强制注时不能准备 |
+| 黄金黑商 | 按当前黑市价整批卖出库存黄金（好感、砸价、20:00 收摊已接通；部分卖金/掺黄铜暂未迁移） |
+| 正规买家 | 双数日出现，按 1,000 币/g 收黄金，扣共享额度并砸黑市价（工艺品/掺假暂未迁移） |
+| 黑社会 | 借钱 / 还钱，10% 日息、20,000 上限，服务端校验金额 |
+| 轮盘赌台 | 数字输入下注额 → 选红/黑/绿；每天最多 3 注、至少 1 注、首注 500、上限 50%、全押/零现金规则由服务器结算 |
+| 听泉鉴宝 | 原 NPC 保留并可按 E 打开说明，但联机版工艺品与鉴定暂未迁移 |
+| 营地卸货区 | Camp 中央新增的卸货区（HUD 红框标出）：背着矿走进来自动请求卸货，含金进库存黄金，负重清空 |
 
-- **H**：卸货（背包清空，含金进入库存黄金 `GoldGrams`） · **J**：按当前黑市价卖出全部库存黄金
-  （现金入账、好感/砸价更新；报价显示在 HUD 按钮上）
-- **轮盘**：`Tab` 呼出鼠标后用 `－500 / ＋500` 调选中筹码，再点“押红 / 押黑 / 押绿”。
-  每天最多 3 注、至少 1 注才能准备；首注下限 500、上限为下注前现金的 50%；
-  现金不足 500 自动全押，现金为 0 视为已完成。开奖/返还/次数/收工后限制全由服务器判定。
-- **20:00 收工**：还在矿洞会被传回营地并扣最多 2,000 晚归费；随身含金自动进暂存并回营入库。
-  普通卖金收摊；还没完成强制注的人仍可补第一注，完成后不能继续加注。
+挖矿、拾取、挖出的洞/掉落物全队共享都由服务器权威判定；服务器还会处理 20:00 晚归费/自动入库、
+黑市日价/严格度/乘数重置、每日强制注、四人全准备换天、第 12 天操作锁定（不生成第 13 天）。
+`AstudyGameInstance` 的 `Rivals` 在进入 M2 时清空，不参与联机逻辑。
 
-详见 [`Docs/M2-统一共享世界说明.md`](Docs/M2-统一共享世界说明.md) 和
-[`Docs/M2-服务器权威挖矿说明.md`](Docs/M2-服务器权威挖矿说明.md)。
-变现链路细节见 [`Docs/M2-卸货卖金说明.md`](Docs/M2-卸货卖金说明.md)。
-每日轮转/强制注/晚归/第 12 天锁定见 [`Docs/M2-每日轮转与强制注说明.md`](Docs/M2-每日轮转与强制注说明.md)。
+详见 [`Docs/M2-Camp联机与主菜单说明.md`](Docs/M2-Camp联机与主菜单说明.md)。
+早先的 [`Docs/M2-每日轮转与强制注说明.md`](Docs/M2-每日轮转与强制注说明.md)、
+[`Docs/M2-统一共享世界说明.md`](Docs/M2-统一共享世界说明.md) 记录历史阶段，涉及其它地图/按钮式 HUD 的内容已被本版替换。
 
 自动复现验证（都隐藏窗口，不弹黑窗）：
 
@@ -83,6 +81,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-state-smoke
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-world-smoke.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-dig-smoke.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-daily-smoke.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-merchant-smoke.ps1
 ```
 
 
@@ -97,7 +96,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-daily-smoke
   因此**移动、跳跃、挖矿、交易、HUD 全部正常**，只是看不到自己的手。
   想要完整的手部：在 UE 里 `Add Feature or Content Pack → First Person`，或在角色蓝图里指定任意人形骨骼网格。
 - **商人是引擎自带的圆柱**（`/Engine/BasicShapes/Cylinder`），不依赖任何项目美术资源 —— 保证 clone 即可见。
-- 地图有 **Camp / Mine1**（旧单机流程）、**NetTest**（M1 测试场）和 **SharedWorld**（M2 共享世界）。
+- 关卡只有 **Camp** 和 **Mine1**：单人走原来的 Camp ↔ Mine1 切关；M2 多人只在 Camp 内（包括运行时共享矿洞），不再保留 NetTest / SharedWorld 地图。
+- M2 工艺品、鉴宝、完整黑市掺假/部分卖、银行行长转账、终局投票结算、存档/语音/中途退出还没迁移；当前听泉鉴宝只保留 NPC 与说明交互。
 
 ---
 
@@ -107,15 +107,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-daily-smoke
 |---|---|
 | WASD / 空格 | 移动 / 跳 |
 | 鼠标左键 | 挖矿 |
-| E | 交互 / 拾取 |
+| E | 交互 / 拾取（M2 下与矿长、床、黑商、正规买家、黑社会、轮盘、听泉鉴宝交互） |
 | **1 – 6** | 对话里选第 1–6 个选项（也可以直接用鼠标点） |
 | **↑ ↓ / 滚轮** | 对话列表翻页（卖工艺品 / 听泉鉴宝）；PageUp / PageDown 一次翻一页 |
-| B | 工艺品背包 |
-| Tab | 旧单机：资产排行 · M2 联机：切换鼠标模式（点击 HUD 按钮） |
+| B | 旧单机：工艺品背包（M2 暂时不打开单人面板） |
+| Tab | 旧单机：资产排行（M2 不显示含 AI 的旧排行） |
 | T | 头灯开关 |
-| F | M2 联机：准备 / 取消准备 |
-| G | M2 联机：下矿 / 提前回营地 |
-| H | M2 联机：在营地卸货（含金进入库存黄金） |
-| J | M2 联机：在营地按黑市价卖出全部库存黄金 |
-| Tab + 鼠标 | M2 联机：点轮盘 `－500/+500` 和押红/押黑/押绿（这一轮没有下注快捷键） |
 | Esc | 关面板 / 暂停菜单 |
+
+M2 不再绑定 F/G/H/J 这套临时 HUD 快捷键；所有营地服务都回到原商人/床/轮盘的 E 键对话里。

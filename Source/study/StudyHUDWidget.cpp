@@ -5,6 +5,7 @@
 #include "studyCharacter.h"
 #include "studyGameState.h"
 #include "studyGameInstance.h"
+#include "studyMultiplayerPlayerState.h"
 #include "Merchant.h"
 #include "MineGenerator.h"
 #include "DropItem.h"
@@ -91,6 +92,13 @@ void UStudyHUDWidget::BuildLayout()
 
 		MineTimeText = MakeText(WidgetTree, TEXT(""), 18, FLinearColor(1.f, 0.62f, 0.28f, 1.f));
 		if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(Box->AddChildToVerticalBox(MineTimeText)))
+		{
+			S->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
+		}
+
+		M2StatusText = MakeText(WidgetTree, TEXT(""), 17, FLinearColor(0.86f, 0.80f, 0.62f, 1.f));
+		M2StatusText->SetVisibility(ESlateVisibility::Collapsed);
+		if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(Box->AddChildToVerticalBox(M2StatusText)))
 		{
 			S->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
 		}
@@ -482,6 +490,7 @@ void UStudyHUDWidget::Refresh()
 	{
 		return;
 	}
+	const AstudyMultiplayerPlayerState* M2PS = Character->GetPlayerState<AstudyMultiplayerPlayerState>();
 
 	// ---- 时间 ----
 	if (GS && ClockText)
@@ -491,10 +500,18 @@ void UStudyHUDWidget::Refresh()
 			FString::Printf(TEXT("第 %d/%d 天    %02d:%02d"),
 				GS->GetDayIndex(), UstudyGameInstance::TotalDays, Total / 60, Total % 60)));
 
-		const UstudyGameInstance* GI = Cast<UstudyGameInstance>(UGameplayStatics::GetGameInstance(this));
-		if (GI && GI->MineStopClockMinutes > 0.f)
+		float StopClock = 0.f;
+		if (M2PS)
 		{
-			const int32 Stop = FMath::FloorToInt(GI->MineStopClockMinutes);
+			StopClock = M2PS->MineStopClockMinutes;
+		}
+		else if (const UstudyGameInstance* GI = Cast<UstudyGameInstance>(UGameplayStatics::GetGameInstance(this)))
+		{
+			StopClock = GI->MineStopClockMinutes;
+		}
+		if (StopClock > 0.f)
+		{
+			const int32 Stop = FMath::FloorToInt(StopClock);
 			MineTimeText->SetText(FText::FromString(FString::Printf(TEXT("开采至   %02d:%02d"), Stop / 60, Stop % 60)));
 			MineTimeText->SetVisibility(ESlateVisibility::HitTestInvisible);
 		}
@@ -502,12 +519,36 @@ void UStudyHUDWidget::Refresh()
 		{
 			MineTimeText->SetVisibility(ESlateVisibility::Collapsed);
 		}
+
+		if (M2StatusText)
+		{
+			if (M2PS)
+			{
+				FString M2Line;
+				if (GS->GetPhase() == EGamePhase::Finished)
+				{
+					M2Line = FString::Printf(TEXT("终局锁定 · 已准备 %d/4（结算规则待接入）"), GS->GetReadyPlayerCount());
+				}
+				else
+				{
+					const TCHAR* BetText = M2PS->HasCompletedMandatoryBet() ? TEXT("已完成") : TEXT("未完成");
+					M2Line = FString::Printf(TEXT("已准备 %d/4 · 今日强制注：%s（%d/%d 注）"),
+						GS->GetReadyPlayerCount(), BetText, M2PS->RouletteBetsToday, AstudyGameState::RouletteMaxBetsPerDay);
+				}
+				M2StatusText->SetText(FText::FromString(M2Line));
+				M2StatusText->SetVisibility(ESlateVisibility::HitTestInvisible);
+			}
+			else
+			{
+				M2StatusText->SetVisibility(ESlateVisibility::Collapsed);
+			}
+		}
 	}
 
 	// ---- 背包 ----
-	const float Weight = Character->GetCarriedWeightKg();
-	const float MaxWeight = Character->GetMaxCarryKg();
-	const float Ratio = Character->GetLoadRatio();
+	const float Weight = M2PS ? M2PS->CarriedWeightKg : Character->GetCarriedWeightKg();
+	const float MaxWeight = M2PS ? static_cast<float>(AstudyGameState::MaxCarryWeightKg) : Character->GetMaxCarryKg();
+	const float Ratio = M2PS ? FMath::Clamp(Weight / FMath::Max(MaxWeight, 1.f), 0.f, 1.f) : Character->GetLoadRatio();
 
 	if (WeightText)
 	{
@@ -542,7 +583,12 @@ void UStudyHUDWidget::Refresh()
 	// 交到暂存点/卸货区之后才累加进"仓库黄金"，回营地时统一结算。
 	int32 Cash = 0;
 	float StoredGold = 0.f;
-	if (UstudyGameInstance* GI = Cast<UstudyGameInstance>(UGameplayStatics::GetGameInstance(this)))
+	if (M2PS)
+	{
+		Cash = M2PS->Cash;
+		StoredGold = M2PS->GoldGrams;
+	}
+	else if (UstudyGameInstance* GI = Cast<UstudyGameInstance>(UGameplayStatics::GetGameInstance(this)))
 	{
 		Cash = GI->Cash;
 		StoredGold = GI->GoldGrams;
@@ -576,7 +622,7 @@ void UStudyHUDWidget::Refresh()
 			// 床 / 轮盘用专门的提示语
 			if (M->Kind == EMerchantKind::Bed)
 			{
-				Hint = TEXT("按  E  睡觉");
+				Hint = (M2PS && M2PS->IsReady()) ? TEXT("按  E  取消准备") : TEXT("按  E  准备 / 休息");
 			}
 			else if (M->Kind == EMerchantKind::Roulette)
 			{
@@ -619,7 +665,8 @@ void UStudyHUDWidget::Refresh()
 	// ---- 结算面板 ----
 	if (SettlementBorder && GS)
 	{
-		const bool bFinished = (GS->GetPhase() == EGamePhase::Finished);
+		// M2 第 12 天只做“终局锁定”，旧单机结算面板（含三个 AI 名次）不用于联机。
+		const bool bFinished = (GS->GetPhase() == EGamePhase::Finished) && !M2PS;
 		SettlementBorder->SetVisibility(bFinished ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 
 		if (bFinished)
@@ -819,7 +866,7 @@ void UStudyHUDWidget::Refresh()
 				LoadingText->SetText(FText::FromString(Character->GetTransitionText()));
 			}
 		}
-		else
+		else if (!M2PS)
 		{
 			if (!CachedMineGen.IsValid())
 			{

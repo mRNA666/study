@@ -19,7 +19,7 @@ class ADropItem;
  *   - 四名真人完成每日强制注并全部准备 -> 服务器清当日状态并换到下一天 08:00。
  *
  * M2 共享世界阶段再增加：
- *   - 一个关卡内同时有营地与矿洞（SharedWorld.umap），进出矿只传送单个玩家；
+ *   - 使用原始 Camp 关卡，运行时在远处布置共享矿洞，进出矿只传送单个玩家；
  *   - 服务器按 PlayerState 维护每人独立的 180 秒开采会话、次数/扣费与回营地。
  *
  * 单机版仍走原来的 BP_FirstPersonGameMode / studyGameMode，不走本类。
@@ -60,6 +60,13 @@ public:
 
 	/** 服务器权威入口：在营地下注一次轮盘（金额与颜色只来自请求，结果由服务器随机并结算）。 */
 	bool HandleRouletteBetRequest(APlayerController* Requester, int32 BetAmount, EStudyRouletteColor Color);
+
+	/** 服务器权威入口：把库存黄金按正规价卖给正规买家（双数日、共享配额、无掺假这一轮）。 */
+	bool HandleSellGoldToBuyerRequest(APlayerController* Requester);
+
+	/** 服务器权威入口：向黑社会借款 / 还款。 */
+	bool HandleBorrowLoanRequest(APlayerController* Requester, int32 Amount);
+	bool HandleRepayLoanRequest(APlayerController* Requester, int32 Amount);
 
 	/** 仅 -M2StateSmoke 冒烟测试用：汇总客户端回传的快照校验结果。 */
 	void HandleM2SmokeAck(APlayerController* Requester, int32 Phase, bool bSnapshotOk);
@@ -197,4 +204,18 @@ private:
 	bool M2DailySmokeAckOk[3] = { true, true, true };
 	int32 M2DailySmokeForcedNumber = -1;
 	float M2DailySmokeInitialRate = 0.f;
+
+	// ---------------- 仅 -M2MerchantSmoke：验证 Camp 商人对话 -> Server RPC -> 服务器结算 ----------------
+	void TickM2MerchantSmoke(double Now);
+	void SendM2MerchantSmokeOpen(AstudyMultiplayerPlayerState* Target, uint8 KindValue);
+	void SendM2MerchantSmokeChoose(AstudyMultiplayerPlayerState* Target, int32 Index);
+	void SendM2MerchantSmokeNumber(AstudyMultiplayerPlayerState* Target, float Value);
+	void SendM2MerchantSmokeTeleport(AstudyMultiplayerPlayerState* Target, const FVector& Location);
+
+	bool bM2MerchantSmokeStarted = false;
+	int32 M2MerchantSmokeStep = 0;
+	double M2MerchantSmokeNextActionTime = 0.0;
+	double M2MerchantSmokeDeadline = 0.0;
+	int32 M2MerchantSmokeCashAfterSell = 0;
+	int32 M2MerchantSmokeQuotaBefore = 0;
 };

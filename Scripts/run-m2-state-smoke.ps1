@@ -64,7 +64,7 @@ try {
     Get-ChildItem -LiteralPath $workDir -Filter '*.log' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 
     $serverArgs = @(
-        $ProjectPath, '/Game/Maps/NetTest', '-server', '-nullrhi', '-unattended', '-nosplash', '-nop4',
+        $ProjectPath, '/Game/Maps/Camp?game=/Script/study.studyMultiplayerGameMode', '-server', '-nullrhi', '-unattended', '-nosplash', '-nop4',
         "-port=$Port", '-M2StateSmoke', "-abslog=$serverLog", '-log'
     )
     $clientExtraArgs = @()

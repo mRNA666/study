@@ -84,6 +84,7 @@ protected:
 
 	UPROPERTY() TObjectPtr<UTextBlock> ClockText;
 	UPROPERTY() TObjectPtr<UTextBlock> MineTimeText;
+	UPROPERTY() TObjectPtr<UTextBlock> M2StatusText;
 	UPROPERTY() TObjectPtr<UBorder> ClockBorder;
 
 	UPROPERTY() TObjectPtr<UTextBlock> WeightText;

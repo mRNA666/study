@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-    Runs the M2 server-authoritative mining / drop / pickup smoke test on SharedWorld with UE 5.9.
+    Runs the M2 server-authoritative mining / drop / pickup smoke test on Camp with UE 5.9.
 
 .DESCRIPTION
-    Server: -server -nullrhi -M2DigSmoke on /Game/Maps/SharedWorld.
+    Server: -server -nullrhi -M2DigSmoke on /Game/Maps/Camp with studyMultiplayerGameMode.
     Four clients validate: initial replicated mine blocks, DigHoles/drop counts after server-side mining,
     and carried weight/gold after server-side pickup. Hidden windows only.
 
@@ -52,7 +52,7 @@ $ok = $false
 try {
     Get-ChildItem -LiteralPath $workDir -Filter '*.log' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
     $serverArgs = @(
-        $ProjectPath, '/Game/Maps/SharedWorld', '-server', '-nullrhi', '-unattended', '-nosplash', '-nop4',
+        $ProjectPath, '/Game/Maps/Camp?game=/Script/study.studyMultiplayerGameMode', '-server', '-nullrhi', '-unattended', '-nosplash', '-nop4',
         "-port=$Port", '-M2DigSmoke', "-abslog=$serverLog", '-log'
     )
     # All windows are hidden; do not pop consoles onto either monitor.

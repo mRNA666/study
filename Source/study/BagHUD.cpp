@@ -33,6 +33,20 @@ void ABagHUD::BeginPlay()
 {
 	Super::BeginPlay();
 
+	// M2 联机（Listen Server / Client）复用同一套 HUD 与对话界面；
+	// 货架、工艺品背包、排行仍依赖旧单机 GameInstance 和 AI 名单，尚未迁移前只在单人创建。
+	const bool bM2Client = GetWorld() && GetWorld()->GetNetMode() != NM_Standalone;
+	if (bM2Client)
+	{
+		// 远端客户端没有运行 M2 GameMode::BeginPlay（那只在服务器），这里补清本机残留的旧单机 AI 名单。
+		if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>())
+		{
+			GI->Rivals.Reset();
+			GI->bMainMenuDone = true;
+			GI->bMultiplayerMode = true;
+		}
+	}
+
 	// 全部 UI 都交给 UMG（Slate 排版，文字清晰）。
 	// Canvas 那套留着做兜底：万一 CreateWidget 失败，下面 DrawHUD 还会画。
 	if (PlayerOwner && !HUDWidget)
@@ -65,7 +79,7 @@ void ABagHUD::BeginPlay()
 	}
 
 	// 黑市货架 + 工艺品背包（ZOrder 25：盖住 HUD 和排行）
-	if (PlayerOwner && !ShelfWidget)
+	if (!bM2Client && PlayerOwner && !ShelfWidget)
 	{
 		ShelfWidget = CreateWidget<UStudyShelfWidget>(PlayerOwner, UStudyShelfWidget::StaticClass());
 		if (ShelfWidget)
@@ -73,7 +87,7 @@ void ABagHUD::BeginPlay()
 			ShelfWidget->AddToViewport(25);
 		}
 	}
-	if (PlayerOwner && !BagPanel)
+	if (!bM2Client && PlayerOwner && !BagPanel)
 	{
 		BagPanel = CreateWidget<UStudyBagWidget>(PlayerOwner, UStudyBagWidget::StaticClass());
 		if (BagPanel)
@@ -83,7 +97,7 @@ void ABagHUD::BeginPlay()
 	}
 
 	// Tab 资产排行（ZOrder 15：在 HUD 之上、菜单之下）
-	if (PlayerOwner && !RankWidget)
+	if (!bM2Client && PlayerOwner && !RankWidget)
 	{
 		RankWidget = CreateWidget<UStudyRankWidget>(PlayerOwner, UStudyRankWidget::StaticClass());
 		if (RankWidget)
@@ -96,6 +110,12 @@ void ABagHUD::BeginPlay()
 void ABagHUD::ShowMainMenuIfNeeded()
 {
 	if (!MenuWidget)
+	{
+		return;
+	}
+
+	// 多人模式（Listen Server / Client）不显示开场单人主菜单。
+	if (GetWorld() && GetWorld()->GetNetMode() != NM_Standalone)
 	{
 		return;
 	}

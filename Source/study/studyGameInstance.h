@@ -224,6 +224,14 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "UI")
 	bool bMainMenuDone = false;
 
+	/** 主菜单选择的是否是多人模式（仅 UI/流程选择，不是玩法状态真值） */
+	UPROPERTY(BlueprintReadOnly, Category = "UI")
+	bool bMultiplayerMode = false;
+
+	/** 上次在多人游戏页填写的直连地址（仅本机 UI 记忆） */
+	UPROPERTY(BlueprintReadOnly, Category = "UI")
+	FString M2JoinAddress = TEXT("127.0.0.1:7777");
+
 	/** 主音量 0~1（ESC 菜单里拖滑块改） */
 	UPROPERTY(BlueprintReadOnly, Category = "UI")
 	float MasterVolume = 0.7f;

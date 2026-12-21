@@ -68,6 +68,7 @@ public:
 
 	/** 黑社会日息；只在每天早上滚一次。 */
 	static constexpr float LoanDailyRate = 0.10f;
+	static constexpr int32 LoanLimit = 20000;
 
 	/** 黑市每日基础价的重掷区间；第 1 天严格度为 0，之后 0.05~1。 */
 	static constexpr float BlackMarketDailyRateMin = 0.55f;

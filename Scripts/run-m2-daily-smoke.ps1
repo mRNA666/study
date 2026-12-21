@@ -3,7 +3,7 @@
     Runs the M2 v4.0 daily-loop smoke test with a UE 5.9 Dedicated Server and four headless clients.
 
 .DESCRIPTION
-    Server: -server -nullrhi -M2DailySmoke on /Game/Maps/SharedWorld.
+    Server: -server -nullrhi -M2DailySmoke on /Game/Maps/Camp with studyMultiplayerGameMode.
     Verifies server-authoritative roulette, mandatory daily bet gating, 20:00 late-return fee /
     auto-stashed gold, market reset at 08:00, day-2 carry-over, and day-12 lock (no day 13).
     All helper windows are hidden. This test exercises the M2 GameMode/PlayerState path only;
@@ -20,7 +20,7 @@ param(
     [string]$EditorCmd = 'D:\UE5\UE_5.9\Engine\Binaries\Win64\UnrealEditor-Cmd.exe',
     [string]$ProjectPath = '',
     [int]$Port = 7792,
-    # Optional HUD path check: start client 1 in a hidden window on the secondary monitor so UMG ticks.
+    # Optional UI path check: start client 1 in a hidden window on the secondary monitor so UMG ticks (legacy Camp HUD).
     [switch]$WindowedFirstClient
 )
 
@@ -60,7 +60,7 @@ $ok = $false
 try {
     Get-ChildItem -LiteralPath $workDir -Filter '*.log' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
     $serverArgs = @(
-        $ProjectPath, '/Game/Maps/SharedWorld', '-server', '-nullrhi', '-unattended', '-nosplash', '-nop4',
+        $ProjectPath, '/Game/Maps/Camp?game=/Script/study.studyMultiplayerGameMode', '-server', '-nullrhi', '-unattended', '-nosplash', '-nop4',
         "-port=$Port", '-M2DailySmoke', "-abslog=$serverLog", '-log'
     )
     $server = Start-Process -FilePath $EditorCmd -PassThru -WindowStyle Hidden -ArgumentList $serverArgs

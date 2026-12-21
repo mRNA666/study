@@ -29,6 +29,7 @@
 #include "UObject/ConstructorHelpers.h"
 #include "study.h"
 #include "studyMultiplayerPlayerState.h"
+#include "studyPlayerController.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 
@@ -533,6 +534,14 @@ void AstudyCharacter::DialogConfirm()
 
 	if (M && Value >= 0.f)
 	{
+		if (GetPlayerState<AstudyMultiplayerPlayerState>())
+		{
+			if (AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(GetController()))
+			{
+				StudyPC->HandleM2DialogNumber(M, Value);
+			}
+			return;
+		}
 		M->OnDialogNumber(this, Value);
 	}
 }
@@ -547,6 +556,15 @@ void AstudyCharacter::DialogSubmitNumber(float Value)
 		return;
 	}
 
+	if (GetPlayerState<AstudyMultiplayerPlayerState>())
+	{
+		if (AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(GetController()))
+		{
+			StudyPC->HandleM2DialogNumber(M, Value);
+		}
+		return;
+	}
+
 	M->OnDialogNumber(this, Value);
 }
 
@@ -555,6 +573,15 @@ void AstudyCharacter::DialogSubmitNumber2(float Value)
 	AMerchant* M = DialogMerchant;
 	if (!M || Value < 0.f)
 	{
+		return;
+	}
+
+	if (GetPlayerState<AstudyMultiplayerPlayerState>())
+	{
+		if (AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(GetController()))
+		{
+			StudyPC->HandleM2DialogNumber(M, Value);
+		}
 		return;
 	}
 
@@ -608,6 +635,14 @@ void AstudyCharacter::DialogChoose(int32 Index)
 
 	if (M)
 	{
+		if (GetPlayerState<AstudyMultiplayerPlayerState>())
+		{
+			if (AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(GetController()))
+			{
+				StudyPC->HandleM2DialogOption(M, Index);
+			}
+			return;
+		}
 		M->OnDialogOption(this, Index);
 	}
 }
@@ -752,6 +787,11 @@ void AstudyCharacter::StudyInputState()
 
 void AstudyCharacter::OnBagPressed()
 {
+	// 工艺品背包仍依赖旧 GameInstance 单人数据；M2 尚未迁移前不打开错误面板。
+	if (GetPlayerState<AstudyMultiplayerPlayerState>())
+	{
+		return;
+	}
 	if (APlayerController* PC = Cast<APlayerController>(GetController()))
 	{
 		if (ABagHUD* HUD = Cast<ABagHUD>(PC->GetHUD()))
@@ -763,6 +803,11 @@ void AstudyCharacter::OnBagPressed()
 
 void AstudyCharacter::OnRankPressed()
 {
+	// M2 不显示旧单机“自己 + 三个 AI”的排行。
+	if (GetPlayerState<AstudyMultiplayerPlayerState>())
+	{
+		return;
+	}
 	if (APlayerController* PC = Cast<APlayerController>(GetController()))
 	{
 		if (ABagHUD* HUD = Cast<ABagHUD>(PC->GetHUD()))
@@ -835,6 +880,14 @@ void AstudyCharacter::OnPickupPressed()
 	// ② 附近有商人：优先和他交互（营地里按 E 不该去捡石头）
 	if (AMerchant* Nearby = FindNearbyMerchant())
 	{
+		if (GetPlayerState<AstudyMultiplayerPlayerState>())
+		{
+			if (AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(GetController()))
+			{
+				StudyPC->BeginM2MerchantInteraction(Nearby, this);
+			}
+			return;
+		}
 		Nearby->Interact(this);
 		return;
 	}

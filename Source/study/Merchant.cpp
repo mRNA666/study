@@ -106,9 +106,22 @@ void AMerchant::UpdateDayGate()
 		return;
 	}
 
+	// M2 联机：正规买家的上班日由服务器复制的 GameState.DayIndex 决定，不能读旧单机 GI。
+	int32 CurrentDay = GI->DayIndex;
+	if (UWorld* World = GetWorld())
+	{
+		if (World->GetNetMode() != NM_Standalone)
+		{
+			if (const AstudyGameState* GS = World->GetGameState<AstudyGameState>())
+			{
+				CurrentDay = GS->GetDayIndex();
+			}
+		}
+	}
+
 	// 正规买家只做双数天（第 2/4/6/8/10/12 天）—— 除了对话里说"明天再来"，人也藏起来
-	const bool bOddDay = (GI->DayIndex % 2) == 1;
-	const bool bShouldHide = (GI->DayIndex < MinDay)
+	const bool bOddDay = (CurrentDay % 2) == 1;
+	const bool bShouldHide = (CurrentDay < MinDay)
 		|| (Kind == EMerchantKind::LegitBuyer && bOddDay);
 	if (bShouldHide != IsHidden())
 	{

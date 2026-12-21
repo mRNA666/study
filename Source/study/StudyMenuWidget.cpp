@@ -9,8 +9,10 @@
 #include "Components/Button.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Components/EditableTextBox.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
+#include "Components/ScrollBox.h"
 #include "Components/SizeBox.h"
 #include "Components/Slider.h"
 #include "Components/Spacer.h"
@@ -23,12 +25,15 @@
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "TimerManager.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "AudioDevice.h"
 #include "AudioDeviceHandle.h"
 
 namespace
 {
-	/** 统一取字体：FCoreStyle 的默认字体带 CJK 回退，中文能正常显示 */
 	FSlateFontInfo MenuUIFont(int32 Size, bool bBold = false)
 	{
 		return FCoreStyle::GetDefaultFontStyle(bBold ? "Bold" : "Regular", Size);
@@ -44,11 +49,10 @@ namespace
 		return T;
 	}
 
-	/** 固定宽高的 SizeBox 包一个按钮 */
-	USizeBox* MakeButton(UWidgetTree* Tree, const FString& Label, float W, float H, UButton*& OutButton)
+	USizeBox* MakeButton(UWidgetTree* Tree, const FString& Label, float W, float H, UButton*& OutButton, int32 FontSize = 26)
 	{
 		UButton* B = Tree->ConstructWidget<UButton>(UButton::StaticClass());
-		UTextBlock* T = MenuUIText(Tree, Label, 26, FLinearColor(1.f, 0.97f, 0.9f, 1.f), true);
+		UTextBlock* T = MenuUIText(Tree, Label, FontSize, FLinearColor(1.f, 0.97f, 0.9f, 1.f), true);
 		T->SetJustification(ETextJustify::Center);
 		B->AddChild(T);
 
@@ -61,7 +65,11 @@ namespace
 		return Box;
 	}
 
-	/** 给一个控件套上固定宽度（用来做"标签 | 滑块 | 数值"三栏） */
+	USizeBox* MakeButtonWithBox(UWidgetTree* Tree, const FString& Label, float W, float H, UButton*& OutButton, int32 FontSize = 26)
+	{
+		return MakeButton(Tree, Label, W, H, OutButton, FontSize);
+	}
+
 	USizeBox* MenuUIWidthBox(UWidgetTree* Tree, UWidget* W, float Width)
 	{
 		USizeBox* Box = Tree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
@@ -70,7 +78,6 @@ namespace
 		return Box;
 	}
 
-	/** 往 VerticalBox 里加一项，上下留白 + 水平居中 */
 	void MenuUIRow(UVerticalBox* Box, UWidget* W, float PadY = 10.f)
 	{
 		if (UVerticalBoxSlot* Slot = Box->AddChildToVerticalBox(W))
@@ -80,7 +87,6 @@ namespace
 		}
 	}
 
-	/** 把一个控件摆在画布正中间 */
 	void PlaceCenter(UCanvasPanel* Canvas, UWidget* W)
 	{
 		if (UCanvasPanelSlot* Slot = Canvas->AddChildToCanvas(W))
@@ -89,6 +95,19 @@ namespace
 			Slot->SetAlignment(FVector2D(0.5f, 0.5f));
 			Slot->SetAutoSize(true);
 			Slot->SetPosition(FVector2D::ZeroVector);
+		}
+	}
+
+	const TCHAR* PageName(EStudyMenuPage Page)
+	{
+		switch (Page)
+		{
+		case EStudyMenuPage::Main: return TEXT("主菜单");
+		case EStudyMenuPage::ModeSelect: return TEXT("选择模式");
+		case EStudyMenuPage::Help: return TEXT("游戏说明");
+		case EStudyMenuPage::Multiplayer: return TEXT("多人游戏");
+		case EStudyMenuPage::Settings: return TEXT("设置");
+		default: return TEXT("关闭");
 		}
 	}
 }
@@ -108,8 +127,8 @@ void UStudyMenuWidget::BuildLayout()
 {
 	const FLinearColor Gold(0.95f, 0.78f, 0.28f, 1.f);
 	const FLinearColor Dim(0.72f, 0.72f, 0.76f, 1.f);
+	const FLinearColor WarmWhite(1.f, 0.97f, 0.9f, 1.f);
 
-	// 根：铺满全屏的黑底（设置页时调成半透明）
 	RootBorder = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
 	RootBorder->SetBrushColor(FLinearColor(0.02f, 0.02f, 0.03f, 1.f));
 	RootBorder->SetPadding(FMargin(0.f));
@@ -118,74 +137,194 @@ void UStudyMenuWidget::BuildLayout()
 	UCanvasPanel* Canvas = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass());
 	RootBorder->SetContent(Canvas);
 
-	// ---------------- 主菜单 ----------------
+	// ---------------- 主菜单：大标题不变，下面四个入口 ----------------
 	MainPage = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	PlaceCenter(Canvas, MainPage);
-
 	MenuUIRow(MainPage, MenuUIText(WidgetTree, TEXT("脏  金"), 88, Gold, true), 0.f);
 	MenuUIRow(MainPage, MenuUIText(WidgetTree, TEXT("D I R T Y   G O L D"), 20, Dim), 4.f);
 
-	// 玩法简介：一屏说清"这是什么游戏、按什么键"
 	{
-		USpacer* GapIntro = WidgetTree->ConstructWidget<USpacer>(USpacer::StaticClass());
-		GapIntro->SetSize(FVector2D(0.f, 24.f));
-		MenuUIRow(MainPage, GapIntro, 0.f);
-
-		MenuUIRow(MainPage, MenuUIText(WidgetTree,
-			TEXT("12 天的淘金季，谁的资产最多谁就赢。\n")
-			TEXT("下矿凿岩挖金 → 卖给黑市（能掺黄铜，但可能被抓）\n")
-			TEXT("正规买家每两天开一次窗口：全额收，但会抽检\n")
-			TEXT("工艺品：黑市柜台赌含金量，听泉鉴宝花 500 验一件\n")
-			TEXT("差钱：找黑社会借（日息 10%，利滚利），或者去轮盘赌一把\n")
-			TEXT("\n")
-			TEXT("WASD 移动 · 左键挖矿 · E 交互 · B 背包 · Tab 排行 · T 头灯 · Esc 菜单"),
-			15, Dim), 6.f);
-	}
-
-	USpacer* GapMain = WidgetTree->ConstructWidget<USpacer>(USpacer::StaticClass());
-	GapMain->SetSize(FVector2D(0.f, 46.f));
-	MenuUIRow(MainPage, GapMain, 0.f);
-
-	{
-		UButton* Btn = nullptr;
-		USizeBox* Box = MakeButton(WidgetTree, TEXT("开始游戏"), 340.f, 66.f, Btn);
-		if (Btn)
-		{
-			Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnStartClicked);
-		}
-		MenuUIRow(MainPage, Box);
+		USpacer* GapMain = WidgetTree->ConstructWidget<USpacer>(USpacer::StaticClass());
+		GapMain->SetSize(FVector2D(0.f, 42.f));
+		MenuUIRow(MainPage, GapMain, 0.f);
 	}
 	{
 		UButton* Btn = nullptr;
-		USizeBox* Box = MakeButton(WidgetTree, TEXT("退    出"), 340.f, 66.f, Btn);
-		if (Btn)
-		{
-			Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnQuitClicked);
-		}
-		MenuUIRow(MainPage, Box);
+		MenuUIRow(MainPage, MakeButton(WidgetTree, TEXT("开始游戏"), 360.f, 64.f, Btn));
+		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnStartClicked); }
+	}
+	{
+		UButton* Btn = nullptr;
+		MenuUIRow(MainPage, MakeButton(WidgetTree, TEXT("游戏说明"), 360.f, 64.f, Btn));
+		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnHelpClicked); }
+	}
+	{
+		UButton* Btn = nullptr;
+		MenuUIRow(MainPage, MakeButton(WidgetTree, TEXT("设置"), 360.f, 64.f, Btn));
+		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnSettingsClicked); }
+	}
+	{
+		UButton* Btn = nullptr;
+		MenuUIRow(MainPage, MakeButton(WidgetTree, TEXT("退出游戏"), 360.f, 64.f, Btn));
+		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnQuitClicked); }
 	}
 
-	// ---------------- ESC 设置页 ----------------
-	PausePage = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	PlaceCenter(Canvas, PausePage);
+	// ---------------- 开始游戏 -> 单人 / 多人 ----------------
+	ModePage = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	PlaceCenter(Canvas, ModePage);
+	MenuUIRow(ModePage, MenuUIText(WidgetTree, TEXT("开始游戏"), 56, Gold, true), 0.f);
+	MenuUIRow(ModePage, MenuUIText(WidgetTree,
+		TEXT("单人游戏：和铁头、独眼、疤脸三个对手竞争，第 12 天结算资产。\n")
+		TEXT("多人游戏：四名真人联机，不启用任何 AI 对手。"), 18, Dim), 12.f);
+	{
+		USpacer* Gap = WidgetTree->ConstructWidget<USpacer>(USpacer::StaticClass());
+		Gap->SetSize(FVector2D(0.f, 24.f));
+		MenuUIRow(ModePage, Gap, 0.f);
+	}
+	{
+		UButton* Btn = nullptr;
+		USizeBox* Box = MakeButtonWithBox(WidgetTree, TEXT("单人游戏"), 360.f, 66.f, Btn);
+		if (UTextBlock* Label = Btn ? Cast<UTextBlock>(Btn->GetChildAt(0)) : nullptr)
+		{
+			Label->SetText(FText::FromString(TEXT("单人游戏 · 三个 AI 对手")));
+		}
+		MenuUIRow(ModePage, Box);
+		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnSinglePlayerClicked); }
+	}
+	{
+		UButton* Btn = nullptr;
+		USizeBox* Box = MakeButtonWithBox(WidgetTree, TEXT("多人游戏"), 360.f, 66.f, Btn);
+		if (UTextBlock* Label = Btn ? Cast<UTextBlock>(Btn->GetChildAt(0)) : nullptr)
+		{
+			Label->SetText(FText::FromString(TEXT("多人游戏 · 四名真人，无 AI")));
+		}
+		MenuUIRow(ModePage, Box);
+		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnMultiplayerClicked); }
+	}
+	{
+		UButton* Btn = nullptr;
+		MenuUIRow(ModePage, MakeButton(WidgetTree, TEXT("返回"), 240.f, 54.f, Btn, 22), 18.f);
+		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnBackClicked); }
+	}
 
-	MenuUIRow(PausePage, MenuUIText(WidgetTree, TEXT("设  置"), 56, Gold, true), 0.f);
+	// ---------------- 游戏说明 ----------------
+	HelpPage = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	PlaceCenter(Canvas, HelpPage);
+	MenuUIRow(HelpPage, MenuUIText(WidgetTree, TEXT("游戏说明"), 50, Gold, true), 0.f);
+	{
+		USizeBox* TextSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+		TextSize->SetWidthOverride(940.f);
+		TextSize->SetHeightOverride(470.f);
 
-	USpacer* GapPause = WidgetTree->ConstructWidget<USpacer>(USpacer::StaticClass());
-	GapPause->SetSize(FVector2D(0.f, 30.f));
-	MenuUIRow(PausePage, GapPause, 0.f);
+		UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass());
+		Scroll->SetScrollBarVisibility(ESlateVisibility::Visible);
 
-	// 主音量：标签 | 滑块 | 数值
+		UTextBlock* Body = MenuUIText(WidgetTree,
+			TEXT("《脏金》是一场为期 12 天的淘金冒险。\n\n")
+			TEXT("【单人游戏】\n")
+			TEXT("你揣着 4,000 币进入营地。买开采权下矿、挖金、变现、交易，和三个模拟对手铁头、独眼、疤脸争抢同一批货和正规买家额度。第 12 天结束时，资产最多的人获胜。\n\n")
+			TEXT("【挖矿】\n")
+			TEXT("· 找营地里的矿长购买开采权：每次 4,000 币，每天最多 3 次，每次开采持续 180 秒。\n")
+			TEXT("· 在矿洞里按住鼠标左键挖矿，按 E 拾取掉落物；空手 E 还能与附近商人交互。\n")
+			TEXT("· 背包承重上限 50 kg，越重移动越慢。挖出的矿岩洞和掉落物全队共享。\n")
+			TEXT("· 离开矿洞的方式：在开采时间内回到营地；时间耗尽或 20:00 会被强制送回，20:00 还在矿洞会被收晚归费。\n\n")
+			TEXT("【营地里的人】（完整规则目前属于单人游戏）\n")
+			TEXT("· 黄金黑商：收购黄金，可全部卖、部分卖或掺黄铜卖；掺假会被掂量或抽查，被抓会按真金折价并掉好感。\n")
+			TEXT("· 正规买家：双数日出现，按申报重量以 1,000 币/g 收购；全队共用 2,000 g 额度，掺黄铜会被抽检。\n")
+			TEXT("· 听泉鉴宝：花 500 币鉴定一件工艺品的真实含金量。黑市柜台每天有 8 件工艺品，报价有高有低，每晚换新。\n")
+			TEXT("· 黑社会：可以借钱和还钱；日息 10%，利滚利，欠款上限 20,000 币。\n")
+			TEXT("· 轮盘赌台：0 绿、18 红、18 黑。押红或黑命中返还 2 倍（含本金），押绿命中返还 36 倍。\n")
+			TEXT("· 床：睡到下一天，时间回到 08:00，并在新的一天收到昨日播报。\n\n")
+			TEXT("【多人游戏】\n")
+			TEXT("四名真人由房主创建房间、其他人输入主机地址加入。多人直接使用同一张 Camp 与共享矿洞，不启用任何 AI 对手，所有状态以服务器为准。\n")
+			TEXT("· 走到原营地 NPC 前按 E 交互：矿长买开采权下矿、床准备/取消准备、黄金黑商按当前行情整批卖金、正规买家双数日按 1,000 币/g 收金、黑社会借还钱、轮盘输入金额后选颜色。\n")
+			TEXT("· 回营地后走进红框卸货区会自动卸货。每天至少下注 1 注才能准备；20:00 还在矿洞会被收晚归费并自动入库，黑市收摊。\n")
+			TEXT("· 多人版目前暂未开放工艺品、听泉鉴宝鉴定、黑市掺黄铜和部分卖金；四人全部准备后进入下一天，第 12 天只锁定对局，等待后续终局规则。\n\n")
+			TEXT("【操作】\n")
+			TEXT("WASD 移动 · 空格跳跃 · 鼠标左键挖矿 · E 交互/拾取 · B 工艺品背包 · Tab 资产排行 · T 头灯 · Esc 设置菜单。\n")
+			TEXT("对话中：数字键选择选项 · 方向键/滚轮翻页并滚正文 · 回车确认 · Esc 或 E 关闭对话。"),
+			16, WarmWhite);
+		Body->SetAutoWrapText(true);
+		Body->SetWrapTextAt(900.f);
+		Body->SetLineHeightPercentage(1.15f);
+		Scroll->AddChild(Body);
+		TextSize->AddChild(Scroll);
+
+		UBorder* Panel = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+		Panel->SetBrushColor(FLinearColor(0.045f, 0.05f, 0.065f, 1.f));
+		Panel->SetPadding(FMargin(22.f, 16.f));
+		Panel->SetContent(TextSize);
+		MenuUIRow(HelpPage, Panel, 12.f);
+	}
+	{
+		UButton* Btn = nullptr;
+		MenuUIRow(HelpPage, MakeButton(WidgetTree, TEXT("返回"), 240.f, 52.f, Btn, 22), 6.f);
+		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnBackClicked); }
+	}
+
+	// ---------------- 多人游戏：创建 / 加入 ----------------
+	MultiplayerPage = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	PlaceCenter(Canvas, MultiplayerPage);
+	MenuUIRow(MultiplayerPage, MenuUIText(WidgetTree, TEXT("多人游戏"), 54, Gold, true), 0.f);
+	MenuUIRow(MultiplayerPage, MenuUIText(WidgetTree,
+		TEXT("四名真人在同一座营地与矿洞中冒险，不启用 AI 对手。\n")
+		TEXT("由一名玩家创建房间，其余玩家输入主机地址加入。请尽量在同一个局域网内连接。"), 18, Dim), 10.f);
+	{
+		UButton* Btn = nullptr;
+		MenuUIRow(MultiplayerPage, MakeButton(WidgetTree, TEXT("创建房间（主机）"), 380.f, 64.f, Btn), 16.f);
+		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnHostClicked); }
+	}
 	{
 		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+		UTextBlock* Label = MenuUIText(WidgetTree, TEXT("主机地址"), 22, WarmWhite, true);
+		if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(Label))
+		{
+			S->SetVerticalAlignment(VAlign_Center);
+			S->SetPadding(FMargin(0.f, 0.f, 12.f, 0.f));
+		}
 
+		JoinAddressBox = WidgetTree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass());
+		JoinAddressBox->SetHintText(FText::FromString(TEXT("例如 127.0.0.1:7777")));
+		JoinAddressBox->SetText(FText::FromString(TEXT("127.0.0.1:7777")));
+		if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(MenuUIWidthBox(WidgetTree, JoinAddressBox, 300.f)))
+		{
+			S->SetVerticalAlignment(VAlign_Center);
+			S->SetPadding(FMargin(0.f, 0.f, 12.f, 0.f));
+		}
+
+		UButton* Btn = nullptr;
+		if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(MakeButton(WidgetTree, TEXT("加入房间"), 190.f, 54.f, Btn, 22)))
+		{
+			S->SetVerticalAlignment(VAlign_Center);
+		}
+		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnJoinClicked); }
+		MenuUIRow(MultiplayerPage, Row, 8.f);
+	}
+	MenuUIRow(MultiplayerPage, MenuUIText(WidgetTree,
+		TEXT("默认端口 7777。主机需要等客户端连接后再开始；当前联机版仍在继续迁移单人里的完整市场内容。"), 15, Dim), 4.f);
+	{
+		UButton* Btn = nullptr;
+		MenuUIRow(MultiplayerPage, MakeButton(WidgetTree, TEXT("返回"), 240.f, 52.f, Btn, 22), 14.f);
+		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnBackClicked); }
+	}
+
+	// ---------------- 设置 / ESC 暂停页 ----------------
+	PausePage = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	PlaceCenter(Canvas, PausePage);
+	MenuUIRow(PausePage, MenuUIText(WidgetTree, TEXT("设  置"), 56, Gold, true), 0.f);
+	{
+		USpacer* GapPause = WidgetTree->ConstructWidget<USpacer>(USpacer::StaticClass());
+		GapPause->SetSize(FVector2D(0.f, 26.f));
+		MenuUIRow(PausePage, GapPause, 0.f);
+	}
+	{
+		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 		VolumeSlider = WidgetTree->ConstructWidget<USlider>(USlider::StaticClass());
 		VolumeSlider->SetMinValue(0.f);
 		VolumeSlider->SetMaxValue(1.f);
 		VolumeSlider->SetStepSize(0.01f);
 		VolumeSlider->SetValue(0.7f);
 		VolumeSlider->OnValueChanged.AddDynamic(this, &UStudyMenuWidget::OnVolumeChanged);
-
 		VolumeValueText = MenuUIText(WidgetTree, TEXT("70%"), 24, Dim);
 
 		if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(MenuUIWidthBox(WidgetTree, MenuUIText(WidgetTree, TEXT("主音量"), 24, Dim), 150.f)))
@@ -203,18 +342,14 @@ void UStudyMenuWidget::BuildLayout()
 		}
 		MenuUIRow(PausePage, Row, 12.f);
 	}
-
-	// 头灯亮度
 	{
 		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-
 		HeadLightSlider = WidgetTree->ConstructWidget<USlider>(USlider::StaticClass());
 		HeadLightSlider->SetMinValue(0.f);
 		HeadLightSlider->SetMaxValue(3.f);
 		HeadLightSlider->SetStepSize(0.05f);
 		HeadLightSlider->SetValue(1.f);
 		HeadLightSlider->OnValueChanged.AddDynamic(this, &UStudyMenuWidget::OnHeadLightChanged);
-
 		HeadLightValueText = MenuUIText(WidgetTree, TEXT("100%"), 24, Dim);
 
 		if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(MenuUIWidthBox(WidgetTree, MenuUIText(WidgetTree, TEXT("头灯亮度"), 24, Dim), 150.f)))
@@ -232,31 +367,28 @@ void UStudyMenuWidget::BuildLayout()
 		}
 		MenuUIRow(PausePage, Row, 12.f);
 	}
-
-	USpacer* GapPause2 = WidgetTree->ConstructWidget<USpacer>(USpacer::StaticClass());
-	GapPause2->SetSize(FVector2D(0.f, 26.f));
-	MenuUIRow(PausePage, GapPause2, 0.f);
-
+	{
+		USpacer* Gap = WidgetTree->ConstructWidget<USpacer>(USpacer::StaticClass());
+		Gap->SetSize(FVector2D(0.f, 22.f));
+		MenuUIRow(PausePage, Gap, 0.f);
+	}
 	{
 		UButton* Btn = nullptr;
 		USizeBox* Box = MakeButton(WidgetTree, TEXT("继续游戏"), 340.f, 62.f, Btn);
-		if (Btn)
-		{
-			Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnResumeClicked);
-		}
+		SettingsBackText = Btn ? Cast<UTextBlock>(Btn->GetChildAt(0)) : nullptr;
 		MenuUIRow(PausePage, Box);
+		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnResumeClicked); }
 	}
 	{
 		UButton* Btn = nullptr;
-		USizeBox* Box = MakeButton(WidgetTree, TEXT("退出游戏"), 340.f, 62.f, Btn);
-		if (Btn)
-		{
-			Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnQuitClicked);
-		}
-		MenuUIRow(PausePage, Box);
+		MenuUIRow(PausePage, MakeButton(WidgetTree, TEXT("退出游戏"), 340.f, 62.f, Btn));
+		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnQuitClicked); }
 	}
 
 	MainPage->SetVisibility(ESlateVisibility::Collapsed);
+	ModePage->SetVisibility(ESlateVisibility::Collapsed);
+	HelpPage->SetVisibility(ESlateVisibility::Collapsed);
+	MultiplayerPage->SetVisibility(ESlateVisibility::Collapsed);
 	PausePage->SetVisibility(ESlateVisibility::Collapsed);
 }
 
@@ -265,26 +397,13 @@ void UStudyMenuWidget::BuildLayout()
 void UStudyMenuWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
-
-	// 需要键盘焦点才能收到 ESC（NativeOnKeyDown）
 	SetIsFocusable(true);
-
-	// 初始值从 GameInstance 读（跨关卡保留）
 	if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>())
 	{
-		if (VolumeSlider)
-		{
-			VolumeSlider->SetValue(GI->MasterVolume);
-		}
-		if (HeadLightSlider)
-		{
-			HeadLightSlider->SetValue(GI->HeadLightScale);
-		}
+		if (VolumeSlider) { VolumeSlider->SetValue(GI->MasterVolume); }
+		if (HeadLightSlider) { HeadLightSlider->SetValue(GI->HeadLightScale); }
 	}
-
 	UpdateLabels();
-
-	// 没被要求打开时先藏起来，避免开局闪一下
 	if (!bMenuOpen)
 	{
 		SetVisibility(ESlateVisibility::Collapsed);
@@ -293,82 +412,153 @@ void UStudyMenuWidget::NativeConstruct()
 
 FReply UStudyMenuWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
 {
-	if (InKeyEvent.GetKey() == EKeys::Escape && bMenuOpen && !bMainMenuMode)
+	if (InKeyEvent.GetKey() == EKeys::Escape && bMenuOpen)
 	{
-		CloseMenu();
+		if (CurrentPage == EStudyMenuPage::Main)
+		{
+			return FReply::Handled();
+		}
+		if (CurrentPage == EStudyMenuPage::Settings && !bSettingsFromMain)
+		{
+			CloseMenu();
+		}
+		else if (CurrentPage == EStudyMenuPage::Settings)
+		{
+			GoBack();
+		}
+		else
+		{
+			GoBack();
+		}
 		return FReply::Handled();
 	}
 	return Super::NativeOnKeyDown(InGeometry, InKeyEvent);
 }
 
-// ---------------- 显示 / 隐藏 ----------------
+// ---------------- 页面切换 ----------------
 
 void UStudyMenuWidget::ShowMainMenu()
 {
-	ShowMenu(/*bMain=*/true);
+	bSettingsFromMain = false;
+	ShowPage(EStudyMenuPage::Main);
+
+	// 开发冒烟：-M2MenuSingleSmoke 自动点击“开始游戏 -> 单人游戏”，确认旧单机 AI 流程仍能启动。
+	if (FParse::Param(FCommandLine::Get(), TEXT("M2MenuSingleSmoke")))
+	{
+		UE_LOG(LogTemp, Log, TEXT("[MenuSmoke] 自动走：主菜单 -> 开始游戏 -> 单人游戏"));
+		ShowPage(EStudyMenuPage::ModeSelect);
+		OnSinglePlayerClicked();
+		return;
+	}
+
+	// 开发冒烟：-M2MenuHostSmoke 时自动走 开始游戏 -> 多人游戏 -> 创建房间，
+	// 验证菜单回调与 ServerTravel 到 Camp + studyMultiplayerGameMode 的链路。
+	if (FParse::Param(FCommandLine::Get(), TEXT("M2MenuHostSmoke")))
+	{
+		UE_LOG(LogTemp, Log, TEXT("[MenuSmoke] 自动走：主菜单 -> 开始游戏 -> 多人游戏 -> 创建房间"));
+		ShowPage(EStudyMenuPage::ModeSelect);
+		ShowPage(EStudyMenuPage::Multiplayer);
+		StartHost();
+	}
 }
 
 void UStudyMenuWidget::ShowPauseMenu()
 {
-	ShowMenu(/*bMain=*/false);
+	bSettingsFromMain = false;
+	ShowPage(EStudyMenuPage::Settings);
 }
 
 void UStudyMenuWidget::TogglePauseMenu()
 {
 	if (bMenuOpen)
 	{
-		// 开场主菜单不能用 ESC 关掉（必须先点「开始游戏」）
-		if (!bMainMenuMode)
+		if (CurrentPage == EStudyMenuPage::Settings && !bSettingsFromMain)
 		{
 			CloseMenu();
+		}
+		else if (CurrentPage != EStudyMenuPage::Main)
+		{
+			GoBack();
 		}
 		return;
 	}
 	ShowPauseMenu();
 }
 
-void UStudyMenuWidget::ShowMenu(bool bMain)
+void UStudyMenuWidget::ShowPage(EStudyMenuPage Page)
 {
 	bMenuOpen = true;
-	bMainMenuMode = bMain;
-
+	CurrentPage = Page;
 	SetVisibility(ESlateVisibility::Visible);
 
-	if (MainPage)
-	{
-		MainPage->SetVisibility(bMain ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-	}
-	if (PausePage)
-	{
-		PausePage->SetVisibility(bMain ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
-	}
+	if (MainPage) { MainPage->SetVisibility(Page == EStudyMenuPage::Main ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
+	if (ModePage) { ModePage->SetVisibility(Page == EStudyMenuPage::ModeSelect ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
+	if (HelpPage) { HelpPage->SetVisibility(Page == EStudyMenuPage::Help ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
+	if (MultiplayerPage) { MultiplayerPage->SetVisibility(Page == EStudyMenuPage::Multiplayer ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
+	if (PausePage) { PausePage->SetVisibility(Page == EStudyMenuPage::Settings ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
 
-	// 主菜单：全黑；设置页：半透明，能看见后面的矿
+	const bool bPauseStyle = (Page == EStudyMenuPage::Settings && !bSettingsFromMain);
 	if (RootBorder)
 	{
-		RootBorder->SetBrushColor(bMain
-			? FLinearColor(0.02f, 0.02f, 0.03f, 1.f)
-			: FLinearColor(0.02f, 0.02f, 0.03f, 0.62f));
+		RootBorder->SetBrushColor(bPauseStyle
+			? FLinearColor(0.02f, 0.02f, 0.03f, 0.62f)
+			: FLinearColor(0.02f, 0.02f, 0.03f, 1.f));
+	}
+
+	if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>())
+	{
+		if (Page == EStudyMenuPage::Settings)
+		{
+			if (VolumeSlider) { VolumeSlider->SetValue(GI->MasterVolume); }
+			if (HeadLightSlider) { HeadLightSlider->SetValue(GI->HeadLightScale); }
+		}
+		if (Page == EStudyMenuPage::Multiplayer && JoinAddressBox)
+		{
+			JoinAddressBox->SetText(FText::FromString(GI->M2JoinAddress));
+		}
 	}
 
 	SetInputLocked(true);
 	UpdateLabels();
-
-	// 暂停世界：菜单里流逝的时间不算开采时间
 	UGameplayStatics::SetGamePaused(this, true);
-
-	// ESC 靠键盘焦点进来
 	SetKeyboardFocus();
+	UE_LOG(LogTemp, Log, TEXT("[Menu] 页面 -> %s | 设置来自主菜单=%d"), PageName(Page), bSettingsFromMain ? 1 : 0);
+}
+
+void UStudyMenuWidget::GoBack()
+{
+	switch (CurrentPage)
+	{
+	case EStudyMenuPage::ModeSelect:
+	case EStudyMenuPage::Help:
+		ShowPage(EStudyMenuPage::Main);
+		break;
+	case EStudyMenuPage::Multiplayer:
+		ShowPage(EStudyMenuPage::ModeSelect);
+		break;
+	case EStudyMenuPage::Settings:
+		if (bSettingsFromMain)
+		{
+			ShowPage(EStudyMenuPage::Main);
+		}
+		else
+		{
+			CloseMenu();
+		}
+		break;
+	default:
+		break;
+	}
 }
 
 void UStudyMenuWidget::CloseMenu()
 {
 	bMenuOpen = false;
-
+	CurrentPage = EStudyMenuPage::None;
+	bSettingsFromMain = false;
 	SetVisibility(ESlateVisibility::Collapsed);
 	SetInputLocked(false);
 	ApplySettings();
-
 	UGameplayStatics::SetGamePaused(this, false);
 }
 
@@ -379,16 +569,13 @@ void UStudyMenuWidget::SetInputLocked(bool bLocked)
 	{
 		return;
 	}
-
 	if (bLocked)
 	{
 		PC->SetShowMouseCursor(true);
-
 		FInputModeGameAndUI Mode;
 		Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
 		Mode.SetHideCursorDuringCapture(false);
 		PC->SetInputMode(Mode);
-
 		PC->SetIgnoreMoveInput(true);
 		PC->SetIgnoreLookInput(true);
 	}
@@ -407,13 +594,15 @@ void UStudyMenuWidget::UpdateLabels()
 {
 	if (VolumeValueText && VolumeSlider)
 	{
-		VolumeValueText->SetText(FText::FromString(
-			FString::Printf(TEXT("%.0f%%"), VolumeSlider->GetValue() * 100.f)));
+		VolumeValueText->SetText(FText::FromString(FString::Printf(TEXT("%.0f%%"), VolumeSlider->GetValue() * 100.f)));
 	}
 	if (HeadLightValueText && HeadLightSlider)
 	{
-		HeadLightValueText->SetText(FText::FromString(
-			FString::Printf(TEXT("%.0f%%"), HeadLightSlider->GetValue() * 100.f)));
+		HeadLightValueText->SetText(FText::FromString(FString::Printf(TEXT("%.0f%%"), HeadLightSlider->GetValue() * 100.f)));
+	}
+	if (SettingsBackText && CurrentPage == EStudyMenuPage::Settings)
+	{
+		SettingsBackText->SetText(FText::FromString(bSettingsFromMain ? TEXT("返回主菜单") : TEXT("继续游戏")));
 	}
 }
 
@@ -424,16 +613,11 @@ void UStudyMenuWidget::ApplySettings()
 	{
 		return;
 	}
-
-	// 主音量：SetTransientPrimaryVolume 是 5.1 之后的新名字
-	//（老名字 SetTransientMasterVolume 已废弃）。它内部会把命令转发到音频线程，游戏线程可调。
 	FAudioDeviceHandle Handle = FAudioDevice::GetMainAudioDevice();
 	if (FAudioDevice* Device = Handle.GetAudioDevice())
 	{
 		Device->SetTransientPrimaryVolume(FMath::Clamp(GI->MasterVolume, 0.f, 1.f));
 	}
-
-	// 头灯亮度
 	if (AstudyCharacter* Char = Cast<AstudyCharacter>(GetOwningPlayerPawn()))
 	{
 		Char->SetHeadLightScale(GI->HeadLightScale);
@@ -464,16 +648,101 @@ void UStudyMenuWidget::OnHeadLightChanged(float Value)
 
 void UStudyMenuWidget::OnStartClicked()
 {
-	// 记一笔：以后回营地不再弹主菜单（按 R 重开会重置这个标记）
+	ShowPage(EStudyMenuPage::ModeSelect);
+}
+
+void UStudyMenuWidget::OnSinglePlayerClicked()
+{
+	// 单人游戏：保留原来的单机 GameMode、GameInstance 和三个 AI 对手。
 	if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>())
 	{
 		GI->bMainMenuDone = true;
+		GI->bMultiplayerMode = false;
 	}
+	UE_LOG(LogTemp, Log, TEXT("[Menu] 选择：单人游戏（三个 AI 对手）"));
 	CloseMenu();
+}
+
+void UStudyMenuWidget::OnMultiplayerClicked()
+{
+	ShowPage(EStudyMenuPage::Multiplayer);
+}
+
+void UStudyMenuWidget::OnHelpClicked()
+{
+	ShowPage(EStudyMenuPage::Help);
+}
+
+void UStudyMenuWidget::OnSettingsClicked()
+{
+	bSettingsFromMain = true;
+	ShowPage(EStudyMenuPage::Settings);
+}
+
+void UStudyMenuWidget::OnBackClicked()
+{
+	GoBack();
+}
+
+void UStudyMenuWidget::OnHostClicked()
+{
+	StartHost();
+}
+
+void UStudyMenuWidget::OnJoinClicked()
+{
+	StartJoin();
+}
+
+void UStudyMenuWidget::StartHost()
+{
+	UWorld* World = GetWorld();
+	UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
+	if (!World)
+	{
+		return;
+	}
+	if (GI)
+	{
+		GI->bMainMenuDone = true;
+		GI->bMultiplayerMode = true;
+	}
+	UE_LOG(LogTemp, Log, TEXT("[Menu] 创建多人房间：ServerTravel Camp Listen，GameMode=studyMultiplayerGameMode"));
+	CloseMenu();
+	World->ServerTravel(TEXT("/Game/Maps/Camp?listen?game=/Script/study.studyMultiplayerGameMode"));
+}
+
+void UStudyMenuWidget::StartJoin()
+{
+	APlayerController* PC = GetOwningPlayer();
+	UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
+	if (!PC)
+	{
+		return;
+	}
+	FString Address = JoinAddressBox ? JoinAddressBox->GetText().ToString().TrimStartAndEnd() : FString();
+	if (Address.IsEmpty())
+	{
+		Address = TEXT("127.0.0.1:7777");
+	}
+	if (GI)
+	{
+		GI->bMainMenuDone = true;
+		GI->bMultiplayerMode = true;
+		GI->M2JoinAddress = Address;
+	}
+	UE_LOG(LogTemp, Log, TEXT("[Menu] 加入多人房间：%s"), *Address);
+	CloseMenu();
+	PC->ClientTravel(Address, TRAVEL_Absolute);
 }
 
 void UStudyMenuWidget::OnResumeClicked()
 {
+	if (bSettingsFromMain)
+	{
+		ShowPage(EStudyMenuPage::Main);
+		return;
+	}
 	CloseMenu();
 }
 

@@ -5,7 +5,10 @@
 #include "studyCharacter.h"
 #include "DigVolume.h"
 #include "DropItem.h"
-#include "StudyM2HUD.h"
+#include "MineGenerator.h"
+#include "Merchant.h"
+#include "BagHUD.h"
+#include "studyGameInstance.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerStart.h"
@@ -15,6 +18,7 @@
 #include "Engine/World.h"
 #include "Engine/TargetPoint.h"
 #include "EngineUtils.h"
+#include "Kismet/GameplayStatics.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Pawn.h"
 #include "Misc/CommandLine.h"
@@ -93,6 +97,24 @@ namespace
 		Done,
 		Failed
 	};
+
+	/** -M2MerchantSmoke：真实 Camp 商人对话 -> 客户端选项/数字 -> Server RPC -> 服务器结算。 */
+	enum class EM2MerchantSmokeStep : int32
+	{
+		WaitPlayers = 0,
+		OpenMine, WaitOpenMine, ChooseMine, WaitMine, WaitBackCamp,
+		OpenBed, WaitOpenBed, ChooseBed, WaitReady,
+		OpenBedCancel, WaitOpenBedCancel, ChooseBedCancel, WaitUnready,
+		SeedUnloadTeleport, WaitUnloadZone,
+		OpenRoulette, WaitOpenRoulette, SubmitRouletteAmount, WaitRouletteColor, ChooseRouletteColor, WaitRouletteResult,
+		OpenSell, WaitOpenSell, ChooseSell, WaitSellResult,
+		OpenBankerBorrow, WaitOpenBankerBorrow, ChooseBankerBorrow, WaitBankerBorrowAmount, SubmitBorrowAmount, WaitBorrowResult,
+		OpenBankerRepay, WaitOpenBankerRepay, ChooseBankerRepay, WaitBankerRepayAmount, SubmitRepayAmount, WaitRepayResult,
+		OpenBuyer, WaitOpenBuyer, ChooseBuyer, WaitBuyerResult,
+		OpenAppraiser, WaitOpenAppraiser, ChooseAppraiser, WaitAppraiserDone,
+		Done,
+		Failed
+	};
 }
 
 AstudyMultiplayerGameMode::AstudyMultiplayerGameMode()
@@ -128,9 +150,17 @@ AstudyMultiplayerGameMode::AstudyMultiplayerGameMode()
 	// 每人状态放 AstudyMultiplayerPlayerState；它是每名玩家独立的、会从服务器复制。
 	PlayerStateClass = AstudyMultiplayerPlayerState::StaticClass();
 
-	// M2：每个本地客户端创建专用的最小准备 HUD（只读复制状态，按钮走 RequestSetReady）。
-	// 旧 BagHUD / 单机 UI 不参与联机测试；Dedicated Server 不会创建控件。
-	HUDClass = AStudyM2HUD::StaticClass();
+	// M2 正式使用 Camp 后复用单人原有的 HUD / 对话界面（同一套商人交互外观）。
+	// BagHUD / StudyHUDWidget 内部对多人状态做了适配，不再创建独立按钮式 M2 HUD。
+	static ConstructorHelpers::FClassFinder<ABagHUD> HUDBP(TEXT("/Game/UI/BP_BagHUD"));
+	if (HUDBP.Succeeded())
+	{
+		HUDClass = HUDBP.Class;
+	}
+	else
+	{
+		HUDClass = ABagHUD::StaticClass();
+	}
 
 	bStartPlayersAsSpectators = false;
 }
@@ -230,6 +260,11 @@ void AstudyMultiplayerGameMode::Tick(float DeltaSeconds)
 	if (FParse::Param(FCommandLine::Get(), TEXT("M2DailySmoke")))
 	{
 		TickM2DailySmoke(Now);
+	}
+
+	if (FParse::Param(FCommandLine::Get(), TEXT("M2MerchantSmoke")))
+	{
+		TickM2MerchantSmoke(Now);
 	}
 }
 
@@ -637,16 +672,26 @@ bool AstudyMultiplayerGameMode::HandleSellAllGoldRequest(APlayerController* Requ
 
 	AstudyGameState* GS = GetGameState<AstudyGameState>();
 	AstudyMultiplayerPlayerState* PS = Requester->GetPlayerState<AstudyMultiplayerPlayerState>();
+	AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(Requester);
+	auto Notify = [StudyPC](const FString& Body)
+	{
+		if (StudyPC)
+		{
+			StudyPC->ClientM2Message(TEXT("黄金黑商"), Body);
+		}
+	};
 	if (!GS || !PS || !GS->PlayerArray.Contains(PS) || GS->GetPhase() != EGamePhase::InProgress
 		|| !PS->IsAlive() || PS->GetSlotIndex() < 0 || PS->GetSlotIndex() >= MaxStudyPlayers)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[M2Gold] Sell 拒绝：请求者状态无效/不在进行中"));
+		Notify(TEXT("现在不能卖金。"));
 		return false;
 	}
 
 	if (PS->IsInMine())
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[M2Gold] Sell 拒绝：%s 在矿洞，必须先回营地"), *PS->GetPlayerName());
+		Notify(TEXT("回营地再来找我。"));
 		return false;
 	}
 
@@ -654,12 +699,14 @@ bool AstudyMultiplayerGameMode::HandleSellAllGoldRequest(APlayerController* Requ
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[M2Gold] Sell 拒绝：%s 已到 20:00 收工时间，黑市已收摊（次日再卖）"),
 			*PS->GetPlayerName());
+		Notify(TEXT("已经到 20:00，黑市收摊了，明天再来。"));
 		return false;
 	}
 
 	if (PS->GoldGrams < 0.05f)
 	{
 		UE_LOG(LogTemp, Log, TEXT("[M2Gold] Sell 忽略：%s 没有库存黄金"), *PS->GetPlayerName());
+		Notify(TEXT("你身上没有库存黄金。"));
 		return false;
 	}
 
@@ -679,6 +726,9 @@ bool AstudyMultiplayerGameMode::HandleSellAllGoldRequest(APlayerController* Requ
 		TEXT("[M2Gold] Sell OK：%s slot=%d 卖 %.2fg × %.2f币/g = +%d币 | 现金 %d | 好感 %d->%d | 砸价 %.3f->%.3f"),
 		*PS->GetPlayerName(), PS->GetSlotIndex(), Sold, UnitPrice, Earned,
 		PS->Cash, FavorBefore, PS->FenceFavor, MultiplierBefore, GS->BlackMarketMultiplier);
+	Notify(FString::Printf(
+		TEXT("这 %.1f g 按 %.0f 币/g 收了：+%d 币。\n手头现金 %d 币，好感 %d -> %d。"),
+		Sold, UnitPrice, Earned, PS->Cash, FavorBefore, PS->FenceFavor));
 	return true;
 }
 
@@ -691,16 +741,26 @@ bool AstudyMultiplayerGameMode::HandleRouletteBetRequest(APlayerController* Requ
 
 	AstudyGameState* GS = GetGameState<AstudyGameState>();
 	AstudyMultiplayerPlayerState* PS = Requester->GetPlayerState<AstudyMultiplayerPlayerState>();
+	AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(Requester);
+	auto Notify = [StudyPC](const FString& Body)
+	{
+		if (StudyPC)
+		{
+			StudyPC->ClientM2Message(TEXT("轮盘结果"), Body);
+		}
+	};
 	if (!GS || !PS || !GS->PlayerArray.Contains(PS) || GS->GetPhase() != EGamePhase::InProgress
 		|| !PS->IsAlive() || PS->GetSlotIndex() < 0 || PS->GetSlotIndex() >= MaxStudyPlayers)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[M2Roulette] Bet 拒绝：请求者状态无效/不在进行中"));
+		Notify(TEXT("现在不能下注。"));
 		return false;
 	}
 
 	if (PS->IsInMine())
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[M2Roulette] Bet 拒绝：%s 在矿洞，必须回营地才能下注"), *PS->GetPlayerName());
+		Notify(TEXT("回营地再来玩轮盘。"));
 		return false;
 	}
 
@@ -708,6 +768,7 @@ bool AstudyMultiplayerGameMode::HandleRouletteBetRequest(APlayerController* Requ
 	if (ColorIndex < 0 || ColorIndex > 2)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[M2Roulette] Bet 拒绝：%s 传来无效颜色 %d"), *PS->GetPlayerName(), ColorIndex);
+		Notify(TEXT("这个颜色不能押。"));
 		return false;
 	}
 
@@ -720,6 +781,7 @@ bool AstudyMultiplayerGameMode::HandleRouletteBetRequest(APlayerController* Requ
 		UE_LOG(LogTemp, Warning,
 			TEXT("[M2Roulette] Bet 拒绝：%s 已到 20:00 收工时间且已完成今日强制注，不能再加注"),
 			*PS->GetPlayerName());
+		Notify(TEXT("已经收工，今天已完成强制注，不能再加注了。"));
 		return false;
 	}
 
@@ -727,6 +789,7 @@ bool AstudyMultiplayerGameMode::HandleRouletteBetRequest(APlayerController* Requ
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[M2Roulette] Bet 拒绝：%s 今日已下注 %d/%d 次，达到上限"),
 			*PS->GetPlayerName(), PS->RouletteBetsToday, AstudyGameState::RouletteMaxBetsPerDay);
+		Notify(FString::Printf(TEXT("今天的三注已经下满了（%d/%d）。"), PS->RouletteBetsToday, AstudyGameState::RouletteMaxBetsPerDay));
 		return false;
 	}
 
@@ -734,6 +797,7 @@ bool AstudyMultiplayerGameMode::HandleRouletteBetRequest(APlayerController* Requ
 	{
 		UE_LOG(LogTemp, Log, TEXT("[M2Roulette] Bet 拒绝：%s 现金为 0，已视为完成当日强制注"),
 			*PS->GetPlayerName());
+		Notify(TEXT("你身上一分钱都没有，今天强制注已自动视为完成。"));
 		return false;
 	}
 
@@ -744,6 +808,7 @@ bool AstudyMultiplayerGameMode::HandleRouletteBetRequest(APlayerController* Requ
 		UE_LOG(LogTemp, Warning,
 			TEXT("[M2Roulette] Bet 拒绝：%s 下注 %d 不在本注允许区间 [%d, %d]（下注前现金 %d）"),
 			*PS->GetPlayerName(), BetAmount, MinStake, MaxStake, PS->Cash);
+		Notify(FString::Printf(TEXT("这一注只能押 %d ~ %d 币。"), MinStake, MaxStake));
 		return false;
 	}
 
@@ -775,6 +840,177 @@ bool AstudyMultiplayerGameMode::HandleRouletteBetRequest(APlayerController* Requ
 		*PS->GetPlayerName(), PS->GetSlotIndex(), StudyRouletteColorName(Color), BetAmount,
 		Number, StudyRouletteColorName(ResultColor), bWon ? TEXT("中") : TEXT("没中"), Payout,
 		CashBefore, PS->Cash, PS->RouletteBetsToday, AstudyGameState::RouletteMaxBetsPerDay, PS->RouletteProfit);
+	Notify(FString::Printf(
+		TEXT("押%s %d 币 → 开 %d 号%s，%s %d 币。\n手头现金 %d 币；今日已下注 %d/%d 注。"),
+		StudyRouletteColorName(Color), BetAmount, Number, StudyRouletteColorName(ResultColor),
+		bWon ? TEXT("命中返还") : TEXT("未中，返还"), Payout, PS->Cash,
+		PS->RouletteBetsToday, AstudyGameState::RouletteMaxBetsPerDay));
+	return true;
+}
+
+bool AstudyMultiplayerGameMode::HandleSellGoldToBuyerRequest(APlayerController* Requester)
+{
+	if (!HasAuthority() || !Requester)
+	{
+		return false;
+	}
+
+	AstudyGameState* GS = GetGameState<AstudyGameState>();
+	AstudyMultiplayerPlayerState* PS = Requester->GetPlayerState<AstudyMultiplayerPlayerState>();
+	AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(Requester);
+	auto Notify = [StudyPC](const FString& Body)
+	{
+		if (StudyPC)
+		{
+			StudyPC->ClientM2Message(TEXT("正规买家"), Body);
+		}
+	};
+
+	if (!GS || !PS || !GS->PlayerArray.Contains(PS) || GS->GetPhase() != EGamePhase::InProgress
+		|| !PS->IsAlive() || PS->GetSlotIndex() < 0 || PS->GetSlotIndex() >= MaxStudyPlayers)
+	{
+		Notify(TEXT("现在不能交易。"));
+		return false;
+	}
+	if (PS->IsInMine())
+	{
+		Notify(TEXT("回营地再来找我。"));
+		return false;
+	}
+	if (GS->GetDayIndex() % 2 != 0)
+	{
+		Notify(TEXT("今天我不当班，双数日再来。"));
+		return false;
+	}
+	if (GS->GetClockMinutes() >= AstudyGameState::DayEndMinutes - 0.01f)
+	{
+		Notify(TEXT("已经收工了，明天再来。"));
+		return false;
+	}
+	if (PS->bBuyerRejectedToday)
+	{
+		Notify(TEXT("今天你的货已经验过了，我不再收你的货。"));
+		return false;
+	}
+	if (PS->GoldGrams < 0.05f)
+	{
+		Notify(TEXT("你身上没有可以卖的黄金。"));
+		return false;
+	}
+	if (GS->BuyerQuotaGrams < 0.05f)
+	{
+		Notify(TEXT("这一季的额度已经被收满了。"));
+		return false;
+	}
+
+	const float Sold = FMath::Min(PS->GoldGrams, GS->BuyerQuotaGrams);
+	const int32 Earned = FMath::RoundToInt(Sold * static_cast<float>(AstudyGameState::BasePricePerGram));
+	PS->GoldGrams = FMath::Max(0.f, PS->GoldGrams - Sold);
+	PS->Cash += Earned;
+	GS->BuyerQuotaGrams = FMath::Max(0.f, GS->BuyerQuotaGrams - Sold);
+	GS->ApplyBlackMarketDump(Sold);
+
+	UE_LOG(LogTemp, Log,
+		TEXT("[M2Economy] BuyerSell OK：%s slot=%d 卖 %.2fg × 1000币/g = +%d币 | 现金=%d 剩余黄金=%.2fg 剩余额度=%.2fg"),
+		*PS->GetPlayerName(), PS->GetSlotIndex(), Sold, Earned, PS->Cash, PS->GoldGrams, GS->BuyerQuotaGrams);
+	Notify(FString::Printf(
+		TEXT("按申报重量收了 %.1f g，以 1,000 币/g 结算：+%d 币。\n本季剩余额度 %.1f g。"),
+		Sold, Earned, GS->BuyerQuotaGrams));
+	return true;
+}
+
+bool AstudyMultiplayerGameMode::HandleBorrowLoanRequest(APlayerController* Requester, int32 Amount)
+{
+	if (!HasAuthority() || !Requester)
+	{
+		return false;
+	}
+	AstudyGameState* GS = GetGameState<AstudyGameState>();
+	AstudyMultiplayerPlayerState* PS = Requester->GetPlayerState<AstudyMultiplayerPlayerState>();
+	AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(Requester);
+	auto Notify = [StudyPC](const FString& Body)
+	{
+		if (StudyPC)
+		{
+			StudyPC->ClientM2Message(TEXT("黑社会"), Body);
+		}
+	};
+	if (!GS || !PS || !GS->PlayerArray.Contains(PS) || GS->GetPhase() != EGamePhase::InProgress
+		|| !PS->IsAlive() || PS->GetSlotIndex() < 0 || PS->GetSlotIndex() >= MaxStudyPlayers)
+	{
+		Notify(TEXT("现在不谈生意。"));
+		return false;
+	}
+	if (Amount <= 0)
+	{
+		Notify(TEXT("借钱总得借个正数。"));
+		return false;
+	}
+	const int32 Room = FMath::Max(0, AstudyGameState::LoanLimit - FMath::RoundToInt(PS->LoanBalance));
+	if (Amount > Room)
+	{
+		Notify(FString::Printf(TEXT("最多还能借 %d 币。\n当前欠款 %d 币。"), Room, FMath::RoundToInt(PS->LoanBalance)));
+		return false;
+	}
+	PS->Cash += Amount;
+	PS->LoanBalance += static_cast<float>(Amount);
+	UE_LOG(LogTemp, Log, TEXT("[M2Economy] Borrow OK：%s slot=%d 借 %d 币 | 现金=%d 欠款=%.1f"),
+		*PS->GetPlayerName(), PS->GetSlotIndex(), Amount, PS->Cash, PS->LoanBalance);
+	Notify(FString::Printf(
+		TEXT("借给你 %d 币。现在欠 %d 币，日息 10%%，利滚利，每天早上滚一次。\n手头现金：%d 币。"),
+		Amount, FMath::RoundToInt(PS->LoanBalance), PS->Cash));
+	return true;
+}
+
+bool AstudyMultiplayerGameMode::HandleRepayLoanRequest(APlayerController* Requester, int32 Amount)
+{
+	if (!HasAuthority() || !Requester)
+	{
+		return false;
+	}
+	AstudyGameState* GS = GetGameState<AstudyGameState>();
+	AstudyMultiplayerPlayerState* PS = Requester->GetPlayerState<AstudyMultiplayerPlayerState>();
+	AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(Requester);
+	auto Notify = [StudyPC](const FString& Body)
+	{
+		if (StudyPC)
+		{
+			StudyPC->ClientM2Message(TEXT("黑社会"), Body);
+		}
+	};
+	if (!GS || !PS || !GS->PlayerArray.Contains(PS) || GS->GetPhase() != EGamePhase::InProgress
+		|| !PS->IsAlive() || PS->GetSlotIndex() < 0 || PS->GetSlotIndex() >= MaxStudyPlayers)
+	{
+		Notify(TEXT("现在不谈生意。"));
+		return false;
+	}
+	const int32 Owed = FMath::CeilToInt(PS->LoanBalance);
+	if (Owed <= 0)
+	{
+		Notify(TEXT("你在我这里没有欠款。"));
+		return false;
+	}
+	if (Amount <= 0)
+	{
+		Notify(TEXT("还款至少要是正数。"));
+		return false;
+	}
+	const int32 Pay = FMath::Min3(Amount, PS->Cash, Owed);
+	if (Pay <= 0)
+	{
+		Notify(TEXT("你现在的现金不够还钱。"));
+		return false;
+	}
+	PS->Cash -= Pay;
+	PS->LoanBalance = FMath::Max(0.f, PS->LoanBalance - static_cast<float>(Pay));
+	if (PS->LoanBalance < 1.f)
+	{
+		PS->LoanBalance = 0.f;
+	}
+	UE_LOG(LogTemp, Log, TEXT("[M2Economy] Repay OK：%s slot=%d 还 %d 币 | 现金=%d 欠款=%.1f"),
+		*PS->GetPlayerName(), PS->GetSlotIndex(), Pay, PS->Cash, PS->LoanBalance);
+	Notify(FString::Printf(TEXT("收了 %d 币，还剩欠款 %d 币。\n手头现金：%d 币。"),
+		Pay, FMath::RoundToInt(PS->LoanBalance), PS->Cash));
 	return true;
 }
 
@@ -1466,7 +1702,7 @@ void AstudyMultiplayerGameMode::TickM2WorldSmoke(double Now)
 			return;
 		}
 
-		UE_LOG(LogTemp, Log, TEXT("[M2WorldSmoke] Phase 0 OK：4 个客户端都在 SharedWorld，四人均在营地，初始现金/次数正确"));
+		UE_LOG(LogTemp, Log, TEXT("[M2WorldSmoke] Phase 0 OK：4 个客户端都在 Camp，四人均在营地，初始现金/次数正确"));
 		if (AstudyMultiplayerPlayerState* Slot0 = FindPlayerStateBySlot(0))
 		{
 			SendM2WorldMineAction(Slot0, true);
@@ -1727,7 +1963,7 @@ void AstudyMultiplayerGameMode::TickM2WorldSmoke(double Now)
 		}
 
 		UE_LOG(LogTemp, Log, TEXT("[M2WorldSmoke] Phase 4 OK：全端看到第 2 天 08:00、全员营地、准备和当日次数清零、跨天现金/下矿统计保留"));
-		UE_LOG(LogTemp, Log, TEXT("[M2WorldSmoke] PASS：同一张 SharedWorld 内，独立下矿/扣费、独立倒计时、提前回营地、全员换天清场全部通过"));
+		UE_LOG(LogTemp, Log, TEXT("[M2WorldSmoke] PASS：同一张 Camp 地图内，独立下矿/扣费、独立倒计时、提前回营地、全员换天清场全部通过"));
 		LogServerSnapshot(TEXT("共享世界最终"));
 		M2WorldSmokeStep = static_cast<int32>(EM2WorldSmokeStep::Done);
 		M2WorldSmokeDeadline = 0.0;
@@ -2866,6 +3102,397 @@ void AstudyMultiplayerGameMode::TickM2DailySmoke(double Now)
 #endif
 }
 
+void AstudyMultiplayerGameMode::SendM2MerchantSmokeOpen(AstudyMultiplayerPlayerState* Target, uint8 KindValue)
+{
+	if (!Target || !GetWorld())
+	{
+		return;
+	}
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		AstudyPlayerController* PC = Cast<AstudyPlayerController>(It->Get());
+		if (PC && PC->GetPlayerState<AstudyMultiplayerPlayerState>() == Target)
+		{
+			PC->ClientM2MerchantSmokeOpen(KindValue);
+			return;
+		}
+	}
+}
+
+void AstudyMultiplayerGameMode::SendM2MerchantSmokeChoose(AstudyMultiplayerPlayerState* Target, int32 Index)
+{
+	if (!Target || !GetWorld())
+	{
+		return;
+	}
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		AstudyPlayerController* PC = Cast<AstudyPlayerController>(It->Get());
+		if (PC && PC->GetPlayerState<AstudyMultiplayerPlayerState>() == Target)
+		{
+			PC->ClientM2MerchantSmokeChoose(Index);
+			return;
+		}
+	}
+}
+
+void AstudyMultiplayerGameMode::SendM2MerchantSmokeNumber(AstudyMultiplayerPlayerState* Target, float Value)
+{
+	if (!Target || !GetWorld())
+	{
+		return;
+	}
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		AstudyPlayerController* PC = Cast<AstudyPlayerController>(It->Get());
+		if (PC && PC->GetPlayerState<AstudyMultiplayerPlayerState>() == Target)
+		{
+			PC->ClientM2MerchantSmokeNumber(Value);
+			return;
+		}
+	}
+}
+
+void AstudyMultiplayerGameMode::SendM2MerchantSmokeTeleport(AstudyMultiplayerPlayerState* Target, const FVector& Location)
+{
+	if (!Target || !GetWorld())
+	{
+		return;
+	}
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		AstudyPlayerController* PC = Cast<AstudyPlayerController>(It->Get());
+		if (PC && PC->GetPlayerState<AstudyMultiplayerPlayerState>() == Target)
+		{
+			PC->ClientM2MerchantSmokeTeleport(Location.X, Location.Y, Location.Z);
+			return;
+		}
+	}
+}
+
+void AstudyMultiplayerGameMode::TickM2MerchantSmoke(double Now)
+{
+#if !UE_BUILD_SHIPPING
+	if (!bM2MerchantSmokeStarted)
+	{
+		bM2MerchantSmokeStarted = true;
+		M2MerchantSmokeStep = static_cast<int32>(EM2MerchantSmokeStep::WaitPlayers);
+		UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] 启用：Camp 商人对话 -> 选项/数字 -> Server RPC -> 服务器结算"));
+	}
+
+	AstudyGameState* GS = GetGameState<AstudyGameState>();
+	if (!GS)
+	{
+		return;
+	}
+	auto FailSmoke = [this, Now](const FString& Reason)
+	{
+		UE_LOG(LogTemp, Error, TEXT("[M2MerchantSmoke] FAIL：%s（step=%d t=%.2f）"), *Reason, M2MerchantSmokeStep, Now);
+		LogServerSnapshot(TEXT("商人冒烟失败时"));
+		M2MerchantSmokeStep = static_cast<int32>(EM2MerchantSmokeStep::Failed);
+		M2DailySmokeForcedNumber = -1;
+	};
+	if (M2MerchantSmokeStep >= static_cast<int32>(EM2MerchantSmokeStep::OpenMine)
+		&& M2MerchantSmokeStep <= static_cast<int32>(EM2MerchantSmokeStep::WaitAppraiserDone)
+		&& Now > M2MerchantSmokeDeadline)
+	{
+		FailSmoke(TEXT("等待商人对话/服务器状态超时"));
+		return;
+	}
+
+	AstudyMultiplayerPlayerState* S0 = FindPlayerStateBySlot(0);
+	AstudyMultiplayerPlayerState* S1 = FindPlayerStateBySlot(1);
+	AstudyMultiplayerPlayerState* S2 = FindPlayerStateBySlot(2);
+	AstudyMultiplayerPlayerState* S3 = FindPlayerStateBySlot(3);
+	if (!S0 || !S1 || !S2 || !S3)
+	{
+		return;
+	}
+
+#define M2_MERCHANT_NEXT(STEP) do { M2MerchantSmokeStep = static_cast<int32>(EM2MerchantSmokeStep::STEP); } while (0)
+	switch (static_cast<EM2MerchantSmokeStep>(M2MerchantSmokeStep))
+	{
+	case EM2MerchantSmokeStep::WaitPlayers:
+	{
+		if (!HasFourValidPlayers() || GetNumPlayers() != MaxStudyPlayers)
+		{
+			M2MerchantSmokeNextActionTime = 0.0;
+			return;
+		}
+		if (M2MerchantSmokeNextActionTime <= 0.0)
+		{
+			M2MerchantSmokeNextActionTime = Now + 2.5;
+			return;
+		}
+		if (Now < M2MerchantSmokeNextActionTime)
+		{
+			return;
+		}
+		if (!GetWorld() || !GetWorld()->GetMapName().Contains(TEXT("Camp")))
+		{
+			FailSmoke(TEXT("当前不在 Camp 地图"));
+			return;
+		}
+		int32 Counts[8] = { 0 };
+		for (TActorIterator<AMerchant> It(GetWorld()); It; ++It)
+		{
+			const int32 K = static_cast<int32>(It->Kind);
+			if (K >= 0 && K < 8)
+			{
+				Counts[K]++;
+			}
+		}
+		if (Counts[0] < 1 || Counts[1] < 1 || Counts[3] < 1 || Counts[4] < 1 || Counts[5] < 1 || Counts[6] < 1 || Counts[7] < 1)
+		{
+			FailSmoke(FString::Printf(TEXT("Camp 商人种类不全：矿长%d 黑市%d 床%d 买家%d 鉴宝%d 轮盘%d 黑社会%d"),
+				Counts[0], Counts[1], Counts[3], Counts[4], Counts[5], Counts[6], Counts[7]));
+			return;
+		}
+		UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] Camp 商人齐全：矿长%d 黑市%d 床%d 买家%d 鉴宝%d 轮盘%d 黑社会%d"),
+			Counts[0], Counts[1], Counts[3], Counts[4], Counts[5], Counts[6], Counts[7]);
+		M2MerchantSmokeNextActionTime = Now + 0.3;
+		M2MerchantSmokeDeadline = Now + 70.0;
+		M2_MERCHANT_NEXT(OpenMine);
+		return;
+	}
+	case EM2MerchantSmokeStep::OpenMine:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeOpen(S0, static_cast<uint8>(EMerchantKind::BuyMineRight));
+		M2MerchantSmokeNextActionTime = Now + 0.6;
+		M2_MERCHANT_NEXT(WaitOpenMine);
+		return;
+	case EM2MerchantSmokeStep::WaitOpenMine:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeChoose(S0, 0);
+		M2_MERCHANT_NEXT(WaitMine);
+		return;
+	case EM2MerchantSmokeStep::WaitMine:
+		if (S0->IsInMine() && S0->Cash == 0 && S0->RightsBoughtToday == 1)
+		{
+			UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] 矿长对话 OK：选“买开采权并下矿” -> 服务器扣 4,000 并只传送 slot0 到 Camp 内共享矿洞"));
+			SendM2WorldMineAction(S0, false);
+			M2MerchantSmokeNextActionTime = Now + 0.6;
+			M2_MERCHANT_NEXT(WaitBackCamp);
+		}
+		return;
+	case EM2MerchantSmokeStep::WaitBackCamp:
+		if (Now < M2MerchantSmokeNextActionTime || S0->IsInMine()) { return; }
+		M2MerchantSmokeNextActionTime = Now + 0.3;
+		M2_MERCHANT_NEXT(OpenBed);
+		return;
+	case EM2MerchantSmokeStep::OpenBed:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeOpen(S0, static_cast<uint8>(EMerchantKind::Bed));
+		M2MerchantSmokeNextActionTime = Now + 0.6;
+		M2_MERCHANT_NEXT(WaitOpenBed);
+		return;
+	case EM2MerchantSmokeStep::WaitOpenBed:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeChoose(S0, 0);
+		M2_MERCHANT_NEXT(WaitReady);
+		return;
+	case EM2MerchantSmokeStep::WaitReady:
+		if (S0->IsReady() && GS->GetReadyPlayerCount() == 1)
+		{
+			UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] 床对话 OK：slot0 现金为 0 自动完成强制注，选项 0 让其准备成功"));
+			M2MerchantSmokeNextActionTime = Now + 0.4;
+			M2_MERCHANT_NEXT(OpenBedCancel);
+		}
+		return;
+	case EM2MerchantSmokeStep::OpenBedCancel:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeOpen(S0, static_cast<uint8>(EMerchantKind::Bed));
+		M2MerchantSmokeNextActionTime = Now + 0.6;
+		M2_MERCHANT_NEXT(WaitOpenBedCancel);
+		return;
+	case EM2MerchantSmokeStep::WaitOpenBedCancel:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeChoose(S0, 0);
+		M2_MERCHANT_NEXT(WaitUnready);
+		return;
+	case EM2MerchantSmokeStep::WaitUnready:
+		if (!S0->IsReady() && GS->GetReadyPlayerCount() == 0)
+		{
+			UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] 床对话 OK：再次交互选 0 -> 取消准备成功"));
+			// 给 slot0 一点“背着矿回到营地”的测试携带量，等复制后由客户端走进卸货区自动请求卸货。
+			S0->CarriedWeightKg = 5.f;
+			S0->CarriedGoldGrams = 12.f;
+			M2MerchantSmokeNextActionTime = Now + 2.2;
+			M2_MERCHANT_NEXT(SeedUnloadTeleport);
+		}
+		return;
+	case EM2MerchantSmokeStep::SeedUnloadTeleport:
+		if (Now < M2MerchantSmokeNextActionTime)
+		{
+			return;
+		}
+		SendM2MerchantSmokeTeleport(S0, FVector(-120.f, 320.f, 120.f));
+		M2MerchantSmokeNextActionTime = Now + 1.2;
+		M2_MERCHANT_NEXT(WaitUnloadZone);
+		return;
+	case EM2MerchantSmokeStep::WaitUnloadZone:
+		if (Now < M2MerchantSmokeNextActionTime)
+		{
+			return;
+		}
+		if (S0->CarriedWeightKg <= 0.001f && S0->CarriedGoldGrams <= 0.001f
+			&& FMath::IsNearlyEqual(S0->GoldGrams, 12.f, 0.01f))
+		{
+			UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] 卸货区 OK：slot0 带着 5kg/12g 走进 Camp 红框 -> 自动 RequestUnload -> 背负清零，库存黄金 0->12g"));
+			M2DailySmokeForcedNumber = 1;	// 轮盘测试开 1 号红
+			M2MerchantSmokeNextActionTime = Now + 0.4;
+			M2_MERCHANT_NEXT(OpenRoulette);
+		}
+		return;
+	case EM2MerchantSmokeStep::OpenRoulette:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeOpen(S1, static_cast<uint8>(EMerchantKind::Roulette));
+		M2MerchantSmokeNextActionTime = Now + 0.6;
+		M2_MERCHANT_NEXT(WaitOpenRoulette);
+		return;
+	case EM2MerchantSmokeStep::WaitOpenRoulette:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeNumber(S1, 500.f);
+		M2MerchantSmokeNextActionTime = Now + 0.5;
+		M2_MERCHANT_NEXT(WaitRouletteColor);
+		return;
+	case EM2MerchantSmokeStep::WaitRouletteColor:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeChoose(S1, 0);
+		M2_MERCHANT_NEXT(WaitRouletteResult);
+		return;
+	case EM2MerchantSmokeStep::WaitRouletteResult:
+		if (S1->RouletteBetsToday == 1 && S1->Cash == 4500 && S1->RouletteProfit == 500
+			&& S1->LastRouletteNumber == 1 && S1->LastRoulettePayout == 1000 && S1->bMandatoryBetDone)
+		{
+			UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] 轮盘对话 OK：数字页提交 500 -> 颜色页选押红 -> 服务器开 1 号红，现金 4000->4500"));
+			// 给客户端复制 PS 的 GoldGrams 留时间：真实点击“卖金”的可用判断读的是复制状态。
+			S2->GoldGrams = 10.f;
+			M2MerchantSmokeNextActionTime = Now + 2.2;
+			M2_MERCHANT_NEXT(OpenSell);
+		}
+		return;
+	case EM2MerchantSmokeStep::OpenSell:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeOpen(S2, static_cast<uint8>(EMerchantKind::SellGold));
+		M2MerchantSmokeNextActionTime = Now + 0.6;
+		M2_MERCHANT_NEXT(WaitOpenSell);
+		return;
+	case EM2MerchantSmokeStep::WaitOpenSell:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeChoose(S2, 0);
+		M2_MERCHANT_NEXT(WaitSellResult);
+		return;
+	case EM2MerchantSmokeStep::WaitSellResult:
+		if (S2->GoldGrams <= 0.001f && S2->Cash > AstudyGameState::StartingCash)
+		{
+			M2MerchantSmokeCashAfterSell = S2->Cash;
+			UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] 黑市对话 OK：选项 0 整批卖出 10g -> 现金 4000->%d，库存清零"), S2->Cash);
+			M2MerchantSmokeNextActionTime = Now + 2.0;
+			M2_MERCHANT_NEXT(OpenBankerBorrow);
+		}
+		return;
+	case EM2MerchantSmokeStep::OpenBankerBorrow:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeOpen(S2, static_cast<uint8>(EMerchantKind::Banker));
+		M2MerchantSmokeNextActionTime = Now + 0.6;
+		M2_MERCHANT_NEXT(WaitOpenBankerBorrow);
+		return;
+	case EM2MerchantSmokeStep::WaitOpenBankerBorrow:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeChoose(S2, 0);
+		M2MerchantSmokeNextActionTime = Now + 0.5;
+		M2_MERCHANT_NEXT(WaitBankerBorrowAmount);
+		return;
+	case EM2MerchantSmokeStep::WaitBankerBorrowAmount:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeNumber(S2, 1000.f);
+		M2_MERCHANT_NEXT(WaitBorrowResult);
+		return;
+	case EM2MerchantSmokeStep::WaitBorrowResult:
+		if (FMath::IsNearlyEqual(S2->LoanBalance, 1000.f, 0.01f) && S2->Cash == M2MerchantSmokeCashAfterSell + 1000)
+		{
+			UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] 黑社会对话 OK：选借钱并提交 1000 -> 现金 +1000、欠款 1000"));
+			M2MerchantSmokeNextActionTime = Now + 2.0;
+			M2_MERCHANT_NEXT(OpenBankerRepay);
+		}
+		return;
+	case EM2MerchantSmokeStep::OpenBankerRepay:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeOpen(S2, static_cast<uint8>(EMerchantKind::Banker));
+		M2MerchantSmokeNextActionTime = Now + 0.6;
+		M2_MERCHANT_NEXT(WaitOpenBankerRepay);
+		return;
+	case EM2MerchantSmokeStep::WaitOpenBankerRepay:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeChoose(S2, 1);
+		M2MerchantSmokeNextActionTime = Now + 0.5;
+		M2_MERCHANT_NEXT(WaitBankerRepayAmount);
+		return;
+	case EM2MerchantSmokeStep::WaitBankerRepayAmount:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeNumber(S2, 500.f);
+		M2_MERCHANT_NEXT(WaitRepayResult);
+		return;
+	case EM2MerchantSmokeStep::WaitRepayResult:
+		if (FMath::IsNearlyEqual(S2->LoanBalance, 500.f, 0.01f) && S2->Cash == M2MerchantSmokeCashAfterSell + 500)
+		{
+			UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] 黑社会对话 OK：选还钱并提交 500 -> 现金 -500、欠款剩 500"));
+			// 仅测试：跳到第 2 天让正规买家上班（不重置玩家，只验证商人上班日读共享 GameState）。
+			GS->SetClock(AstudyGameState::DayStartMinutes, 2);
+			S3->GoldGrams = 10.f;
+			M2MerchantSmokeQuotaBefore = FMath::RoundToInt(GS->BuyerQuotaGrams);
+			M2MerchantSmokeNextActionTime = Now + 2.2;
+			M2_MERCHANT_NEXT(OpenBuyer);
+		}
+		return;
+	case EM2MerchantSmokeStep::OpenBuyer:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeOpen(S3, static_cast<uint8>(EMerchantKind::LegitBuyer));
+		M2MerchantSmokeNextActionTime = Now + 0.7;
+		M2_MERCHANT_NEXT(WaitOpenBuyer);
+		return;
+	case EM2MerchantSmokeStep::WaitOpenBuyer:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeChoose(S3, 0);
+		M2_MERCHANT_NEXT(WaitBuyerResult);
+		return;
+	case EM2MerchantSmokeStep::WaitBuyerResult:
+		if (S3->Cash == AstudyGameState::StartingCash + 10000 && S3->GoldGrams <= 0.001f
+			&& FMath::IsNearlyEqual(GS->BuyerQuotaGrams, static_cast<float>(M2MerchantSmokeQuotaBefore - 10), 0.01f))
+		{
+			UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] 正规买家 OK：第 2 天商人可见/可交互，选项 0 卖 10g -> 现金 4000->14000，共享额度 %d->%.1f"),
+				M2MerchantSmokeQuotaBefore, GS->BuyerQuotaGrams);
+			M2MerchantSmokeNextActionTime = Now + 0.5;
+			M2_MERCHANT_NEXT(OpenAppraiser);
+		}
+		return;
+	case EM2MerchantSmokeStep::OpenAppraiser:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeOpen(S0, static_cast<uint8>(EMerchantKind::Appraiser));
+		M2MerchantSmokeNextActionTime = Now + 0.6;
+		M2_MERCHANT_NEXT(WaitOpenAppraiser);
+		return;
+	case EM2MerchantSmokeStep::WaitOpenAppraiser:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeChoose(S0, 0);
+		M2MerchantSmokeNextActionTime = Now + 0.9;
+		M2_MERCHANT_NEXT(WaitAppraiserDone);
+		return;
+	case EM2MerchantSmokeStep::WaitAppraiserDone:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		M2DailySmokeForcedNumber = -1;
+		LogServerSnapshot(TEXT("商人冒烟通过"));
+		UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] PASS：Camp 原商人对话/选项/数字输入/卸货区 -> Server RPC -> 服务器权威结算 全链路通过（矿长/床/卸货区/轮盘/黑市/黑社会借还/正规买家/鉴宝入口）"));
+		M2MerchantSmokeStep = static_cast<int32>(EM2MerchantSmokeStep::Done);
+		return;
+	default:
+		return;
+	}
+#undef M2_MERCHANT_NEXT
+#endif
+}
+
 void AstudyMultiplayerGameMode::PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage)
 {
 	if (GetNumPlayers() >= MaxStudyPlayers)
@@ -2971,6 +3598,51 @@ void AstudyMultiplayerGameMode::Logout(AController* Exiting)
 void AstudyMultiplayerGameMode::BeginPlay()
 {
 	Super::BeginPlay();
+
+	// Camp 联机是在原单人营地上启动的：只关闭旧 GameInstance 里的 AI 对手名单和主菜单标记，
+	// 不调用 ResetRun、不把任何单人玩法状态当成联机真值。所有联机真值仍在 GameState/PlayerState。
+	if (UstudyGameInstance* GI = Cast<UstudyGameInstance>(UGameplayStatics::GetGameInstance(this)))
+	{
+		GI->bMainMenuDone = true;
+		GI->bMultiplayerMode = true;
+		GI->Rivals.Reset();
+	}
+
+	// 不再使用 SharedWorld 关卡：在 Camp 远离营地的 (0,6500,0) 运行时布置共享矿洞，
+	// 参数与之前共用世界的 82 块矿一致；四名玩家在同一张 Camp 地图内进出矿。
+	if (UWorld* World = GetWorld())
+	{
+		bool bAlreadyHasMine = false;
+		for (TActorIterator<AMineGenerator> It(World); It; ++It)
+		{
+			if (FVector::Dist2D(It->GetActorLocation(), FVector(0.f, 6500.f, 0.f)) < 300.f)
+			{
+				bAlreadyHasMine = true;
+				break;
+			}
+		}
+		if (!bAlreadyHasMine)
+		{
+			const FTransform MineTransform(FRotator::ZeroRotator, FVector(0.f, 6500.f, 0.f));
+			AMineGenerator* Mine = World->SpawnActorDeferred<AMineGenerator>(
+				AMineGenerator::StaticClass(), MineTransform, nullptr, nullptr,
+				ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+			if (Mine)
+			{
+				Mine->RoomSizeCm = 600.f;
+				Mine->BlockSizeCm = 200.f;
+				Mine->BlockOverlapCm = 10.f;
+				Mine->WallLayers = 2;
+				Mine->WallThicknessBlocks = 1;
+				Mine->bAddCeiling = true;
+				Mine->bHasStashArea = false;
+				Mine->BlockSampleStepCm = 10.f;
+				Mine->BlocksPerFrame = 4;
+				Mine->FinishSpawning(MineTransform);
+				UE_LOG(LogTemp, Log, TEXT("[M2Camp] 已在 Camp 地图 (0,6500,0) 布置共享矿洞（82 块，沿用 M2 挖掘/复制参数）"));
+			}
+		}
+	}
 
 	// GameMode 只在服务器存在。Listen Server 时 NetMode 是 NM_ListenServer；
 	// 独立专用服务器是 NM_DedicatedServer。

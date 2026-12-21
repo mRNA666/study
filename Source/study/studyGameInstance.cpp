@@ -24,6 +24,7 @@ void UstudyGameInstance::ResetRun()
 
 	// 重开一局 → 开场主菜单重新弹一次
 	bMainMenuDone = false;
+	bMultiplayerMode = false;
 
 	// 掺假 / 播报相关状态
 	FenceFavor = 60;

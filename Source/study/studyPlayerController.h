@@ -10,6 +10,19 @@
 class UInputMappingContext;
 class UUserWidget;
 class ADropItem;
+class AMerchant;
+class AstudyCharacter;
+
+/** M2 商人对话当前的客户端页面（仅 UI 状态，不是玩法真值）。 */
+enum class EStudyM2DialogPage : uint8
+{
+	None,
+	MerchantMain,
+	RouletteAmount,
+	RouletteColor,
+	BankerBorrowAmount,
+	BankerRepayAmount
+};
 
 /**
  *  Simple first person Player Controller
@@ -53,6 +66,26 @@ public:
 	/** UI / 蓝图 / 控制台：请求在营地按金额与颜色下注一次轮盘（服务器校验金额/次数并生成结果）。 */
 	UFUNCTION(BlueprintCallable, Category = "Study|Match")
 	void RequestRouletteBet(int32 BetAmount, EStudyRouletteColor Color);
+
+	/** M2 营地服务（也走 Server RPC）：正规买家卖黄金 / 黑社会借还贷款。 */
+	UFUNCTION(BlueprintCallable, Category = "Study|Match")
+	void RequestSellGoldToBuyer();
+
+	UFUNCTION(BlueprintCallable, Category = "Study|Match")
+	void RequestBorrowLoan(int32 Amount);
+
+	UFUNCTION(BlueprintCallable, Category = "Study|Match")
+	void RequestRepayLoan(int32 Amount);
+
+	/** M2：E 交互时由角色调用，打开与该商人同风格的对话页。 */
+	bool BeginM2MerchantInteraction(AMerchant* Merchant, AstudyCharacter* InCharacter);
+	bool HandleM2DialogOption(AMerchant* Merchant, int32 Index);
+	bool HandleM2DialogNumber(AMerchant* Merchant, float Value);
+	void ShowM2Message(const FString& Title, const FString& Body);
+
+	/** M2：服务器 -> 指定客户端的单人消息（结果/拒绝原因）；只显示在收到消息的那名玩家屏幕上。 */
+	UFUNCTION(Client, Reliable)
+	void ClientM2Message(const FString& Title, const FString& Body);
 
 	/**
 	 * 服务器命令拥有者客户端把自己的 Pawn 瞬移到目标区域（长距离同图传送）。
@@ -141,6 +174,20 @@ public:
 	UFUNCTION(Server, Reliable)
 	void ServerM2DailySmokeAck(int32 Phase, bool bSnapshotOk);
 
+	/** 仅 -M2MerchantSmoke：按服务器测试脚本打开商人对话、点击选项/提交金额。 */
+	UFUNCTION(Client, Reliable)
+	void ClientM2MerchantSmokeOpen(uint8 KindValue);
+
+	UFUNCTION(Client, Reliable)
+	void ClientM2MerchantSmokeChoose(int32 Index);
+
+	UFUNCTION(Client, Reliable)
+	void ClientM2MerchantSmokeNumber(float Value);
+
+	/** 仅 -M2MerchantSmoke：把本端 Pawn 移进营地卸货区，验证 AUnloadZone 自动触发 RequestUnload。 */
+	UFUNCTION(Client, Reliable)
+	void ClientM2MerchantSmokeTeleport(float X, float Y, float Z);
+
 protected:
 
 	/** Input Mapping Contexts */
@@ -189,6 +236,15 @@ protected:
 	UFUNCTION(Server, Reliable)
 	void ServerRequestRouletteBet(int32 BetAmount, EStudyRouletteColor Color);
 
+	UFUNCTION(Server, Reliable)
+	void ServerRequestSellGoldToBuyer();
+
+	UFUNCTION(Server, Reliable)
+	void ServerRequestBorrowLoan(int32 Amount);
+
+	UFUNCTION(Server, Reliable)
+	void ServerRequestRepayLoan(int32 Amount);
+
 	/** 把本端看到的共享状态和全部 PlayerState 写进日志。 */
 	void LogM2ClientSnapshot(const FString& Label) const;
 
@@ -210,11 +266,11 @@ protected:
 	/** 校验 -M2DailySmoke 的首注 / 次日快照（轮盘结果、强制注标记、重置与跨天资产）。 */
 	bool ValidateM2DailySnapshot(int32 Phase) const;
 
-	/** M2 最小 HUD 的键盘入口：F = 准备/取消，Tab = 在鼠标模式与第一人称鼠标视角间切换。 */
-	void OnM2ReadyKey();
-	void OnM2CursorKey();
-	void OnM2MineKey();
-	void OnM2UnloadKey();
-	void OnM2SellKey();
-	void ToggleM2CursorMode();
+	/** 按当前客户端页面与复制的 PS/GS 状态重建商人对话。 */
+	void OpenM2MerchantPage(EStudyM2DialogPage Page, const FString& Warning = FString());
+	void CloseM2MerchantState();
+
+	TWeakObjectPtr<AMerchant> M2DialogMerchant;
+	EStudyM2DialogPage M2DialogPage = EStudyM2DialogPage::None;
+	int32 M2DialogPendingStake = 0;
 };

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Runs the M2 unified shared-world smoke test on SharedWorld with a UE 5.9 Dedicated Server and four headless clients.
+    Runs the M2 shared-world smoke test on Camp with a UE 5.9 Dedicated Server and four headless clients.
 
 .DESCRIPTION
     The server runs with -M2WorldSmoke. The test checks the same persistent map for all four clients:
@@ -59,7 +59,7 @@ try {
     Get-ChildItem -LiteralPath $workDir -Filter '*.log' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 
     $serverArgs = @(
-        $ProjectPath, '/Game/Maps/SharedWorld', '-server', '-nullrhi', '-unattended', '-nosplash', '-nop4',
+        $ProjectPath, '/Game/Maps/Camp?game=/Script/study.studyMultiplayerGameMode', '-server', '-nullrhi', '-unattended', '-nosplash', '-nop4',
         "-port=$Port", '-M2WorldSmoke', "-abslog=$serverLog", '-log'
     )
 
