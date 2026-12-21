@@ -45,6 +45,13 @@ public:
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Economy")
 	float StashedGoldGrams = 0.f;
 
+	/** 当前背在身上的石头重量（kg）与含金克数。拾取/卸货迁到服务器后，HUD 读这里。 */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Economy")
+	float CarriedWeightKg = 0.f;
+
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Economy")
+	float CarriedGoldGrams = 0.f;
+
 	/** 每人自己的工艺品背包 */
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Economy")
 	TArray<FHandicraftItem> HandicraftBag;

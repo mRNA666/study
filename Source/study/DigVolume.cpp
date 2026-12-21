@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 
 #include "DigVolume.h"
@@ -15,6 +15,7 @@
 #include "DropItem.h"
 #include "StudySounds.h"
 #include "Kismet/GameplayStatics.h"
+#include "Net/UnrealNetwork.h"
 
 DEFINE_LOG_CATEGORY(LogDig);
 
@@ -33,6 +34,8 @@ namespace
 ADigVolume::ADigVolume()
 {
 	PrimaryActorTick.bCanEverTick = false;
+	// M2：矿块只在服务器生成，洞的数组和几何参数复制给客户端，客户端本地重建显示网格。
+	bReplicates = true;
 	MeshComp = CreateDefaultSubobject<UDynamicMeshComponent>(TEXT("MeshComp"));
 	SetRootComponent(MeshComp);
 
@@ -45,6 +48,49 @@ ADigVolume::ADigVolume()
 		DropItemClass = DropItemBP.Class;
 	}
 }
+
+void ADigVolume::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(ADigVolume, RockMaterial);
+	DOREPLIFETIME(ADigVolume, SizeCm);
+	DOREPLIFETIME(ADigVolume, SampleStepCm);
+	DOREPLIFETIME(ADigVolume, NoiseAmplitudeCm);
+	DOREPLIFETIME(ADigVolume, NoiseScale);
+	DOREPLIFETIME(ADigVolume, NoiseOctaves);
+	DOREPLIFETIME(ADigVolume, bDirectionalNoise);
+	DOREPLIFETIME(ADigVolume, NoiseDirection);
+	DOREPLIFETIME(ADigVolume, DepletedSizeCm);
+	DOREPLIFETIME(ADigVolume, DigHoles);
+}
+
+void ADigVolume::PostNetInit()
+{
+	Super::PostNetInit();
+
+	if (!HasAuthority())
+	{
+		// 网络生成的 Actor 首次进入客户端后，用已复制的参数 + 洞列表建一次初始网格。
+		OnRep_DigHoles();
+	}
+}
+
+void ADigVolume::OnRep_DigHoles()
+{
+	if (HasAuthority())
+	{
+		return;
+	}
+
+	bDepleted = false;
+	RebuildMesh();
+	if (RockMaterial)
+	{
+		MeshComp->SetMaterial(0, RockMaterial);
+	}
+	UE_LOG(LogDig, Log, TEXT("[M2Dig] 客户端重建矿块网格：%s holes=%d depleted=%d"), *GetName(), DigHoles.Num(), bDepleted ? 1 : 0);
+}
+
 void ADigVolume::OnConstruction(const FTransform& Transform)
 {
 	// 调试打印会用 EvalSDF，所以这里先垫一份变换（RebuildMesh 里还会再刷一次）
@@ -397,6 +443,11 @@ double ADigVolume::EvalSDF(const FVector3d& P) const
 
 float ADigVolume::CarveAt(const FVector& WorldLocation, float RadiusCm)
 {
+	if (!HasAuthority())
+	{
+		return 0.f;
+	}
+
 	// 已经挖空：不再接受挖掘（洞列表也不再增长）
 	if (bDepleted)
 	{
@@ -434,6 +485,11 @@ void ADigVolume::DigAt(const FVector& WorldLocation, float RadiusCm, bool bSpawn
 
 void ADigVolume::SpawnDropForRemovedVolume(float RemovedVolumeIn, float SphereVolumeIn, const FVector& WorldLocation)
 {
+	if (!HasAuthority())
+	{
+		return;
+	}
+
 	const double RemovedVolume = RemovedVolumeIn;
 	const double SphereVolume = SphereVolumeIn;
 

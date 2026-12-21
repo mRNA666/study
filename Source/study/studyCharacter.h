@@ -14,6 +14,7 @@ class USpotLightComponent;
 class UStaticMeshComponent;
 class UInputAction;
 class AMerchant;
+class ADropItem;
 struct FInputActionValue;
 
 DECLARE_LOG_CATEGORY_EXTERN(LogTemplateCharacter, Log, All);
@@ -81,6 +82,12 @@ public:
 	/** 当前背着的黄金克数 */
 	UFUNCTION(BlueprintPure, Category = "Bag")
 	float GetCarriedGoldGrams() const { return CarriedGoldGrams; }
+
+	/** M2：把本地准星方向对应的目标点作为“请求挖一下”发到服务器（仅拥有者客户端调用）。 */
+	void RequestDigAtAimPoint(const FVector& AimPoint);
+
+	/** M2：请求服务器捡起自己瞄准的这一块掉落物。 */
+	void RequestPickupDrop(ADropItem* TargetDrop);
 
 	/**
 	 * 卸货：清空背包重量与黄金，移速恢复。
@@ -317,6 +324,9 @@ private:
 	/** 上一次成功挖掘的时间（秒） */
 	double LastDigTime = -1000.0;
 
+	/** M2 服务器独立限频，不信任客户端本地冷却。 */
+	double LastServerDigTime = -1000.0;
+
 	/** 空手时的最大移速（构造时从移动组件读出来存着） */
 	float BaseMaxWalkSpeed = 600.f;
 
@@ -495,6 +505,16 @@ public:
 
 	/** 松开 E：停掉连续捡 */
 	void OnPickupReleased();
+
+	// ---------------- M2 服务器权威操作（客户端只发请求） ----------------
+
+	/** 客户端 -> 服务器：沿自己的视角方向尝试挖矿。服务器会重新射线并用服务器命中点 CarveAt。 */
+	UFUNCTION(Server, Reliable)
+	void ServerRequestDig(FVector_NetQuantize ImpactPoint);
+
+	/** 客户端 -> 服务器：尝试捡起指定的掉落物。服务器校验位置/遮挡/容量后再改自己的 PlayerState。 */
+	UFUNCTION(Server, Reliable)
+	void ServerRequestPickup(ADropItem* TargetDrop);
 
 	/** 挖中石头时触发一次震屏 */
 	void TriggerDigShake();

@@ -165,6 +165,38 @@ void AstudyGameState::SetTimeRemaining(float NewRemaining)
 	TimeRemaining = FMath::Max(NewRemaining, 0.f);
 }
 
+float AstudyGameState::GetFencePricePerGram(int32 FenceFavor) const
+{
+	// 与旧单机 UstudyGameInstance::GetFencePricePerGram 的数值口径保持一致：
+	// 好感四档 68/65/58/50 除以 65；地板跟着档位走。
+	float FavorFactor = 0.769f;
+	float FloorPrice = 420.f;
+	if (FenceFavor >= 80) { FavorFactor = 1.046f; FloorPrice = 481.f; }
+	else if (FenceFavor >= 55) { FavorFactor = 1.000f; FloorPrice = 460.f; }
+	else if (FenceFavor >= 30) { FavorFactor = 0.892f; FloorPrice = 440.f; }
+
+	const float Raw = static_cast<float>(BasePricePerGram) * BlackMarketDailyRate * BlackMarketMultiplier * FavorFactor;
+	return FMath::Max(Raw, FloorPrice);
+}
+
+void AstudyGameState::ApplyBlackMarketDump(float Grams)
+{
+	if (!HasAuthority() || Grams <= 0.f)
+	{
+		return;
+	}
+	BlackMarketMultiplier = FMath::Clamp(BlackMarketMultiplier - Grams * 0.002f, 0.60f, 1.f);
+}
+
+void AstudyGameState::RecoverBlackMarket(float DeltaSeconds)
+{
+	if (!HasAuthority() || DeltaSeconds <= 0.f)
+	{
+		return;
+	}
+	BlackMarketMultiplier = FMath::Min(1.f, BlackMarketMultiplier + DeltaSeconds * 0.0012f);
+}
+
 void AstudyGameState::SetFinalCash(int32 InCash)
 {
 	if (HasAuthority())

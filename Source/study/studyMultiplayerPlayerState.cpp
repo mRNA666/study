@@ -38,6 +38,8 @@ void AstudyMultiplayerPlayerState::InitializeForMatch(int32 InSlot)
 	Cash = AstudyGameState::StartingCash;
 	GoldGrams = 0.f;
 	StashedGoldGrams = 0.f;
+	CarriedWeightKg = 0.f;
+	CarriedGoldGrams = 0.f;
 	HandicraftBag.Reset();
 	FenceFavor = AstudyGameState::StartingFenceFavor;
 	LoanBalance = 0.f;
@@ -191,6 +193,8 @@ void AstudyMultiplayerPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimePr
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, Cash);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, GoldGrams);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, StashedGoldGrams);
+	DOREPLIFETIME(AstudyMultiplayerPlayerState, CarriedWeightKg);
+	DOREPLIFETIME(AstudyMultiplayerPlayerState, CarriedGoldGrams);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, HandicraftBag);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, FenceFavor);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, LoanBalance);

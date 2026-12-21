@@ -5,10 +5,14 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
+#include "Net/UnrealNetwork.h"
 
 ADropItem::ADropItem()
 {
 	PrimaryActorTick.bCanEverTick = false;
+	// M2：由服务器权威生成/物理模拟，复制到客户端；客户端只读状态和显示。
+	bReplicates = true;
+	SetReplicateMovement(true);
 
 	MeshComp = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("MeshComp"));
 	SetRootComponent(MeshComp);
@@ -31,6 +35,51 @@ ADropItem::ADropItem()
 	MeshComp->SetAngularDamping(4.0f);
 }
 
+void ADropItem::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(ADropItem, WeightKg);
+	DOREPLIFETIME(ADropItem, GoldContent);
+	DOREPLIFETIME(ADropItem, GoldGrams);
+	DOREPLIFETIME(ADropItem, bIsRubble);
+	DOREPLIFETIME(ADropItem, VisualMesh);
+	DOREPLIFETIME(ADropItem, VisualMaterial);
+	DOREPLIFETIME(ADropItem, VisualScale);
+}
+
+void ADropItem::PostNetInit()
+{
+	Super::PostNetInit();
+	if (!HasAuthority())
+	{
+		ApplyDropVisual();
+	}
+}
+
+void ADropItem::OnRep_DropVisual()
+{
+	if (!HasAuthority())
+	{
+		ApplyDropVisual();
+	}
+}
+
+void ADropItem::ApplyDropVisual()
+{
+	if (VisualMesh)
+	{
+		MeshComp->SetStaticMesh(VisualMesh);
+	}
+	if (VisualMaterial)
+	{
+		MeshComp->SetMaterial(0, VisualMaterial);
+	}
+	if (!VisualScale.IsNearlyZero())
+	{
+		MeshComp->SetWorldScale3D(VisualScale);
+	}
+}
+
 void ADropItem::InitDrop(float InWeightKg, float InGoldContent, float TargetSizeCm,
 	UMaterialInterface* InMaterial, float InGoldGrams)
 {
@@ -50,11 +99,11 @@ void ADropItem::InitDrop(float InWeightKg, float InGoldContent, float TargetSize
 	// 所以只在构造函数里设不保险，必须每次生成时再压一遍。
 	MeshComp->SetCollisionResponseToChannel(ECC_Pawn, ECR_Overlap);
 
-	// 随机挑一个碎石模型
+	// 随机挑一个碎石模型（目标端通过 VisualMesh/VisualMaterial/VisualScale 复制一致外观）
 	if (RockMeshes.Num() > 0)
 	{
 		const int32 Index = FMath::RandRange(0, RockMeshes.Num() - 1);
-		MeshComp->SetStaticMesh(RockMeshes[Index]);
+		VisualMesh = RockMeshes[Index];
 	}
 
 	// 材质：由生成者（ADigVolume）按"这座矿洞是什么岩层"传进来。
@@ -63,16 +112,18 @@ void ADropItem::InitDrop(float InWeightKg, float InGoldContent, float TargetSize
 	{
 		RockMaterial = InMaterial;
 	}
-	if (RockMaterial)
-	{
-		MeshComp->SetMaterial(0, RockMaterial);
-	}
+	VisualMaterial = RockMaterial;
 
 	// --- 尺寸归一化 ---
 	// 源模型有多大是不确定的（Blender 里可能按米做的），所以按模型包围盒缩放到目标尺寸。
 	// 这样"大块 12cm"就一定是 12cm，不会出现"比洞还大"。
 	float NormalizeScale = 1.0f;
-	if (const UStaticMesh* Mesh = MeshComp->GetStaticMesh())
+	const UStaticMesh* Mesh = VisualMesh.Get();
+	if (!Mesh)
+	{
+		Mesh = MeshComp->GetStaticMesh();
+	}
+	if (Mesh)
 	{
 		const FBoxSphereBounds Bounds = Mesh->GetBounds();
 		const float MeshRadius = FMath::Max3(Bounds.BoxExtent.X, Bounds.BoxExtent.Y, Bounds.BoxExtent.Z);
@@ -100,7 +151,8 @@ void ADropItem::InitDrop(float InWeightKg, float InGoldContent, float TargetSize
 		NormalizeScale * FMath::FRandRange(0.70f, 1.00f));
 
 	SetActorRotation(RandomRot);
-	MeshComp->SetWorldScale3D(RandomScale);
+	VisualScale = RandomScale;
+	ApplyDropVisual();
 
 	// 掉下来时轻轻弹一下（很快衰减，不会乱飞）
 	const FVector Impulse(

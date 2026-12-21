@@ -18,6 +18,9 @@
 #include "EngineUtils.h"
 #include "studyCharacter.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "TimerManager.h"
+#include "DigVolume.h"
+#include "DropItem.h"
 
 AstudyPlayerController::AstudyPlayerController()
 {
@@ -83,6 +86,8 @@ void AstudyPlayerController::SetupInputComponent()
 		InputComponent->BindKey(EKeys::F, IE_Pressed, this, &AstudyPlayerController::OnM2ReadyKey);
 		InputComponent->BindKey(EKeys::Tab, IE_Pressed, this, &AstudyPlayerController::OnM2CursorKey);
 		InputComponent->BindKey(EKeys::G, IE_Pressed, this, &AstudyPlayerController::OnM2MineKey);
+		InputComponent->BindKey(EKeys::H, IE_Pressed, this, &AstudyPlayerController::OnM2UnloadKey);
+		InputComponent->BindKey(EKeys::J, IE_Pressed, this, &AstudyPlayerController::OnM2SellKey);
 	}
 	
 }
@@ -127,6 +132,34 @@ void AstudyPlayerController::ServerRequestMineAction_Implementation(bool bEnterM
 	}
 
 	GM->HandleMineActionRequest(this, bEnterMine);
+}
+
+void AstudyPlayerController::RequestUnload()
+{
+	UE_LOG(LogTemp, Log, TEXT("[M2Gold] RequestUnload：本地请求卸货 | NetMode=%d"), static_cast<int32>(GetNetMode()));
+	ServerRequestUnload();
+}
+
+void AstudyPlayerController::RequestSellAllGold()
+{
+	UE_LOG(LogTemp, Log, TEXT("[M2Gold] RequestSellAllGold：本地请求卖金 | NetMode=%d"), static_cast<int32>(GetNetMode()));
+	ServerRequestSellAllGold();
+}
+
+void AstudyPlayerController::ServerRequestUnload_Implementation()
+{
+	if (AstudyMultiplayerGameMode* GM = GetWorld() ? Cast<AstudyMultiplayerGameMode>(GetWorld()->GetAuthGameMode()) : nullptr)
+	{
+		GM->HandleUnloadRequest(this);
+	}
+}
+
+void AstudyPlayerController::ServerRequestSellAllGold_Implementation()
+{
+	if (AstudyMultiplayerGameMode* GM = GetWorld() ? Cast<AstudyMultiplayerGameMode>(GetWorld()->GetAuthGameMode()) : nullptr)
+	{
+		GM->HandleSellAllGoldRequest(this);
+	}
 }
 
 void AstudyPlayerController::ClientM2TeleportPawn_Implementation(FVector Location, FRotator Rotation)
@@ -192,6 +225,16 @@ void AstudyPlayerController::StudyMine()
 	}
 }
 
+void AstudyPlayerController::StudyUnload()
+{
+	RequestUnload();
+}
+
+void AstudyPlayerController::StudySellGold()
+{
+	RequestSellAllGold();
+}
+
 void AstudyPlayerController::OnM2ReadyKey()
 {
 	AstudyMultiplayerPlayerState* PS = GetPlayerState<AstudyMultiplayerPlayerState>();
@@ -219,6 +262,26 @@ void AstudyPlayerController::OnM2MineKey()
 		PS->GetSlotIndex(), PS->IsInMine() ? TEXT("Mine") : TEXT("Camp"),
 		bEnterMine ? TEXT("下矿") : TEXT("提前回营地"));
 	RequestMineAction(bEnterMine);
+}
+
+void AstudyPlayerController::OnM2UnloadKey()
+{
+	if (!GetPlayerState<AstudyMultiplayerPlayerState>())
+	{
+		return;
+	}
+	UE_LOG(LogTemp, Log, TEXT("[M2HUD] 按 H：请求卸货"));
+	RequestUnload();
+}
+
+void AstudyPlayerController::OnM2SellKey()
+{
+	if (!GetPlayerState<AstudyMultiplayerPlayerState>())
+	{
+		return;
+	}
+	UE_LOG(LogTemp, Log, TEXT("[M2HUD] 按 J：请求卖金"));
+	RequestSellAllGold();
 }
 
 void AstudyPlayerController::OnM2CursorKey()
@@ -698,6 +761,16 @@ void AstudyPlayerController::ClientM2WorldSmokeMineAction_Implementation(bool bE
 void AstudyPlayerController::ClientM2WorldSmokeReport_Implementation(int32 Phase)
 {
 #if !UE_BUILD_SHIPPING
+	// 最后一两个客户端可能还在接收初始复制（矿块多，重建本端网格需要时间）：
+	// 本地 PlayerState 尚未到时先不 ACK，稍后重试同阶段报告，避免把“还在初始化”误判成状态错误。
+	if (!GetPlayerState<AstudyMultiplayerPlayerState>() || !GetWorld() || !GetWorld()->GetGameState<AstudyGameState>())
+	{
+		FTimerHandle RetryHandle;
+		GetWorldTimerManager().SetTimer(RetryHandle,
+			FTimerDelegate::CreateWeakLambda(this, [this, Phase]() { ClientM2WorldSmokeReport(Phase); }), 0.5f, false);
+		return;
+	}
+
 	LogM2WorldSnapshot(FString::Printf(TEXT("ReportPhase%d"), Phase));
 	const bool bSnapshotOk = ValidateM2WorldSnapshot(Phase);
 	ServerM2WorldSmokeAck(Phase, bSnapshotOk);
@@ -712,5 +785,168 @@ void AstudyPlayerController::ServerM2WorldSmokeAck_Implementation(int32 Phase, b
 	{
 		GM->HandleM2WorldSmokeAck(this, Phase, bSnapshotOk);
 	}
+#endif
+}
+
+void AstudyPlayerController::LogM2DigSnapshot(const FString& Label) const
+{
+	const UWorld* World = GetWorld();
+	const AstudyGameState* GS = World ? World->GetGameState<AstudyGameState>() : nullptr;
+	const AstudyMultiplayerPlayerState* LocalPS = GetPlayerState<AstudyMultiplayerPlayerState>();
+	int32 VolumeCount = 0;
+	int32 HoleTotal = 0;
+	for (TActorIterator<ADigVolume> It(World); It; ++It)
+	{
+		VolumeCount++;
+		HoleTotal += It->DigHoles.Num();
+	}
+	int32 DropCount = 0;
+	for (TActorIterator<ADropItem> It(World); It; ++It)
+	{
+		DropCount++;
+	}
+	UE_LOG(LogTemp, Log,
+		TEXT("[M2DigSmoke][%s] Client：Map=%s LocalSlot=%d Volumes=%d TotalDigHoles=%d Drops=%d | LocalCarriedKg=%.3f LocalCarriedGold=%.3f"),
+		*Label, World ? *World->GetMapName() : TEXT("?"), LocalPS ? LocalPS->GetSlotIndex() : -1,
+		VolumeCount, HoleTotal, DropCount,
+		LocalPS ? LocalPS->CarriedWeightKg : 0.f, LocalPS ? LocalPS->CarriedGoldGrams : 0.f);
+}
+
+bool AstudyPlayerController::ValidateM2DigSnapshot(int32 Phase, int32 ExpectedHoles, int32 ExpectedDrops, float ExpectedWeight, float ExpectedGold) const
+{
+#if !UE_BUILD_SHIPPING
+	const UWorld* World = GetWorld();
+	const AstudyGameState* GS = World ? World->GetGameState<AstudyGameState>() : nullptr;
+	const AstudyMultiplayerPlayerState* LocalPS = GetPlayerState<AstudyMultiplayerPlayerState>();
+	FString Failure;
+	int32 VolumeCount = 0;
+	int32 HoleTotal = 0;
+	for (TActorIterator<ADigVolume> It(World); It; ++It)
+	{
+		VolumeCount++;
+		HoleTotal += It->DigHoles.Num();
+	}
+	int32 DropCount = 0;
+	for (TActorIterator<ADropItem> It(World); It; ++It)
+	{
+		DropCount++;
+	}
+	const AstudyMultiplayerPlayerState* Slot0 = nullptr;
+	if (GS)
+	{
+		for (APlayerState* Candidate : GS->PlayerArray)
+		{
+			const AstudyMultiplayerPlayerState* PS = Cast<AstudyMultiplayerPlayerState>(Candidate);
+			if (PS && PS->GetSlotIndex() == 0)
+			{
+				Slot0 = PS;
+				break;
+			}
+		}
+	}
+
+	auto Expect = [&Failure](bool bCondition, const TCHAR* What)
+	{
+		if (!bCondition && Failure.IsEmpty()) { Failure = What; }
+	};
+	Expect(World && World->GetMapName().Contains(TEXT("SharedWorld")), TEXT("不在 SharedWorld"));
+	Expect(VolumeCount > 0, TEXT("客户端没有收到任何复制的 DigVolume"));
+	Expect(HoleTotal == ExpectedHoles, TEXT("客户端的 DigHoles 总数与服务器不一致"));
+	Expect(DropCount == ExpectedDrops, TEXT("客户端的掉落物数量与服务器不一致"));
+	Expect(Slot0 != nullptr, TEXT("看不到 slot0 的 PlayerState"));
+	if (Slot0)
+	{
+		Expect(Slot0->IsInMine(), TEXT("slot0 应在矿洞"));
+		Expect(FMath::IsNearlyEqual(Slot0->CarriedWeightKg, ExpectedWeight, 0.002f), TEXT("slot0 背负重量与服务器不一致"));
+		Expect(FMath::IsNearlyEqual(Slot0->CarriedGoldGrams, ExpectedGold, 0.02f), TEXT("slot0 背负含金与服务器不一致"));
+	}
+	Expect(Phase >= 0 && Phase <= 2, TEXT("未知的 M2DigSmoke 阶段"));
+	if (Phase == 0)
+	{
+		Expect(ExpectedHoles == 0 && ExpectedDrops == 0, TEXT("初始阶段服务器期望值不为 0"));
+	}
+	else if (Phase == 1)
+	{
+		Expect(ExpectedHoles > 0 && ExpectedDrops > 0, TEXT("挖掘阶段服务器未产生洞或掉落"));
+	}
+	else if (Phase == 2)
+	{
+		Expect(ExpectedHoles > 0 && ExpectedDrops >= 0 && ExpectedWeight > 0.f, TEXT("拾取阶段期望值异常"));
+	}
+
+	if (!Failure.IsEmpty())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[M2DigSmoke] Client 校验失败 Phase=%d：%s"), Phase, *Failure);
+		return false;
+	}
+
+	UE_LOG(LogTemp, Log, TEXT("[M2DigSmoke] Client 校验通过 Phase=%d（Volumes=%d holes=%d drops=%d LocalSlot=%d）"),
+		Phase, VolumeCount, HoleTotal, DropCount, LocalPS ? LocalPS->GetSlotIndex() : -1);
+	return true;
+#else
+	return false;
+#endif
+}
+
+void AstudyPlayerController::ClientM2DigSmokeDig_Implementation(FVector AimPoint)
+{
+#if !UE_BUILD_SHIPPING
+	if (AstudyCharacter* StudyCharacter = Cast<AstudyCharacter>(GetPawn()))
+	{
+		StudyCharacter->RequestDigAtAimPoint(AimPoint);
+	}
+#endif
+}
+
+void AstudyPlayerController::ClientM2DigSmokePickup_Implementation(ADropItem* TargetDrop)
+{
+#if !UE_BUILD_SHIPPING
+	if (AstudyCharacter* StudyCharacter = Cast<AstudyCharacter>(GetPawn()))
+	{
+		StudyCharacter->RequestPickupDrop(TargetDrop);
+	}
+#endif
+}
+
+void AstudyPlayerController::ClientM2DigSmokeReport_Implementation(int32 Phase, int32 ExpectedHoles, int32 ExpectedDrops, float ExpectedWeight, float ExpectedGold)
+{
+#if !UE_BUILD_SHIPPING
+	if (!GetPlayerState<AstudyMultiplayerPlayerState>() || !GetWorld() || !GetWorld()->GetGameState<AstudyGameState>())
+	{
+		FTimerHandle RetryHandle;
+		GetWorldTimerManager().SetTimer(RetryHandle, FTimerDelegate::CreateWeakLambda(this,
+			[this, Phase, ExpectedHoles, ExpectedDrops, ExpectedWeight, ExpectedGold]()
+			{
+				ClientM2DigSmokeReport(Phase, ExpectedHoles, ExpectedDrops, ExpectedWeight, ExpectedGold);
+			}), 0.5f, false);
+		return;
+	}
+	LogM2DigSnapshot(FString::Printf(TEXT("ReportPhase%d"), Phase));
+	const bool bOk = ValidateM2DigSnapshot(Phase, ExpectedHoles, ExpectedDrops, ExpectedWeight, ExpectedGold);
+	ServerM2DigSmokeAck(Phase, bOk);
+#endif
+}
+
+void AstudyPlayerController::ServerM2DigSmokeAck_Implementation(int32 Phase, bool bSnapshotOk)
+{
+#if !UE_BUILD_SHIPPING
+	if (AstudyMultiplayerGameMode* GM = GetWorld() ? Cast<AstudyMultiplayerGameMode>(GetWorld()->GetAuthGameMode()) : nullptr)
+	{
+		GM->HandleM2DigSmokeAck(this, Phase, bSnapshotOk);
+	}
+#endif
+}
+
+void AstudyPlayerController::ClientM2DigSmokeUnload_Implementation()
+{
+#if !UE_BUILD_SHIPPING
+	RequestUnload();
+#endif
+}
+
+void AstudyPlayerController::ClientM2DigSmokeSellAllGold_Implementation()
+{
+#if !UE_BUILD_SHIPPING
+	RequestSellAllGold();
 #endif
 }

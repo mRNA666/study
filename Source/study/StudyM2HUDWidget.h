@@ -41,6 +41,12 @@ public:
 	UFUNCTION()
 	void OnEnterMineButtonClicked();
 
+	UFUNCTION()
+	void OnUnloadButtonClicked();
+
+	UFUNCTION()
+	void OnSellButtonClicked();
+
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
@@ -57,6 +63,7 @@ private:
 	UPROPERTY() TObjectPtr<UTextBlock> LocalZoneText;
 	UPROPERTY() TObjectPtr<UTextBlock> LocalCashText;
 	UPROPERTY() TObjectPtr<UTextBlock> LocalGoldText;
+	UPROPERTY() TObjectPtr<UTextBlock> LocalCarryText;
 
 	UPROPERTY() TArray<TObjectPtr<UTextBlock>> PlayerNameTexts;
 	UPROPERTY() TArray<TObjectPtr<UTextBlock>> PlayerStateTexts;
@@ -65,6 +72,10 @@ private:
 	UPROPERTY() TObjectPtr<UTextBlock> ReadyButtonText;
 	UPROPERTY() TObjectPtr<UButton> EnterMineButton;
 	UPROPERTY() TObjectPtr<UTextBlock> EnterMineButtonText;
+	UPROPERTY() TObjectPtr<UButton> UnloadButton;
+	UPROPERTY() TObjectPtr<UTextBlock> UnloadButtonText;
+	UPROPERTY() TObjectPtr<UButton> SellButton;
+	UPROPERTY() TObjectPtr<UTextBlock> SellButtonText;
 	UPROPERTY() TObjectPtr<UTextBlock> HintText;
 
 	/** 上一次写日志的界面摘要：只在状态变化时打日志，不按帧刷屏。 */

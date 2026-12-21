@@ -48,7 +48,8 @@ M2-B1 新增了一个纯 C++ 的最小准备 HUD：左上显示共享时间/准�
 的准备状态，底部是准备按钮。
 详见 [`Docs/M2-联机状态底座说明.md`](Docs/M2-联机状态底座说明.md)。
 
-这一版还没有服务器权威挖矿/市场/下注/终局同步，仍属于 M2 开发中的早期步骤，不是完整联机可玩版。
+这一版已能跑通“下矿→挖矿→拾取→回营地→卸货→黑市整批卖金”的 M2 服务器权威闭环；
+但还没有工艺品/正规买家/贷款/下注/终局同步，不是完整联机可玩版。
 在 **`/Game/Maps/SharedWorld`** 用 Listen Server 开 4 人 PIE 后，四人在同一张地图的营地里；
 可以逐人下矿到同一张地图的矿洞区域（不切关卡），每人独立 180 秒倒计时、独立回营地：
 
@@ -57,15 +58,23 @@ M2-B1 新增了一个纯 C++ 的最小准备 HUD：左上显示共享时间/准�
 - **Tab**：切换鼠标模式，呼出鼠标后可以直接点底部的准备按钮；再按 Tab 回到第一人称鼠标视角
 - 也可以在每个 PIE 窗口的控制台直接输入 `StudyReady`、`StudyUnready`、`StudyState`
 
-这一轮的矿洞目前只完成了**共享场景 + 进出矿/倒计时权限**；矿体破坏、掉落、拾取仍是旧的本地逻辑，
-M2 客户端暂时禁用左键挖矿和 E 拾取，下一步才迁服务器权威。
-详见 [`Docs/M2-统一共享世界说明.md`](Docs/M2-统一共享世界说明.md)。
+矿洞已接入**服务器权威挖矿**：客户端左键只发瞄准方向，服务器重新射线、改洞数组并生成掉落；
+客户端用复制的 `DigHoles` 重建显示网格；E 拾取也由服务器校验距离/遮挡/负重后累积到 PlayerState 的
+`CarriedWeightKg / CarriedGoldGrams`，HUD 显示背负重量/含金。回到营地后：
+
+- **H**：卸货（背包清空，含金进入库存黄金 `GoldGrams`） · **J**：按当前黑市价卖出全部库存黄金
+  （现金入账、好感/砸价更新；报价显示在 HUD 按钮上）
+
+详见 [`Docs/M2-统一共享世界说明.md`](Docs/M2-统一共享世界说明.md) 和
+[`Docs/M2-服务器权威挖矿说明.md`](Docs/M2-服务器权威挖矿说明.md)。
+变现链路细节见 [`Docs/M2-卸货卖金说明.md`](Docs/M2-卸货卖金说明.md)。
 
 自动复现验证（都隐藏窗口，不弹黑窗）：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-state-smoke.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-world-smoke.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-dig-smoke.ps1
 ```
 
 
@@ -80,7 +89,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-world-smoke
   因此**移动、跳跃、挖矿、交易、HUD 全部正常**，只是看不到自己的手。
   想要完整的手部：在 UE 里 `Add Feature or Content Pack → First Person`，或在角色蓝图里指定任意人形骨骼网格。
 - **商人是引擎自带的圆柱**（`/Engine/BasicShapes/Cylinder`），不依赖任何项目美术资源 —— 保证 clone 即可见。
-- 地图有 **Camp / Mine1**（旧单机流程）和 **NetTest**（M1/M2 联机测试场）。
+- 地图有 **Camp / Mine1**（旧单机流程）、**NetTest**（M1 测试场）和 **SharedWorld**（M2 共享世界）。
 
 ---
 
@@ -98,4 +107,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-world-smoke
 | T | 头灯开关 |
 | F | M2 联机：准备 / 取消准备 |
 | G | M2 联机：下矿 / 提前回营地 |
+| H | M2 联机：在营地卸货（含金进入库存黄金） |
+| J | M2 联机：在营地按黑市价卖出全部库存黄金 |
 | Esc | 关面板 / 暂停菜单 |

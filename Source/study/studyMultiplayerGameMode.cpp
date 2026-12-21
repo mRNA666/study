@@ -3,6 +3,8 @@
 #include "studyGameState.h"
 #include "studyPlayerController.h"
 #include "studyCharacter.h"
+#include "DigVolume.h"
+#include "DropItem.h"
 #include "StudyM2HUD.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
@@ -53,6 +55,23 @@ namespace
 		WaitSlot2Enter,
 		WaitAllReadyAdvance,
 		WaitReportsAfterAdvance,
+		Done,
+		Failed
+	};
+
+	/** -M2DigSmoke 的服务器测试步骤。 */
+	enum class EM2DigSmokeStep : int32
+	{
+		WaitPlayers = 0,
+		WaitMineEntries,
+		WaitReportsAfterSetup,
+		WaitDig,
+		WaitReportsAfterDig,
+		WaitPickup,
+		WaitReportsAfterPickup,
+		WaitBackAtCamp,
+		WaitUnload,
+		WaitSell,
 		Done,
 		Failed
 	};
@@ -184,6 +203,11 @@ void AstudyMultiplayerGameMode::Tick(float DeltaSeconds)
 	{
 		TickM2WorldSmoke(Now);
 	}
+
+	if (FParse::Param(FCommandLine::Get(), TEXT("M2DigSmoke")))
+	{
+		TickM2DigSmoke(Now);
+	}
 }
 
 void AstudyMultiplayerGameMode::TickSharedClock(float DeltaSeconds)
@@ -195,6 +219,7 @@ void AstudyMultiplayerGameMode::TickSharedClock(float DeltaSeconds)
 	}
 
 	GS->AdvanceClockBy(DeltaSeconds);
+	GS->RecoverBlackMarket(DeltaSeconds);
 }
 
 bool AstudyMultiplayerGameMode::HasFourValidPlayers() const
@@ -521,6 +546,93 @@ bool AstudyMultiplayerGameMode::HandleMineActionRequest(APlayerController* Reque
 		*PS->GetPlayerName(), Slot, AstudyGameState::MineRightPrice, PS->Cash,
 		PS->RightsBoughtToday, AstudyGameState::MaxMineRightsPerDay, PS->MyTrips,
 		PS->MineTimeLeft, PS->MineStopClockMinutes);
+	return true;
+}
+
+bool AstudyMultiplayerGameMode::HandleUnloadRequest(APlayerController* Requester)
+{
+	if (!HasAuthority() || !Requester)
+	{
+		return false;
+	}
+
+	AstudyGameState* GS = GetGameState<AstudyGameState>();
+	AstudyMultiplayerPlayerState* PS = Requester->GetPlayerState<AstudyMultiplayerPlayerState>();
+	if (!GS || !PS || !GS->PlayerArray.Contains(PS) || GS->GetPhase() != EGamePhase::InProgress
+		|| !PS->IsAlive() || PS->GetSlotIndex() < 0 || PS->GetSlotIndex() >= MaxStudyPlayers)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[M2Gold] Unload 拒绝：请求者状态无效/不在进行中"));
+		return false;
+	}
+
+	if (PS->IsInMine())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[M2Gold] Unload 拒绝：%s 在矿洞，必须先回营地"), *PS->GetPlayerName());
+		return false;
+	}
+
+	if (PS->CarriedWeightKg <= 0.f && PS->CarriedGoldGrams <= 0.f)
+	{
+		UE_LOG(LogTemp, Log, TEXT("[M2Gold] Unload 忽略：%s 背上是空的"), *PS->GetPlayerName());
+		return false;
+	}
+
+	const float DeliveredWeight = PS->CarriedWeightKg;
+	const float DeliveredGold = FMath::Max(0.f, PS->CarriedGoldGrams);
+	PS->CarriedWeightKg = 0.f;
+	PS->CarriedGoldGrams = 0.f;
+	PS->GoldGrams += DeliveredGold;
+
+	UE_LOG(LogTemp, Log,
+		TEXT("[M2Gold] Unload OK：%s slot=%d 放下 %.2fkg，交回 %.2fg → 库存黄金 %.2fg"),
+		*PS->GetPlayerName(), PS->GetSlotIndex(), DeliveredWeight, DeliveredGold, PS->GoldGrams);
+	return true;
+}
+
+bool AstudyMultiplayerGameMode::HandleSellAllGoldRequest(APlayerController* Requester)
+{
+	if (!HasAuthority() || !Requester)
+	{
+		return false;
+	}
+
+	AstudyGameState* GS = GetGameState<AstudyGameState>();
+	AstudyMultiplayerPlayerState* PS = Requester->GetPlayerState<AstudyMultiplayerPlayerState>();
+	if (!GS || !PS || !GS->PlayerArray.Contains(PS) || GS->GetPhase() != EGamePhase::InProgress
+		|| !PS->IsAlive() || PS->GetSlotIndex() < 0 || PS->GetSlotIndex() >= MaxStudyPlayers)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[M2Gold] Sell 拒绝：请求者状态无效/不在进行中"));
+		return false;
+	}
+
+	if (PS->IsInMine())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[M2Gold] Sell 拒绝：%s 在矿洞，必须先回营地"), *PS->GetPlayerName());
+		return false;
+	}
+
+	if (PS->GoldGrams < 0.05f)
+	{
+		UE_LOG(LogTemp, Log, TEXT("[M2Gold] Sell 忽略：%s 没有库存黄金"), *PS->GetPlayerName());
+		return false;
+	}
+
+	const float Sold = PS->GoldGrams;
+	const float UnitPrice = GS->GetFencePricePerGram(PS->FenceFavor);
+	const int32 Earned = FMath::RoundToInt(Sold * UnitPrice);
+	const int32 FavorBefore = PS->FenceFavor;
+	const float MultiplierBefore = GS->BlackMarketMultiplier;
+
+	// 与旧单机 SellGold 同一套规则：全部成交、入账、好感每 5g +1、卖量砸黑市价。
+	PS->GoldGrams = 0.f;
+	PS->Cash += Earned;
+	PS->FenceFavor = FMath::Clamp(PS->FenceFavor + FMath::FloorToInt(Sold / 5.f), 0, 100);
+	GS->ApplyBlackMarketDump(Sold);
+
+	UE_LOG(LogTemp, Log,
+		TEXT("[M2Gold] Sell OK：%s slot=%d 卖 %.2fg × %.2f币/g = +%d币 | 现金 %d | 好感 %d->%d | 砸价 %.3f->%.3f"),
+		*PS->GetPlayerName(), PS->GetSlotIndex(), Sold, UnitPrice, Earned,
+		PS->Cash, FavorBefore, PS->FenceFavor, MultiplierBefore, GS->BlackMarketMultiplier);
 	return true;
 }
 
@@ -1403,6 +1515,456 @@ void AstudyMultiplayerGameMode::TickM2WorldSmoke(double Now)
 	}
 	case EM2WorldSmokeStep::Done:
 	case EM2WorldSmokeStep::Failed:
+	default:
+		break;
+	}
+#endif
+}
+
+int32 AstudyMultiplayerGameMode::CountDigHoles() const
+{
+	int32 Total = 0;
+	for (TActorIterator<ADigVolume> It(GetWorld()); It; ++It)
+	{
+		Total += It->DigHoles.Num();
+	}
+	return Total;
+}
+
+int32 AstudyMultiplayerGameMode::CountDrops() const
+{
+	int32 Count = 0;
+	for (TActorIterator<ADropItem> It(GetWorld()); It; ++It)
+	{
+		Count++;
+	}
+	return Count;
+}
+
+ADropItem* AstudyMultiplayerGameMode::FindAnyDrop() const
+{
+	for (TActorIterator<ADropItem> It(GetWorld()); It; ++It)
+	{
+		return *It;
+	}
+	return nullptr;
+}
+
+void AstudyMultiplayerGameMode::SendM2DigSmokeReports(int32 Phase, int32 ExpectedHoles, int32 ExpectedDrops, float ExpectedWeight, float ExpectedGold)
+{
+	if (!GetWorld())
+	{
+		return;
+	}
+	M2DigSmokeAckMask[Phase] = 0;
+	M2DigSmokeAckOk[Phase] = true;
+	int32 Sent = 0;
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		if (AstudyPlayerController* PC = Cast<AstudyPlayerController>(It->Get()))
+		{
+			if (PC->GetPlayerState<AstudyMultiplayerPlayerState>())
+			{
+				PC->ClientM2DigSmokeReport(Phase, ExpectedHoles, ExpectedDrops, ExpectedWeight, ExpectedGold);
+				Sent++;
+			}
+		}
+	}
+	M2DigSmokeDeadline = GetWorld()->GetTimeSeconds() + 25.0;
+	UE_LOG(LogTemp, Log, TEXT("[M2DigSmoke] 请求 %d 个客户端校验 Phase %d：holes=%d drops=%d weight=%.3f gold=%.3f"),
+		Sent, Phase, ExpectedHoles, ExpectedDrops, ExpectedWeight, ExpectedGold);
+}
+
+void AstudyMultiplayerGameMode::SendM2DigSmokeDig(AstudyMultiplayerPlayerState* Target, const FVector& AimPoint)
+{
+	if (!Target || !GetWorld())
+	{
+		return;
+	}
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		if (AstudyPlayerController* PC = Cast<AstudyPlayerController>(It->Get()); PC && PC->GetPlayerState<AstudyMultiplayerPlayerState>() == Target)
+		{
+			UE_LOG(LogTemp, Log, TEXT("[M2DigSmoke] 服务器 -> slot %d 客户端：请求对 %s 挖一下"), Target->GetSlotIndex(), *AimPoint.ToCompactString());
+			PC->ClientM2DigSmokeDig(AimPoint);
+			return;
+		}
+	}
+}
+
+void AstudyMultiplayerGameMode::SendM2DigSmokePickup(AstudyMultiplayerPlayerState* Target, ADropItem* Drop)
+{
+	if (!Target || !Drop || !GetWorld())
+	{
+		return;
+	}
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		if (AstudyPlayerController* PC = Cast<AstudyPlayerController>(It->Get()); PC && PC->GetPlayerState<AstudyMultiplayerPlayerState>() == Target)
+		{
+			UE_LOG(LogTemp, Log, TEXT("[M2DigSmoke] 服务器 -> slot %d 客户端：请求捡起 %s（%.2fkg %.2fg）"),
+				Target->GetSlotIndex(), *Drop->GetName(), Drop->WeightKg, Drop->GoldGrams);
+			PC->ClientM2DigSmokePickup(Drop);
+			return;
+		}
+	}
+}
+
+void AstudyMultiplayerGameMode::SendM2DigSmokeService(AstudyMultiplayerPlayerState* Target, bool bSellAllGold)
+{
+	if (!Target || !GetWorld())
+	{
+		return;
+	}
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		if (AstudyPlayerController* PC = Cast<AstudyPlayerController>(It->Get()); PC && PC->GetPlayerState<AstudyMultiplayerPlayerState>() == Target)
+		{
+			UE_LOG(LogTemp, Log, TEXT("[M2DigSmoke] 服务器 -> slot %d 客户端：请求 %s（客户端再发真实 Server RPC）"),
+				Target->GetSlotIndex(), bSellAllGold ? TEXT("卖金") : TEXT("卸货"));
+			if (bSellAllGold)
+			{
+				PC->ClientM2DigSmokeSellAllGold();
+			}
+			else
+			{
+				PC->ClientM2DigSmokeUnload();
+			}
+			return;
+		}
+	}
+}
+
+void AstudyMultiplayerGameMode::HandleM2DigSmokeAck(APlayerController* Requester, int32 Phase, bool bSnapshotOk)
+{
+#if !UE_BUILD_SHIPPING
+	if (!FParse::Param(FCommandLine::Get(), TEXT("M2DigSmoke")) || !Requester || Phase < 0 || Phase >= 3)
+	{
+		return;
+	}
+	const AstudyMultiplayerPlayerState* PS = Requester->GetPlayerState<AstudyMultiplayerPlayerState>();
+	if (!PS)
+	{
+		return;
+	}
+	const int32 Seat = PS->GetSlotIndex();
+	if (Seat < 0 || Seat >= MaxStudyPlayers)
+	{
+		return;
+	}
+	const int32 Bit = 1 << Seat;
+	if ((M2DigSmokeAckMask[Phase] & Bit) == 0)
+	{
+		M2DigSmokeAckMask[Phase] |= Bit;
+		M2DigSmokeAckOk[Phase] = M2DigSmokeAckOk[Phase] && bSnapshotOk;
+	}
+	UE_LOG(LogTemp, Log, TEXT("[M2DigSmoke] ACK Phase=%d slot=%d snapshotOk=%d mask=0x%X allOk=%d"),
+		Phase, Seat, bSnapshotOk ? 1 : 0, M2DigSmokeAckMask[Phase], M2DigSmokeAckOk[Phase] ? 1 : 0);
+#endif
+}
+
+void AstudyMultiplayerGameMode::TickM2DigSmoke(double Now)
+{
+#if !UE_BUILD_SHIPPING
+	if (!bM2DigSmokeStarted)
+	{
+		bM2DigSmokeStarted = true;
+		M2DigSmokeStep = static_cast<int32>(EM2DigSmokeStep::WaitPlayers);
+		UE_LOG(LogTemp, Log, TEXT("[M2DigSmoke] 启用：4 个客户端验证服务器权威挖矿 / 洞数组复制 / 掉落复制 / 拾取"));
+	}
+	AstudyGameState* GS = GetGameState<AstudyGameState>();
+	if (!GS)
+	{
+		return;
+	}
+	auto FailDigSmoke = [this, Now](const FString& Reason)
+	{
+		UE_LOG(LogTemp, Error, TEXT("[M2DigSmoke] FAIL：%s（step=%d t=%.2f）"), *Reason, M2DigSmokeStep, Now);
+		UE_LOG(LogTemp, Error, TEXT("[M2DigSmoke] 失败时服务器统计：holes=%d drops=%d"), CountDigHoles(), CountDrops());
+		M2DigSmokeStep = static_cast<int32>(EM2DigSmokeStep::Failed);
+		M2DigSmokeDeadline = 0.0;
+	};
+	if (M2DigSmokeStep >= static_cast<int32>(EM2DigSmokeStep::WaitMineEntries)
+		&& M2DigSmokeStep <= static_cast<int32>(EM2DigSmokeStep::WaitSell)
+		&& Now > M2DigSmokeDeadline)
+	{
+		FailDigSmoke(TEXT("等待下矿/挖掘/复制/拾取条件超时"));
+		return;
+	}
+
+	switch (static_cast<EM2DigSmokeStep>(M2DigSmokeStep))
+	{
+	case EM2DigSmokeStep::WaitPlayers:
+	{
+		if (!HasFourValidPlayers() || GetNumPlayers() != MaxStudyPlayers)
+		{
+			M2DigSmokeNextActionTime = 0.0;
+			return;
+		}
+		if (M2DigSmokeNextActionTime <= 0.0)
+		{
+			M2DigSmokeNextActionTime = Now + 2.0;
+			return;
+		}
+		if (Now < M2DigSmokeNextActionTime)
+		{
+			return;
+		}
+		LogServerSnapshot(TEXT("挖矿冒烟开始前"));
+		SendM2WorldMineAction(FindPlayerStateBySlot(0), true);
+		SendM2WorldMineAction(FindPlayerStateBySlot(1), true);
+		M2DigSmokeNextActionTime = 0.0;
+		M2DigSmokeStep = static_cast<int32>(EM2DigSmokeStep::WaitMineEntries);
+		M2DigSmokeDeadline = Now + 30.0;
+		M2DigSmokeSatisfiedAt = -1.0;
+		break;
+	}
+	case EM2DigSmokeStep::WaitMineEntries:
+	{
+		const AstudyMultiplayerPlayerState* S0 = FindPlayerStateBySlot(0);
+		const AstudyMultiplayerPlayerState* S1 = FindPlayerStateBySlot(1);
+		if (!S0 || !S1 || !S0->IsInMine() || !S1->IsInMine())
+		{
+			return;
+		}
+		if (M2DigSmokeSatisfiedAt < 0.0)
+		{
+			M2DigSmokeSatisfiedAt = Now + 1.5;
+			return;
+		}
+		if (Now < M2DigSmokeSatisfiedAt)
+		{
+			return;
+		}
+		M2DigSmokeSatisfiedAt = -1.0;
+		UE_LOG(LogTemp, Log, TEXT("[M2DigSmoke] slot0/slot1 已下矿；服务器初始 holes=%d drops=%d"), CountDigHoles(), CountDrops());
+		SendM2DigSmokeReports(0, 0, 0, 0.f, 0.f);
+		M2DigSmokeStep = static_cast<int32>(EM2DigSmokeStep::WaitReportsAfterSetup);
+		break;
+	}
+	case EM2DigSmokeStep::WaitReportsAfterSetup:
+	{
+		if (!(M2DigSmokeAckMask[0] == 0xF))
+		{
+			return;
+		}
+		if (!M2DigSmokeAckOk[0])
+		{
+			FailDigSmoke(TEXT("至少一个客户端没看到初始的 0 洞 / 0 掉落 / 0 背负"));
+			return;
+		}
+		UE_LOG(LogTemp, Log, TEXT("[M2DigSmoke] Phase 0 OK：4 个客户端都看到了 82 个已复制矿块、0 洞、0 掉落、无背负"));
+
+		// 仅测试用：把矿石掉率临时设为 100%，让同一轮冒烟稳定产出一块含金矿石，
+		// 以便后面的“卸货→卖金”一定有正的金重可验证。正常游戏不改 OreChance。
+		for (TActorIterator<ADigVolume> It(GetWorld()); It; ++It)
+		{
+			It->OreChance = 1.0f;
+		}
+
+		// 负例：slot2 在营地发挖矿请求，服务器应因“不在矿洞”拒绝。
+		SendM2DigSmokeDig(FindPlayerStateBySlot(2), FVector(-450.f, 0.f, 130.f));
+
+		// 同帧连发两次同方向请求，验证服务器冷却只接受第一下。
+		const FVector AimPoint(-450.f, 6380.f, 150.f);
+		SendM2DigSmokeDig(FindPlayerStateBySlot(0), AimPoint);
+		SendM2DigSmokeDig(FindPlayerStateBySlot(0), AimPoint);
+		M2DigSmokeAttempts = 0;
+		M2DigSmokeNextActionTime = Now + 1.0;
+		M2DigSmokeSatisfiedAt = -1.0;
+		M2DigSmokeDeadline = Now + 30.0;
+		M2DigSmokeStep = static_cast<int32>(EM2DigSmokeStep::WaitDig);
+		break;
+	}
+	case EM2DigSmokeStep::WaitDig:
+	{
+		const int32 Holes = CountDigHoles();
+		const int32 Drops = CountDrops();
+		if (Holes > 0 && Drops > 0)
+		{
+			if (M2DigSmokeSatisfiedAt < 0.0)
+			{
+				M2DigSmokeSatisfiedAt = Now + 0.8;
+				UE_LOG(LogTemp, Log, TEXT("[M2DigSmoke] 服务器已产生洞与掉落：holes=%d drops=%d；等待复制"), Holes, Drops);
+				return;
+			}
+			if (Now < M2DigSmokeSatisfiedAt)
+			{
+				return;
+			}
+			M2DigSmokeSatisfiedAt = -1.0;
+			SendM2DigSmokeReports(1, Holes, Drops, 0.f, 0.f);
+			M2DigSmokeStep = static_cast<int32>(EM2DigSmokeStep::WaitReportsAfterDig);
+			break;
+		}
+		if (Now >= M2DigSmokeNextActionTime)
+		{
+			if (M2DigSmokeAttempts >= 4)
+			{
+				FailDigSmoke(TEXT("多次有效挖矿请求后仍没有产生洞或掉落"));
+				return;
+			}
+			M2DigSmokeAttempts++;
+			M2DigSmokeNextActionTime = Now + 0.8;
+			UE_LOG(LogTemp, Log, TEXT("[M2DigSmoke] 服务器 holes=%d drops=%d，再次请求挖矿（第 %d 次重试）"), Holes, Drops, M2DigSmokeAttempts);
+			SendM2DigSmokeDig(FindPlayerStateBySlot(0), FVector(-450.f, 6380.f, 150.f));
+		}
+		break;
+	}
+	case EM2DigSmokeStep::WaitReportsAfterDig:
+	{
+		if (M2DigSmokeAckMask[1] != 0xF)
+		{
+			return;
+		}
+		if (!M2DigSmokeAckOk[1])
+		{
+			FailDigSmoke(TEXT("至少一个客户端看到的 DigHoles 总数/掉落数量与服务器不一致"));
+			return;
+		}
+		ADropItem* Drop = FindAnyDrop();
+		if (!Drop)
+		{
+			FailDigSmoke(TEXT("客户端报告通过但服务器找不到任何 DropItem"));
+			return;
+		}
+		M2DigSmokePendingWeight = Drop->WeightKg;
+		M2DigSmokePendingGold = Drop->GoldGrams;
+		M2DigSmokeDropsBeforePickup = CountDrops();
+		UE_LOG(LogTemp, Log, TEXT("[M2DigSmoke] Phase 1 OK：4 个客户端洞/掉落数与服务器一致；准备拾取 %s"), *Drop->GetName());
+		SendM2DigSmokePickup(FindPlayerStateBySlot(0), Drop);
+		M2DigSmokeSatisfiedAt = -1.0;
+		M2DigSmokeDeadline = Now + 25.0;
+		M2DigSmokeStep = static_cast<int32>(EM2DigSmokeStep::WaitPickup);
+		break;
+	}
+	case EM2DigSmokeStep::WaitPickup:
+	{
+		const AstudyMultiplayerPlayerState* S0 = FindPlayerStateBySlot(0);
+		if (!S0)
+		{
+			return;
+		}
+		const bool bPicked = FMath::IsNearlyEqual(S0->CarriedWeightKg, M2DigSmokePendingWeight, 0.003f)
+			&& FMath::IsNearlyEqual(S0->CarriedGoldGrams, M2DigSmokePendingGold, 0.03f)
+			&& CountDrops() == M2DigSmokeDropsBeforePickup - 1;
+		if (!bPicked)
+		{
+			return;
+		}
+		if (M2DigSmokeSatisfiedAt < 0.0)
+		{
+			// PlayerState 的同步频率比角色 Actor 低；给足时间让 Carried* 复制到 4 个客户端再校验。
+			M2DigSmokeSatisfiedAt = Now + 1.8;
+			UE_LOG(LogTemp, Log, TEXT("[M2DigSmoke] 服务器拾取成功：背负 %.3fkg 含金 %.3fg；drops=%d"), S0->CarriedWeightKg, S0->CarriedGoldGrams, CountDrops());
+			return;
+		}
+		if (Now < M2DigSmokeSatisfiedAt)
+		{
+			return;
+		}
+		SendM2DigSmokeReports(2, CountDigHoles(), CountDrops(), S0->CarriedWeightKg, S0->CarriedGoldGrams);
+		M2DigSmokeStep = static_cast<int32>(EM2DigSmokeStep::WaitReportsAfterPickup);
+		break;
+	}
+	case EM2DigSmokeStep::WaitReportsAfterPickup:
+	{
+		if (M2DigSmokeAckMask[2] != 0xF)
+		{
+			return;
+		}
+		if (!M2DigSmokeAckOk[2])
+		{
+			FailDigSmoke(TEXT("至少一个客户端没看到拾取后的掉落减少 / 背负重量含金与服务器一致"));
+			return;
+		}
+		UE_LOG(LogTemp, Log, TEXT("[M2DigSmoke] Phase 2 OK：全端看到掉落物已移除、slot0 背负重量/含金一致"));
+		// 回营地 → 客户端请求卸货 → 客户端请求卖金，把“挖矿→拾取→卸货→变现”整条链在 M2 里跑通。
+		SendM2WorldMineAction(FindPlayerStateBySlot(0), false);
+		M2DigSmokeStep = static_cast<int32>(EM2DigSmokeStep::WaitBackAtCamp);
+		M2DigSmokeDeadline = Now + 20.0;
+		M2DigSmokeSatisfiedAt = -1.0;
+		break;
+	}
+	case EM2DigSmokeStep::WaitBackAtCamp:
+	{
+		const AstudyMultiplayerPlayerState* S0 = FindPlayerStateBySlot(0);
+		if (!S0 || S0->IsInMine())
+		{
+			return;
+		}
+		if (M2DigSmokeSatisfiedAt < 0.0)
+		{
+			M2DigSmokeSatisfiedAt = Now + 0.8;
+			UE_LOG(LogTemp, Log, TEXT("[M2DigSmoke] slot0 已回营地：背负 %.1fkg %.2fg，准备请求卸货"), S0->CarriedWeightKg, S0->CarriedGoldGrams);
+			return;
+		}
+		if (Now < M2DigSmokeSatisfiedAt)
+		{
+			return;
+		}
+		M2DigSmokeSatisfiedAt = -1.0;
+		SendM2DigSmokeService(FindPlayerStateBySlot(0), false);
+		M2DigSmokeStep = static_cast<int32>(EM2DigSmokeStep::WaitUnload);
+		M2DigSmokeDeadline = Now + 20.0;
+		break;
+	}
+	case EM2DigSmokeStep::WaitUnload:
+	{
+		const AstudyMultiplayerPlayerState* S0 = FindPlayerStateBySlot(0);
+		if (!S0 || S0->CarriedWeightKg > 0.001f || S0->CarriedGoldGrams > 0.001f
+			|| !FMath::IsNearlyEqual(S0->GoldGrams, M2DigSmokePendingGold, 0.03f))
+		{
+			return;
+		}
+		if (M2DigSmokeSatisfiedAt < 0.0)
+		{
+			M2DigSmokeSatisfiedAt = Now + 0.8;
+			UE_LOG(LogTemp, Log, TEXT("[M2DigSmoke] 卸货成功：背包清空，库存黄金 %.2fg；等待复制"), S0->GoldGrams);
+			return;
+		}
+		if (Now < M2DigSmokeSatisfiedAt)
+		{
+			return;
+		}
+		M2DigSmokeSatisfiedAt = -1.0;
+		M2DigSmokeCashBeforeSell = S0->Cash;
+		M2DigSmokeFavorBeforeSell = S0->FenceFavor;
+		M2DigSmokeMultiplierBeforeSell = GS->BlackMarketMultiplier;
+		UE_LOG(LogTemp, Log, TEXT("[M2DigSmoke] Phase 3 OK（服务器态）：卸货入库存；现金 %d，好感 %d，库存 %.2fg，准备请求卖金"),
+			S0->Cash, S0->FenceFavor, S0->GoldGrams);
+		SendM2DigSmokeService(FindPlayerStateBySlot(0), true);
+		M2DigSmokeStep = static_cast<int32>(EM2DigSmokeStep::WaitSell);
+		M2DigSmokeDeadline = Now + 20.0;
+		break;
+	}
+	case EM2DigSmokeStep::WaitSell:
+	{
+		const AstudyMultiplayerPlayerState* S0 = FindPlayerStateBySlot(0);
+		if (!S0 || S0->GoldGrams > 0.001f || S0->Cash <= M2DigSmokeCashBeforeSell)
+		{
+			return;
+		}
+		if (M2DigSmokeSatisfiedAt < 0.0)
+		{
+			M2DigSmokeSatisfiedAt = Now + 0.4;
+			UE_LOG(LogTemp, Log, TEXT("[M2DigSmoke] 卖金成功：库存清 0，现金 %d -> %d (+%d)，好感 %d -> %d，砸价乘数 %.4f -> %.4f"),
+				M2DigSmokeCashBeforeSell, S0->Cash, S0->Cash - M2DigSmokeCashBeforeSell,
+				M2DigSmokeFavorBeforeSell, S0->FenceFavor, M2DigSmokeMultiplierBeforeSell, GS->BlackMarketMultiplier);
+			return;
+		}
+		if (Now < M2DigSmokeSatisfiedAt)
+		{
+			return;
+		}
+		UE_LOG(LogTemp, Log, TEXT("[M2DigSmoke] Phase 4 OK（服务器态）：卸货→卖金完成，GoldGrams=0，Cash 已入账"));
+		UE_LOG(LogTemp, Log, TEXT("[M2DigSmoke] PASS：服务器权威挖矿/洞复制/掉落复制/拾取/回营地/卸货/卖金 全链路验证通过（holes=%d drops=%d）"), CountDigHoles(), CountDrops());
+		M2DigSmokeStep = static_cast<int32>(EM2DigSmokeStep::Done);
+		M2DigSmokeDeadline = 0.0;
+		break;
+	}
+	case EM2DigSmokeStep::Done:
+	case EM2DigSmokeStep::Failed:
 	default:
 		break;
 	}

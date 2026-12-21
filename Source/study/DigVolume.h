@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 #pragma once
 
@@ -32,6 +32,7 @@ class STUDY_API ADigVolume : public AActor
 	
 public:	
 	ADigVolume();
+	virtual void PostNetInit() override;
 	
 	UPROPERTY(VisibleAnywhere,BlueprintReadOnly,Category = "Dig")
 	TObjectPtr<UDynamicMeshComponent> MeshComp;//组件成员
@@ -43,19 +44,19 @@ public:
 	 * 那个成员只标了 UPROPERTY()，没有 EditAnywhere —— 所以细节面板里没有材质槽，
 	 * 视口里也拖不上去。只能由代码 SetMaterial 设置。
 	 */
-	UPROPERTY(EditAnywhere, Category = "Dig")
+	UPROPERTY(EditAnywhere, Replicated, Category = "Dig")
 	TObjectPtr<UMaterialInterface> RockMaterial;
 
-	UPROPERTY(EditAnywhere,Category = "Dig")
+	UPROPERTY(EditAnywhere, Replicated, Category = "Dig")
 	float SizeCm = 100.0f;
 
-	UPROPERTY(EditAnywhere, Category = "Dig")
+	UPROPERTY(EditAnywhere, Replicated, Category = "Dig")
 	float SampleStepCm = 4.f;
 
-	UPROPERTY(EditAnywhere, Category = "Dig")
+	UPROPERTY(EditAnywhere, Replicated, Category = "Dig")
 	float NoiseAmplitudeCm = 12.f;
 
-	UPROPERTY(EditAnywhere, Category = "Dig")
+	UPROPERTY(EditAnywhere, Replicated, Category = "Dig")
 	float NoiseScale = 0.03f;
 
 	/**
@@ -65,7 +66,7 @@ public:
 	 * 现在步长是 10cm，第 3 层（~8cm 粒度）根本采样不出来，纯属白算 ——
 	 * 所以用 2 层：视觉几乎无差别，成本直接省 1/3。
 	 */
-	UPROPERTY(EditAnywhere, Category = "Dig", meta = (ClampMin = "1", ClampMax = "4"))
+	UPROPERTY(EditAnywhere, Replicated, Category = "Dig", meta = (ClampMin = "1", ClampMax = "4"))
 	int32 NoiseOctaves = 2;
 
 	/**
@@ -75,14 +76,14 @@ public:
 	 * 各自算出不同的高度 —— 要么露缝要么重叠错位。只让暴露面起伏，
 	 * 其余五面就是纯粹的盒面（BoxDist = 0），两块能严丝合缝贴住。
 	 */
-	UPROPERTY(EditAnywhere, Category = "Dig")
+	UPROPERTY(EditAnywhere, Replicated, Category = "Dig")
 	bool bDirectionalNoise = false;
 
 	/** 暴露面的朝向（局部空间，填 ±X / ±Y / ±Z 之一）。配合 bDirectionalNoise 用 */
-	UPROPERTY(EditAnywhere, Category = "Dig")
+	UPROPERTY(EditAnywhere, Replicated, Category = "Dig")
 	FVector NoiseDirection = FVector(0.f, 0.f, 1.f);
 
-	UPROPERTY(EditAnywhere, Category = "Dig")
+	UPROPERTY(EditAnywhere, ReplicatedUsing = OnRep_DigHoles, Category = "Dig")
 	TArray<FDigHole> DigHoles;
 
 	// ---------------- 挖矿产出（DESIGN-dig §9） ----------------
@@ -138,7 +139,7 @@ public:
 	 * 注意别设得比 DropSizeSmallCm 还大：那样"最后一下"会直接判定为空、
 	 * 连小块都不掉，小块的石头就几乎不会出现。现在 15 < 小块 20，OK。
 	 */
-	UPROPERTY(EditAnywhere, Category = "Dig", meta = (ClampMin = "0"))
+	UPROPERTY(EditAnywhere, Replicated, Category = "Dig", meta = (ClampMin = "0"))
 	float DepletedSizeCm = 15.f;
 
 	/** 挖下来的石头用哪个 Actor 类生成。留空则只打日志、不生成实物 */
@@ -182,6 +183,12 @@ protected :
 	 * 两种情况会调用：MC 一个三角形都没生成；剩下的连通块小于 DepletedSizeCm。
 	 */
 	void MarkDepleted();
+
+	/** 服务器把 DigHoles 复制到客户端后，用同一套 SDF/网格逻辑重建本地可见网格。 */
+	UFUNCTION()
+	void OnRep_DigHoles();
+
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	/** 已经挖空（网格为空） */
 	bool bDepleted = false;

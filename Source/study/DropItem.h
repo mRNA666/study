@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 #pragma once
 
@@ -21,6 +21,7 @@ class STUDY_API ADropItem : public AActor
 
 public:
 	ADropItem();
+	virtual void PostNetInit() override;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Drop")
 	TObjectPtr<UStaticMeshComponent> MeshComp;
@@ -30,19 +31,19 @@ public:
 	TArray<TObjectPtr<UStaticMesh>> RockMeshes;
 
 	/** 重量（kg）。由 ADigVolume 按"这一下挖掉的体积"决定 */
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Drop")
+	UPROPERTY(VisibleAnywhere, Replicated, BlueprintReadOnly, Category = "Drop")
 	float WeightKg = 0.0f;
 
 	/** 含金系数 0~1。继承自所在的 chunk */
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Drop")
+	UPROPERTY(VisibleAnywhere, Replicated, BlueprintReadOnly, Category = "Drop")
 	float GoldContent = 0.0f;
 
 	/** 这块石头值多少黄金（克）。生成时就算好，卸货时直接累加，避免各处在重复算公式 */
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Drop")
+	UPROPERTY(VisibleAnywhere, Replicated, BlueprintReadOnly, Category = "Drop")
 	float GoldGrams = 0.0f;
 
 	/** 是不是纯石渣（含金量太低，捡了只占重量） */
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Drop")
+	UPROPERTY(VisibleAnywhere, Replicated, BlueprintReadOnly, Category = "Drop")
 	bool bIsRubble = false;
 
 	/** 废石多少秒后自动消失（含金矿不受影响，永久留在地上） */
@@ -78,4 +79,22 @@ public:
 	 */
 	void InitDrop(float InWeightKg, float InGoldContent, float TargetSizeCm,
 		UMaterialInterface* InMaterial = nullptr, float InGoldGrams = 0.0f);
+
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+protected:
+	UFUNCTION()
+	void OnRep_DropVisual();
+
+	void ApplyDropVisual();
+
+	/** 服务器随机挑的模型 / 材质 / 比例，复制给客户端做一致的外观。 */
+	UPROPERTY(ReplicatedUsing = OnRep_DropVisual)
+	TObjectPtr<UStaticMesh> VisualMesh;
+
+	UPROPERTY(ReplicatedUsing = OnRep_DropVisual)
+	TObjectPtr<UMaterialInterface> VisualMaterial;
+
+	UPROPERTY(ReplicatedUsing = OnRep_DropVisual)
+	FVector VisualScale = FVector::OneVector;
 };

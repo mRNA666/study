@@ -120,6 +120,12 @@ void UStudyM2HUDWidget::BuildLayout()
 			S->SetPadding(FMargin(0.f, 2.f, 0.f, 0.f));
 		}
 
+		LocalCarryText = MakeM2Text(WidgetTree, TEXT("背负  0.0 / 50.0 kg · 含金 0.0 g"), 16, M2WarmWhite);
+		if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(Box->AddChildToVerticalBox(LocalCarryText)))
+		{
+			S->SetPadding(FMargin(0.f, 2.f, 0.f, 0.f));
+		}
+
 		InfoPanel->SetContent(Box);
 	}
 	PlaceM2(Root, InfoPanel, FVector2D(0.f, 0.f), FVector2D(0.f, 0.f), FVector2D(28.f, 26.f));
@@ -189,7 +195,33 @@ void UStudyM2HUDWidget::BuildLayout()
 		S->SetPadding(FMargin(0.f, 0.f, 0.f, 8.f));
 	}
 
-	HintText = MakeM2Text(WidgetTree, TEXT("F 准备 / 取消 · G 下矿 / 回营地 · Tab 呼出鼠标可点按钮"), 16, M2WarmWhite, true);
+	UnloadButton = WidgetTree->ConstructWidget<UStudyM2ReadyButton>(UStudyM2ReadyButton::StaticClass());
+	UnloadButton->SetBackgroundColor(FLinearColor(0.48f, 0.35f, 0.18f, 1.f));
+	UnloadButton->SetIsEnabled(false);
+	UnloadButtonText = MakeM2Text(WidgetTree, TEXT("卸货（H）"), 19, M2WarmWhite, true);
+	UnloadButton->AddChild(UnloadButtonText);
+	UnloadButton->OnClicked.AddDynamic(this, &UStudyM2HUDWidget::OnUnloadButtonClicked);
+
+	SellButton = WidgetTree->ConstructWidget<UStudyM2ReadyButton>(UStudyM2ReadyButton::StaticClass());
+	SellButton->SetBackgroundColor(FLinearColor(0.20f, 0.46f, 0.27f, 1.f));
+	SellButton->SetIsEnabled(false);
+	SellButtonText = MakeM2Text(WidgetTree, TEXT("卖金（J）"), 19, M2WarmWhite, true);
+	SellButton->AddChild(SellButtonText);
+	SellButton->OnClicked.AddDynamic(this, &UStudyM2HUDWidget::OnSellButtonClicked);
+
+	UHorizontalBox* ServiceRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	ServiceRow->AddChildToHorizontalBox(UnloadButton);
+	if (UHorizontalBoxSlot* S = Cast<UHorizontalBoxSlot>(ServiceRow->AddChildToHorizontalBox(SellButton)))
+	{
+		S->SetPadding(FMargin(14.f, 0.f, 0.f, 0.f));
+	}
+	if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(ActionBox->AddChildToVerticalBox(ServiceRow)))
+	{
+		S->SetHorizontalAlignment(HAlign_Center);
+		S->SetPadding(FMargin(0.f, 0.f, 0.f, 8.f));
+	}
+
+	HintText = MakeM2Text(WidgetTree, TEXT("F 准备 · G 下矿/回营地 · H 卸货 · J 卖金 · Tab 鼠标模式"), 16, M2WarmWhite, true);
 	HintText->SetJustification(ETextJustify::Center);
 	HintText->SetShadowOffset(FVector2D(1.5f, 1.5f));
 	HintText->SetShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.95f));
@@ -228,12 +260,21 @@ void UStudyM2HUDWidget::Refresh()
 		LocalZoneText->SetText(FText::FromString(TEXT("位置：等待连接")));
 		LocalCashText->SetText(FText::FromString(TEXT("现金  --")));
 		LocalGoldText->SetText(FText::FromString(TEXT("金重  --")));
+		LocalCarryText->SetText(FText::FromString(TEXT("背负  --")));
 		ReadyButton->SetIsEnabled(false);
 		ReadyButtonText->SetText(FText::FromString(TEXT("等待共享状态…")));
 		EnterMineButton->SetIsEnabled(false);
 		EnterMineButton->SetBackgroundColor(FLinearColor(0.2f, 0.22f, 0.25f, 1.f));
 		EnterMineButtonText->SetColorAndOpacity(FSlateColor(M2Dim));
 		EnterMineButtonText->SetText(FText::FromString(TEXT("等待共享状态…")));
+		UnloadButton->SetIsEnabled(false);
+		UnloadButton->SetBackgroundColor(FLinearColor(0.2f, 0.22f, 0.25f, 1.f));
+		UnloadButtonText->SetColorAndOpacity(FSlateColor(M2Dim));
+		UnloadButtonText->SetText(FText::FromString(TEXT("卸货（H）· 等待状态…")));
+		SellButton->SetIsEnabled(false);
+		SellButton->SetBackgroundColor(FLinearColor(0.2f, 0.22f, 0.25f, 1.f));
+		SellButtonText->SetColorAndOpacity(FSlateColor(M2Dim));
+		SellButtonText->SetText(FText::FromString(TEXT("卖金（J）· 等待状态…")));
 		return;
 	}
 
@@ -295,7 +336,10 @@ void UStudyM2HUDWidget::Refresh()
 
 		LocalCashText->SetText(FText::FromString(FString::Printf(
 			TEXT("现金  %s 币"), *FText::AsNumber(LocalPS->Cash).ToString())));
-		LocalGoldText->SetText(FText::FromString(FString::Printf(TEXT("金重  %.1f g"), LocalPS->GoldGrams)));
+		LocalGoldText->SetText(FText::FromString(FString::Printf(TEXT("库存黄金  %.1f g"), LocalPS->GoldGrams)));
+		LocalCarryText->SetText(FText::FromString(FString::Printf(
+			TEXT("背负  %.1f / %.1f kg · 含金 %.1f g"),
+			LocalPS->CarriedWeightKg, AstudyGameState::MaxCarryWeightKg, LocalPS->CarriedGoldGrams)));
 
 		ReadyButton->SetIsEnabled(bCanAct);
 		if (LocalPS->IsReady())
@@ -356,6 +400,44 @@ void UStudyM2HUDWidget::Refresh()
 				}
 			}
 		}
+
+		// 营地服务按钮：卸货、卖金都只是请求；从不允许在矿洞里直接卸货/卖金。
+		const bool bAtCamp = !LocalPS->IsInMine();
+		const bool bHasCargo = LocalPS->CarriedWeightKg > 0.01f || LocalPS->CarriedGoldGrams > 0.01f;
+		const bool bCanUnload = bCanAct && bAtCamp && bHasCargo;
+		UnloadButton->SetIsEnabled(bCanUnload);
+		if (bCanUnload)
+		{
+			UnloadButton->SetBackgroundColor(FLinearColor(0.48f, 0.35f, 0.18f, 1.f));
+			UnloadButtonText->SetColorAndOpacity(FSlateColor(M2WarmWhite));
+			UnloadButtonText->SetText(FText::FromString(FString::Printf(
+				TEXT("卸货（H）· %.1fkg / %.1fg"), LocalPS->CarriedWeightKg, LocalPS->CarriedGoldGrams)));
+		}
+		else
+		{
+			UnloadButton->SetBackgroundColor(FLinearColor(0.2f, 0.22f, 0.25f, 1.f));
+			UnloadButtonText->SetColorAndOpacity(FSlateColor(M2Dim));
+			UnloadButtonText->SetText(FText::FromString(bAtCamp ? TEXT("卸货（H）· 背上没有矿石") : TEXT("卸货（H）· 回营地后")));
+		}
+
+		const bool bHasBankGold = LocalPS->GoldGrams >= 0.05f;
+		const bool bCanSell = bCanAct && bAtCamp && bHasBankGold;
+		SellButton->SetIsEnabled(bCanSell);
+		if (bCanSell)
+		{
+			const float UnitPrice = GS->GetFencePricePerGram(LocalPS->FenceFavor);
+			const int32 Estimate = FMath::RoundToInt(LocalPS->GoldGrams * UnitPrice);
+			SellButton->SetBackgroundColor(FLinearColor(0.20f, 0.46f, 0.27f, 1.f));
+			SellButtonText->SetColorAndOpacity(FSlateColor(M2WarmWhite));
+			SellButtonText->SetText(FText::FromString(FString::Printf(
+				TEXT("卖金（J）· %.1fg → %s 币"), LocalPS->GoldGrams, *FText::AsNumber(Estimate).ToString())));
+		}
+		else
+		{
+			SellButton->SetBackgroundColor(FLinearColor(0.2f, 0.22f, 0.25f, 1.f));
+			SellButtonText->SetColorAndOpacity(FSlateColor(M2Dim));
+			SellButtonText->SetText(FText::FromString(bAtCamp ? TEXT("卖金（J）· 没有库存黄金") : TEXT("卖金（J）· 回营地后")));
+		}
 	}
 	else
 	{
@@ -366,6 +448,7 @@ void UStudyM2HUDWidget::Refresh()
 		LocalZoneText->SetColorAndOpacity(FSlateColor(M2Dim));
 		LocalCashText->SetText(FText::FromString(TEXT("现金  --")));
 		LocalGoldText->SetText(FText::FromString(TEXT("金重  --")));
+		LocalCarryText->SetText(FText::FromString(TEXT("背负  --")));
 		ReadyButton->SetIsEnabled(false);
 		ReadyButton->SetBackgroundColor(FLinearColor(0.2f, 0.22f, 0.25f, 1.f));
 		ReadyButtonText->SetColorAndOpacity(FSlateColor(M2Dim));
@@ -374,6 +457,14 @@ void UStudyM2HUDWidget::Refresh()
 		EnterMineButton->SetBackgroundColor(FLinearColor(0.2f, 0.22f, 0.25f, 1.f));
 		EnterMineButtonText->SetColorAndOpacity(FSlateColor(M2Dim));
 		EnterMineButtonText->SetText(FText::FromString(TEXT("等待入座…")));
+		UnloadButton->SetIsEnabled(false);
+		UnloadButton->SetBackgroundColor(FLinearColor(0.2f, 0.22f, 0.25f, 1.f));
+		UnloadButtonText->SetColorAndOpacity(FSlateColor(M2Dim));
+		UnloadButtonText->SetText(FText::FromString(TEXT("卸货（H）· 等待入座…")));
+		SellButton->SetIsEnabled(false);
+		SellButton->SetBackgroundColor(FLinearColor(0.2f, 0.22f, 0.25f, 1.f));
+		SellButtonText->SetColorAndOpacity(FSlateColor(M2Dim));
+		SellButtonText->SetText(FText::FromString(TEXT("卖金（J）· 等待入座…")));
 	}
 
 	// ---------------- 四人列表：按座位号取 PlayerArray 里的复制状态 ----------------
@@ -434,7 +525,7 @@ void UStudyM2HUDWidget::Refresh()
 	const bool bMouseMode = PC && PC->bShowMouseCursor;
 	HintText->SetText(FText::FromString(bMouseMode
 		? TEXT("鼠标模式：点击按钮操作 · 按 Tab 返回第一人称")
-		: TEXT("F 准备 / 取消 · G 下矿 / 回营地 · Tab 呼出鼠标可点按钮")));
+		: TEXT("F 准备 · G 下矿/回营地 · H 卸货 · J 卖金 · Tab 鼠标模式")));
 
 	// 只在界面摘要变化时记一行，方便无截图环境核对“复制状态 -> 实际显示文本”。
 	FString RosterSummary;
@@ -447,12 +538,14 @@ void UStudyM2HUDWidget::Refresh()
 		RosterSummary += PlayerStateTexts[Seat] ? PlayerStateTexts[Seat]->GetText().ToString() : FString(TEXT("?"));
 	}
 	const FString HudSummary = FString::Printf(
-		TEXT("Day=%d Ready=%d/%d LocalSlot=%d LocalReady=%d Cash=%d Gold=%.1f InMine=%d Button=\"%s\" MineButton=\"%s\" Enabled=%d Cursor=%d Roster=[%s] Hint=\"%s\""),
+		TEXT("Day=%d Ready=%d/%d LocalSlot=%d LocalReady=%d Cash=%d Gold=%.1f CarryKg=%.1f CarryGold=%.1f InMine=%d Button=\"%s\" MineButton=\"%s\" UnloadButton=\"%s\" SellButton=\"%s\" Enabled=%d Cursor=%d Roster=[%s] Hint=\"%s\""),
 		GS->GetDayIndex(), ReadyCount, AstudyGameState::MaxPlayers,
 		LocalPS ? LocalPS->GetSlotIndex() : -1, LocalPS && LocalPS->IsReady() ? 1 : 0,
 		LocalPS ? LocalPS->Cash : 0, LocalPS ? LocalPS->GoldGrams : 0.f,
+		LocalPS ? LocalPS->CarriedWeightKg : 0.f, LocalPS ? LocalPS->CarriedGoldGrams : 0.f,
 		LocalPS && LocalPS->IsInMine() ? 1 : 0,
 		*ReadyButtonText->GetText().ToString(), *EnterMineButtonText->GetText().ToString(),
+		*UnloadButtonText->GetText().ToString(), *SellButtonText->GetText().ToString(),
 		bCanAct ? 1 : 0, bMouseMode ? 1 : 0,
 		*RosterSummary, *HintText->GetText().ToString());
 	if (HudSummary != LastLoggedHudState)
@@ -502,4 +595,26 @@ void UStudyM2HUDWidget::OnEnterMineButtonClicked()
 		PS->GetSlotIndex(), PS->IsInMine() ? TEXT("Mine") : TEXT("Camp"),
 		bEnterMine ? TEXT("下矿") : TEXT("回营地"));
 	PC->RequestMineAction(bEnterMine);
+}
+
+void UStudyM2HUDWidget::OnUnloadButtonClicked()
+{
+	AstudyPlayerController* PC = Cast<AstudyPlayerController>(GetOwningPlayer());
+	if (!PC)
+	{
+		return;
+	}
+	UE_LOG(LogTemp, Log, TEXT("[M2HUD] 卸货按钮点击：只发 RequestUnload 请求"));
+	PC->RequestUnload();
+}
+
+void UStudyM2HUDWidget::OnSellButtonClicked()
+{
+	AstudyPlayerController* PC = Cast<AstudyPlayerController>(GetOwningPlayer());
+	if (!PC)
+	{
+		return;
+	}
+	UE_LOG(LogTemp, Log, TEXT("[M2HUD] 卖金按钮点击：只发 RequestSellAllGold 请求"));
+	PC->RequestSellAllGold();
 }

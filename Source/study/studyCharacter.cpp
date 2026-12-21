@@ -271,12 +271,6 @@ void AstudyCharacter::UpdateFocus()
 
 void AstudyCharacter::TryPickup()
 {
-	// M2 共享世界：拾取/入包装尚未迁到服务器权威，先禁止客户端本地改变背包装态。
-	if (GetPlayerState<AstudyMultiplayerPlayerState>())
-	{
-		return;
-	}
-
 	UE_LOG(LogTemplateCharacter, Warning, TEXT("[Bag] 按了 E，准星对准的是：%s"),
 		FocusedDrop ? *GetNameSafe(FocusedDrop) : TEXT("（没对准任何石头）"));
 
@@ -284,6 +278,16 @@ void AstudyCharacter::TryPickup()
 	ADropItem* Best = FocusedDrop;
 	if (!Best)
 	{
+		return;
+	}
+
+	// M2：客户端只上报自己瞄准的掉落物，是否在范围、背包容量、是否已被别人捡走全由服务器判定。
+	if (GetPlayerState<AstudyMultiplayerPlayerState>())
+	{
+		if (IsLocallyControlled())
+		{
+			RequestPickupDrop(Best);
+		}
 		return;
 	}
 
@@ -815,12 +819,6 @@ void AstudyCharacter::ToggleHeadLight()
 
 void AstudyCharacter::OnPickupPressed()
 {
-	// M2 共享世界：旧的本地拾取/商人对话先不参与联机（等服务器权威版本替换）。
-	if (GetPlayerState<AstudyMultiplayerPlayerState>())
-	{
-		return;
-	}
-
 	// 面板/加载/结算期间 E 不响应（否则会和面板叠在一起）
 	if (IsGameplayInputBlocked())
 	{
@@ -986,13 +984,6 @@ void AstudyCharacter::DoJumpEnd()
 }
 void AstudyCharacter::DoDig()
 {
-	// M2 共享世界：块破坏/掉落的服务器权威迁移是下一步；现在禁止本地 CarveAt/SpawnDrop，
-	// 避免客户端各自挖自己的副本、刷出只存在于本地的矿石。
-	if (GetPlayerState<AstudyMultiplayerPlayerState>())
-	{
-		return;
-	}
-
 	if (IsGameplayInputBlocked())
 	{
 		return;
@@ -1031,15 +1022,6 @@ void AstudyCharacter::DoDig()
 
 void AstudyCharacter::DoDigRepeat()
 {
-	if (GetPlayerState<AstudyMultiplayerPlayerState>())
-	{
-		if (UWorld* World = GetWorld())
-		{
-			World->GetTimerManager().ClearTimer(DigRepeatHandle);
-		}
-		return;
-	}
-
 	UWorld* World = GetWorld();
 	if (!World)
 	{
@@ -1087,6 +1069,17 @@ void AstudyCharacter::PerformDig()
 
 	const bool bHit = GetWorld()->LineTraceSingleByChannel(
 		Hit, Start, End, ECC_Visibility, Params);
+
+	// M2：这里只做本地瞄准；不修改任何 DigVolume、不生成掉落。
+	// 服务器会从自己的角色视角沿同一方向重新射线/Overlap，用服务器命中点改洞、扣冷却、生成掉落。
+	if (GetPlayerState<AstudyMultiplayerPlayerState>())
+	{
+		if (IsLocallyControlled())
+		{
+			RequestDigAtAimPoint(bHit ? Hit.ImpactPoint : End);
+		}
+		return;
+	}
 
 	UE_LOG(LogTemplateCharacter, Warning,
 		TEXT("[Dig] hit=%d actor=%s loc=%s"),
@@ -1158,4 +1151,173 @@ void AstudyCharacter::PerformDig()
 			TriggerDigShake();
 		}
 	}
+}
+
+void AstudyCharacter::RequestDigAtAimPoint(const FVector& AimPoint)
+{
+	// 客户端只发送请求；是否命中、冷却、挖哪些块、掉什么全部由服务器算。
+	ServerRequestDig(AimPoint);
+}
+
+void AstudyCharacter::RequestPickupDrop(ADropItem* TargetDrop)
+{
+	ServerRequestPickup(TargetDrop);
+}
+
+void AstudyCharacter::ServerRequestDig_Implementation(FVector_NetQuantize ImpactPoint)
+{
+	UWorld* World = GetWorld();
+	AstudyMultiplayerPlayerState* PS = GetPlayerState<AstudyMultiplayerPlayerState>();
+	AstudyGameState* GS = World ? World->GetGameState<AstudyGameState>() : nullptr;
+	if (!World || !GS || !PS)
+	{
+		return;
+	}
+
+	if (GS->GetPhase() != EGamePhase::InProgress || !PS->IsAlive() || !PS->IsInMine() || PS->MineTimeLeft <= 0.f)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[M2Dig] 拒绝挖掘：%s slot=%d 不在有效的矿洞开采会话中"),
+			*GetNameSafe(this), PS->GetSlotIndex());
+		return;
+	}
+
+	const double Now = World->GetTimeSeconds();
+	if (Now - LastServerDigTime < static_cast<double>(DigCooldownSeconds) * 0.9)
+	{
+		UE_LOG(LogTemp, Log, TEXT("[M2Dig] 拒绝挖掘：%s 冷却中（%.2fs < %.2fs）"),
+			*GetNameSafe(this), Now - LastServerDigTime, DigCooldownSeconds);
+		return;
+	}
+
+	const FVector Start = GetPawnViewLocation();
+	const FVector ToAim = FVector(ImpactPoint) - Start;
+	const FVector Dir = ToAim.GetSafeNormal();
+	if (Dir.IsNearlyZero() || ToAim.SizeSquared() < 100.0)
+	{
+		return;
+	}
+
+	// 服务器从自己的角色位置沿客户端报告的方向重新射线，不使用客户端上报的命中 Actor/坐标。
+	const FVector End = Start + Dir * (DigReachCm + 25.f);
+	FHitResult Hit;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(M2ServerDigTrace), false, this);
+	const bool bHit = World->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params);
+	ADigVolume* Primary = bHit ? Cast<ADigVolume>(Hit.GetActor()) : nullptr;
+	if (!Primary)
+	{
+		UE_LOG(LogTemp, Log, TEXT("[M2Dig] 拒绝挖掘：%s 服务器射线没有命中可挖矿块（hit=%s）"),
+			*GetNameSafe(this), bHit ? *GetNameSafe(Hit.GetActor()) : TEXT("None"));
+		return;
+	}
+
+	LastServerDigTime = Now;
+	const FVector ServerImpact = Hit.ImpactPoint;
+
+	TArray<FOverlapResult> Overlaps;
+	const FCollisionShape DigSphere = FCollisionShape::MakeSphere(DigRadiusCm);
+	World->OverlapMultiByChannel(Overlaps, ServerImpact, FQuat::Identity, ECC_Visibility, DigSphere, Params);
+
+	float TotalRemovedCm3 = 0.f;
+	int32 CarvedVolumes = 0;
+	ADigVolume* AnyDugVolume = nullptr;
+	for (const FOverlapResult& Overlap : Overlaps)
+	{
+		if (ADigVolume* Vol = Cast<ADigVolume>(Overlap.GetActor()))
+		{
+			const float Removed = Vol->CarveAt(ServerImpact, DigRadiusCm);
+			if (Removed > 0.f)
+			{
+				TotalRemovedCm3 += Removed;
+				CarvedVolumes++;
+				if (!AnyDugVolume)
+				{
+					AnyDugVolume = Vol;
+				}
+			}
+		}
+	}
+
+	// 范围查询可能和复杂碰撞体有偏差：至少把射线命中的那一块挖一次。
+	if (!AnyDugVolume)
+	{
+		const float Removed = Primary->CarveAt(ServerImpact, DigRadiusCm);
+		if (Removed > 0.f)
+		{
+			TotalRemovedCm3 += Removed;
+			CarvedVolumes = 1;
+			AnyDugVolume = Primary;
+		}
+	}
+
+	if (TotalRemovedCm3 > 0.f && AnyDugVolume)
+	{
+		const float SphereVolumeCm3 = static_cast<float>(4.0 / 3.0 * PI * FMath::Pow(static_cast<double>(DigRadiusCm), 3.0));
+		AnyDugVolume->SpawnDropForRemovedVolume(TotalRemovedCm3, SphereVolumeCm3, ServerImpact);
+	}
+
+	UE_LOG(LogTemp, Log,
+		TEXT("[M2Dig] ServerDig OK：%s slot=%d 命中=%s impact=%s removed=%.0fcm3 挖到%d块 掉落=%d"),
+		*GetNameSafe(this), PS->GetSlotIndex(), *Primary->GetName(), *ServerImpact.ToCompactString(),
+		TotalRemovedCm3, CarvedVolumes, TotalRemovedCm3 > 0.f ? 1 : 0);
+}
+
+void AstudyCharacter::ServerRequestPickup_Implementation(ADropItem* TargetDrop)
+{
+	UWorld* World = GetWorld();
+	AstudyMultiplayerPlayerState* PS = GetPlayerState<AstudyMultiplayerPlayerState>();
+	AstudyGameState* GS = World ? World->GetGameState<AstudyGameState>() : nullptr;
+	if (!World || !GS || !PS)
+	{
+		return;
+	}
+
+	if (GS->GetPhase() != EGamePhase::InProgress || !PS->IsAlive() || !PS->IsInMine())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[M2Dig] 拒绝拾取：%s slot=%d 不在矿洞"), *GetNameSafe(this), PS->GetSlotIndex());
+		return;
+	}
+
+	if (!IsValid(TargetDrop) || TargetDrop->IsActorBeingDestroyed())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[M2Dig] 拒绝拾取：%s 目标已不存在（可能被别人先捡走）"), *GetNameSafe(this));
+		return;
+	}
+
+	const float Dist = FVector::Dist(GetActorLocation(), TargetDrop->GetActorLocation());
+	if (Dist > FocusReachCm + 120.f)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[M2Dig] 拒绝拾取：%s 距目标 %.0fcm，太远"), *GetNameSafe(this), Dist);
+		return;
+	}
+
+	// 视线校验：从眼睛到掉落物中心，途中不能被岩石/别的 Actor 挡住（目标本身和玩家忽略）。
+	FHitResult Occlusion;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(M2PickupTrace), false, this);
+	Params.AddIgnoredActor(this);
+	Params.AddIgnoredActor(TargetDrop);
+	const bool bBlocked = World->LineTraceSingleByChannel(
+		Occlusion, GetPawnViewLocation(), TargetDrop->GetActorLocation(), ECC_Visibility, Params);
+	if (bBlocked)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[M2Dig] 拒绝拾取：%s 与目标之间有遮挡（%s）"),
+			*GetNameSafe(this), *GetNameSafe(Occlusion.GetActor()));
+		return;
+	}
+
+	if (PS->CarriedWeightKg + TargetDrop->WeightKg > MaxCarryKg + 0.01f)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[M2Dig] 拒绝拾取：%s 背包已满（%.1f + %.1f > %.1f kg）"),
+			*GetNameSafe(this), PS->CarriedWeightKg, TargetDrop->WeightKg, MaxCarryKg);
+		return;
+	}
+
+	const float AddedWeight = TargetDrop->WeightKg;
+	const float AddedGold = TargetDrop->GoldGrams;
+	PS->CarriedWeightKg += AddedWeight;
+	PS->CarriedGoldGrams += AddedGold;
+
+	UE_LOG(LogTemp, Log, TEXT("[M2Dig] Pickup OK：%s slot=%d 捡起 %s +%.1fkg +%.2fg → 背负 %.1f/%.1fkg 含金 %.2fg"),
+		*GetNameSafe(this), PS->GetSlotIndex(), *GetNameSafe(TargetDrop),
+		AddedWeight, AddedGold, PS->CarriedWeightKg, MaxCarryKg, PS->CarriedGoldGrams);
+	TargetDrop->Destroy();
 }

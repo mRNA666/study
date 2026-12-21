@@ -54,6 +54,7 @@ public:
 	static constexpr int32 MineRightPrice = 4000;
 	static constexpr int32 MaxMineRightsPerDay = 3;
 	static constexpr float MineDurationSeconds = 180.f;
+	static constexpr float MaxCarryWeightKg = 50.f;
 
 	/** 一天从 8:00 开始，20:00 结束；1 真实秒 = 1 游戏分钟（60 秒 = 1 游戏小时） */
 	static constexpr float DayStartMinutes = 8.f * 60.f;
@@ -127,6 +128,15 @@ public:
 
 	/** 只在服务器调用：更新剩余时间（后续规则用） */
 	void SetTimeRemaining(float NewRemaining);
+
+	/** M2 黑市当前到手单价（币/克）：基准价 × 黑市日价 × 砸价乘数 × 好感系数，并套好感地板。 */
+	float GetFencePricePerGram(int32 FenceFavor) const;
+
+	/** 只在服务器调用：向黑市卖出 Grams 克后砸价（与旧单机同公式，地板 0.60）。 */
+	void ApplyBlackMarketDump(float Grams);
+
+	/** 黑市价乘数随时间回升（旧单机同公式，每秒 +0.0012，封顶 1）。 */
+	void RecoverBlackMarket(float DeltaSeconds);
 
 	// ---------------- 共享：市场（数据已归位，M2 暂未接市场逻辑） ----------------
 

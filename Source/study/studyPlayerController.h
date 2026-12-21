@@ -8,6 +8,7 @@
 
 class UInputMappingContext;
 class UUserWidget;
+class ADropItem;
 
 /**
  *  Simple first person Player Controller
@@ -40,6 +41,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Study|Match")
 	void RequestMineAction(bool bEnterMine);
 
+	/** UI / 蓝图 / 控制台：请求在营地把背上的石头卸下（服务器校验并转入库存黄金）。 */
+	UFUNCTION(BlueprintCallable, Category = "Study|Match")
+	void RequestUnload();
+
+	/** UI / 蓝图 / 控制台：请求在营地按当前黑市行情卖出全部库存黄金。 */
+	UFUNCTION(BlueprintCallable, Category = "Study|Match")
+	void RequestSellAllGold();
+
 	/**
 	 * 服务器命令拥有者客户端把自己的 Pawn 瞬移到目标区域（长距离同图传送）。
 	 * 仅靠 CharacterMovement 的普通位置纠偏在跨区域大跳时会被客户端以
@@ -61,6 +70,12 @@ public:
 	/** 控制台：按当前复制下来的所在区域，切换请求下矿 / 提前回营地。 */
 	UFUNCTION(Exec)
 	void StudyMine();
+
+	UFUNCTION(Exec)
+	void StudyUnload();
+
+	UFUNCTION(Exec)
+	void StudySellGold();
 
 	/** 仅 -M2StateSmoke 冒烟：服务器让某个客户端发起一次真实的 Server RPC 准备请求。 */
 	UFUNCTION(Client, Reliable)
@@ -85,6 +100,27 @@ public:
 	/** 仅 -M2WorldSmoke：客户端把共享世界快照校验结果回传服务器。 */
 	UFUNCTION(Server, Reliable)
 	void ServerM2WorldSmokeAck(int32 Phase, bool bSnapshotOk);
+
+	/** 仅 -M2DigSmoke：服务器让客户端对指定目标点发起一次真实的挖矿请求。 */
+	UFUNCTION(Client, Reliable)
+	void ClientM2DigSmokeDig(FVector AimPoint);
+
+	/** 仅 -M2DigSmoke：服务器让客户端请求捡起某个已复制的掉落物。 */
+	UFUNCTION(Client, Reliable)
+	void ClientM2DigSmokePickup(ADropItem* TargetDrop);
+
+	/** 仅 -M2DigSmoke：客户端上报复制后的洞/掉落/背负统计并校验。 */
+	UFUNCTION(Client, Reliable)
+	void ClientM2DigSmokeReport(int32 Phase, int32 ExpectedHoles, int32 ExpectedDrops, float ExpectedWeight, float ExpectedGold);
+
+	UFUNCTION(Server, Reliable)
+	void ServerM2DigSmokeAck(int32 Phase, bool bSnapshotOk);
+
+	UFUNCTION(Client, Reliable)
+	void ClientM2DigSmokeUnload();
+
+	UFUNCTION(Client, Reliable)
+	void ClientM2DigSmokeSellAllGold();
 
 protected:
 
@@ -125,6 +161,12 @@ protected:
 	UFUNCTION(Server, Reliable)
 	void ServerRequestMineAction(bool bEnterMine);
 
+	UFUNCTION(Server, Reliable)
+	void ServerRequestUnload();
+
+	UFUNCTION(Server, Reliable)
+	void ServerRequestSellAllGold();
+
 	/** 把本端看到的共享状态和全部 PlayerState 写进日志。 */
 	void LogM2ClientSnapshot(const FString& Label) const;
 
@@ -137,9 +179,17 @@ protected:
 	/** 校验 -M2WorldSmoke 的某阶段快照。 */
 	bool ValidateM2WorldSnapshot(int32 Phase) const;
 
+	/** 打一行客户端本地看到的 DigHoles 总数、掉落物数、本端背负。 */
+	void LogM2DigSnapshot(const FString& Label) const;
+
+	/** 校验 -M2DigSmoke 的某阶段复制结果。 */
+	bool ValidateM2DigSnapshot(int32 Phase, int32 ExpectedHoles, int32 ExpectedDrops, float ExpectedWeight, float ExpectedGold) const;
+
 	/** M2 最小 HUD 的键盘入口：F = 准备/取消，Tab = 在鼠标模式与第一人称鼠标视角间切换。 */
 	void OnM2ReadyKey();
 	void OnM2CursorKey();
 	void OnM2MineKey();
+	void OnM2UnloadKey();
+	void OnM2SellKey();
 	void ToggleM2CursorMode();
 };

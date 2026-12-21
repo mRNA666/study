@@ -7,6 +7,7 @@
 
 class AstudyGameState;
 class AstudyMultiplayerPlayerState;
+class ADropItem;
 
 /**
  * M2 联机 GameMode（服务器唯一的规则裁判）。
@@ -50,11 +51,20 @@ public:
 	 */
 	bool HandleMineActionRequest(APlayerController* Requester, bool bEnterMine);
 
+	/** 服务器权威入口：在营地把背上的石头卸下，含金转入每人的库存黄金 GoldGrams。 */
+	bool HandleUnloadRequest(APlayerController* Requester);
+
+	/** 服务器权威入口：在营地把库存黄金全部卖给黑市，按当前行情计价并入账。 */
+	bool HandleSellAllGoldRequest(APlayerController* Requester);
+
 	/** 仅 -M2StateSmoke 冒烟测试用：汇总客户端回传的快照校验结果。 */
 	void HandleM2SmokeAck(APlayerController* Requester, int32 Phase, bool bSnapshotOk);
 
 	/** 仅 -M2WorldSmoke 冒烟测试用：汇总客户端回传的共享世界快照校验结果。 */
 	void HandleM2WorldSmokeAck(APlayerController* Requester, int32 Phase, bool bSnapshotOk);
+
+	/** 仅 -M2DigSmoke 冒烟测试用：汇总客户端回传的洞/掉落/背负校验结果。 */
+	void HandleM2DigSmokeAck(APlayerController* Requester, int32 Phase, bool bSnapshotOk);
 
 protected:
 	virtual void InitGameState() override;
@@ -130,4 +140,29 @@ private:
 	double M2WorldSmokeSatisfiedAt = -1.0;
 	int32 M2WorldSmokeAckMask[5] = { 0, 0, 0, 0, 0 };
 	bool M2WorldSmokeAckOk[5] = { true, true, true, true, true };
+
+	// ---------------- 仅 -M2DigSmoke 的服务器权威挖矿/掉落/拾取开发测试 ----------------
+	void TickM2DigSmoke(double Now);
+	void SendM2DigSmokeReports(int32 Phase, int32 ExpectedHoles, int32 ExpectedDrops, float ExpectedWeight, float ExpectedGold);
+	void SendM2DigSmokeDig(AstudyMultiplayerPlayerState* Target, const FVector& AimPoint);
+	void SendM2DigSmokePickup(AstudyMultiplayerPlayerState* Target, ADropItem* Drop);
+	void SendM2DigSmokeService(AstudyMultiplayerPlayerState* Target, bool bSellAllGold);
+	int32 CountDigHoles() const;
+	int32 CountDrops() const;
+	ADropItem* FindAnyDrop() const;
+
+	bool bM2DigSmokeStarted = false;
+	int32 M2DigSmokeStep = 0;
+	double M2DigSmokeNextActionTime = 0.0;
+	double M2DigSmokeDeadline = 0.0;
+	double M2DigSmokeSatisfiedAt = -1.0;
+	int32 M2DigSmokeAckMask[3] = { 0, 0, 0 };
+	bool M2DigSmokeAckOk[3] = { true, true, true };
+	int32 M2DigSmokeAttempts = 0;
+	float M2DigSmokePendingWeight = 0.f;
+	float M2DigSmokePendingGold = 0.f;
+	int32 M2DigSmokeDropsBeforePickup = 0;
+	int32 M2DigSmokeCashBeforeSell = 0;
+	int32 M2DigSmokeFavorBeforeSell = 0;
+	float M2DigSmokeMultiplierBeforeSell = 1.f;
 };

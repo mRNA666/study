@@ -73,10 +73,19 @@ void AMineGenerator::BeginPlay()
 			RockMaterial ? 1 : 0, OreMaterial ? 1 : 0, RubbleMaterial ? 1 : 0);
 	}
 
-	BuildBlockList();
-
-	if (PendingBlocks.Num() <= 0)
+	if (HasAuthority())
 	{
+		// M2：可挖矿块只在服务器生成；ADigVolume 会作为复制 Actor 到客户端，
+		// 客户端用复制下来的几何参数 + DigHoles 重建显示网格。
+		BuildBlockList();
+		if (PendingBlocks.Num() <= 0)
+		{
+			bBuildFinished = true;
+		}
+	}
+	else
+	{
+		// 客户端不生成矿块，避免各端各挖各的。外围薄板仍在本端按同一坐标生成（纯背景/边界）。
 		bBuildFinished = true;
 	}
 	BuildStashArea();
@@ -202,6 +211,12 @@ void AMineGenerator::BuildBlockList()
 void AMineGenerator::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+
+	if (!HasAuthority())
+	{
+		SetActorTickEnabled(false);
+		return;
+	}
 
 	if (NextBlockIndex >= PendingBlocks.Num())
 	{
