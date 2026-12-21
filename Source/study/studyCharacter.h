@@ -34,6 +34,13 @@ class AstudyCharacter : public ACharacter
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
 	UCameraComponent* FirstPersonCameraComponent;
 
+	/**
+	 * M1 联机骨架的占位身体：仓库里没有角色美术资源时，让其他客户端也能看见你。
+	 * 只对“其他玩家”可见（OwnerNoSee）；有第三人称骨骼网格时自动隐藏。
+	 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UStaticMeshComponent> MultiplayerFallbackBody;
+
 protected:
 
 	/** Jump Input Action */
@@ -203,6 +210,9 @@ public:
 
 	/** HUD 每帧写：面板/对话/菜单/加载/结算期间禁止 E / 跳 / 挖 */
 	bool bGameplayInputBlocked = false;
+
+	/** 仅 -M1NetSmoke 测试时用：控制 [M1Smoke] 位置日志的频率 */
+	float NextNetSmokeLogTime = 0.f;
 
 	// ---------------- 黑屏过渡（睡觉 / 传送回营地） ----------------
 
@@ -518,4 +528,3 @@ public:
 	UCameraComponent* GetFirstPersonCameraComponent() const { return FirstPersonCameraComponent; }
 
 };
-

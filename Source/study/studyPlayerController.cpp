@@ -9,6 +9,7 @@
 #include "Blueprint/UserWidget.h"
 #include "study.h"
 #include "Widgets/Input/SVirtualJoystick.h"
+#include "Framework/Application/SlateApplication.h"
 
 AstudyPlayerController::AstudyPlayerController()
 {
@@ -72,5 +73,11 @@ void AstudyPlayerController::SetupInputComponent()
 bool AstudyPlayerController::ShouldUseTouchControls() const
 {
 	// are we on a mobile platform? Should we force touch?
+	// 专用服务器没有本地屏幕，Slate 也没初始化；触屏检测必须在访问 Slate 之前拦掉。
+	if (!IsLocalPlayerController() || !FSlateApplication::IsInitialized())
+	{
+		return false;
+	}
+
 	return SVirtualJoystick::ShouldDisplayTouchInterface() || bForceTouchControls;
 }
