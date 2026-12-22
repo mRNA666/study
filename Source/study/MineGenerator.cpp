@@ -122,18 +122,35 @@ void AMineGenerator::BuildBlockList()
 {
 	PendingBlocks.Reset();
 	NextBlockIndex = 0;
+	HoleCenter = FVector::ZeroVector;
+	BuildBlockLayout(
+		GetActorLocation(), RoomSizeCm, BlockSizeCm, WallLayers, WallThicknessBlocks,
+		bAddCeiling, bHasStashArea, PendingBlocks, &HoleCenter);
+}
 
-	const float B = FMath::Max(BlockSizeCm, 10.f);
+void AMineGenerator::BuildBlockLayout(
+	const FVector& Base,
+	float InRoomSizeCm,
+	float InBlockSizeCm,
+	int32 InWallLayers,
+	int32 InWallThicknessBlocks,
+	bool bInAddCeiling,
+	bool bInHasStashArea,
+	TArray<FBlockSpec>& OutBlocks,
+	FVector* OutHoleCenter)
+{
+	OutBlocks.Reset();
+
+	const float B = FMath::Max(InBlockSizeCm, 10.f);
 
 	// 内部空间占多少格
-	const int32 InnerCells = FMath::Max(FMath::FloorToInt(RoomSizeCm / B), 2);
+	const int32 InnerCells = FMath::Max(FMath::FloorToInt(InRoomSizeCm / B), 2);
 	// 墙厚几格（最少 1）
-	const int32 Thick = FMath::Max(WallThicknessBlocks, 1);
+	const int32 Thick = FMath::Max(InWallThicknessBlocks, 1);
 	// 整个网格 = 内部 + 两侧墙厚
 	const int32 NumPerSide = InnerCells + Thick * 2;
 	const float Half = (static_cast<float>(NumPerSide) * B) * 0.5f;
-	const FVector Base = GetActorLocation();
-	const int32 LayerCount = FMath::Max(WallLayers, 1);
+	const int32 LayerCount = FMath::Max(InWallLayers, 1);
 
 	// 某个格子离外边界有几格（0 = 最外圈）
 	auto RingIndex = [NumPerSide](int32 ix, int32 iy) -> int32
@@ -152,7 +169,7 @@ void AMineGenerator::BuildBlockList()
 			FBlockSpec Spec;
 			Spec.Location = Base + FVector(X, Y, -B * 0.5f);
 			Spec.ExposedDir = FVector(0.f, 0.f, 1.f);		// 地板：朝上
-			PendingBlocks.Add(Spec);
+			OutBlocks.Add(Spec);
 		}
 	}
 
@@ -173,39 +190,27 @@ void AMineGenerator::BuildBlockList()
 				const float Y = -Half + B * 0.5f + iy * B;
 
 				// 暴露方向 = 朝向房间内侧的那一面
-				// （厚的几圈里，暴露方向由"离哪边最近"决定；内圈贴不到空腔，
+				// （厚的几圈里，暴露方向由“离哪边最近”决定；内圈贴不到空腔，
 				//   但保留同一个规则，让它和外面那圈一致，挖起来不会突兀）
 				FVector Dir;
-				if (ix <= iy && ix <= NumPerSide - 1 - ix && ix <= NumPerSide - 1 - iy)
-				{
-					Dir = FVector(1.f, 0.f, 0.f);
-				}
-				else if (iy <= NumPerSide - 1 - ix && iy <= NumPerSide - 1 - iy)
-				{
-					Dir = FVector(0.f, 1.f, 0.f);
-				}
-				else if (NumPerSide - 1 - ix <= NumPerSide - 1 - iy)
-				{
-					Dir = FVector(-1.f, 0.f, 0.f);
-				}
-				else
-				{
-					Dir = FVector(0.f, -1.f, 0.f);
-				}
+				if (ix <= iy && ix <= NumPerSide - 1 - ix && ix <= NumPerSide - 1 - iy) { Dir = FVector(1.f, 0.f, 0.f); }
+				else if (iy <= NumPerSide - 1 - ix && iy <= NumPerSide - 1 - iy) { Dir = FVector(0.f, 1.f, 0.f); }
+				else if (NumPerSide - 1 - ix <= NumPerSide - 1 - iy) { Dir = FVector(-1.f, 0.f, 0.f); }
+				else { Dir = FVector(0.f, -1.f, 0.f); }
 
 				FBlockSpec Spec;
 				Spec.Location = Base + FVector(X, Y, Z);
 				Spec.ExposedDir = Dir;
-				PendingBlocks.Add(Spec);
+				OutBlocks.Add(Spec);
 			}
 		}
 	}
 
 	// ---- 顶面：铺满整个网格（中间留一格给梯子） ----
-	if (bAddCeiling)
+	if (bInAddCeiling)
 	{
 		const float Z = B * 0.5f + LayerCount * B;
-		const int32 HoleIx = bHasStashArea ? NumPerSide / 2 : -1;
+		const int32 HoleIx = bInHasStashArea ? NumPerSide / 2 : -1;
 		const int32 HoleIy = HoleIx;
 
 		for (int32 ix = 0; ix < NumPerSide; ++ix)
@@ -218,14 +223,14 @@ void AMineGenerator::BuildBlockList()
 				// 头顶这一格留给梯子：不铺石头，玩家从这儿爬上去
 				if (ix == HoleIx && iy == HoleIy)
 				{
-					HoleCenter = Base + FVector(X, Y, 0.f);
+					if (OutHoleCenter) { *OutHoleCenter = Base + FVector(X, Y, 0.f); }
 					continue;
 				}
 
 				FBlockSpec Spec;
 				Spec.Location = Base + FVector(X, Y, Z);
 				Spec.ExposedDir = FVector(0.f, 0.f, -1.f);		// 天花板：朝下
-				PendingBlocks.Add(Spec);
+				OutBlocks.Add(Spec);
 			}
 		}
 	}

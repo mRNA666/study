@@ -6,7 +6,6 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/StaticMesh.h"
-#include "PhysicsEngine/BodySetup.h"
 #include "DynamicMesh/DynamicMesh3.h"
 #include "DynamicMesh/MeshNormals.h"
 #include "Generators/MarchingCubes.h"
@@ -37,13 +36,11 @@ namespace
 
 	/**
 	 * 客户端建网格的全局节流时间。
-	 * 一个 2m 矿块的 MarchingCubes + 物理烘焙约 30~40ms；82 块如果在同一帧重建，
-	 * 进营地时就会卡住约 5 秒。这里让所有 ADigVolume 共享一个节拍，每 30ms 最多建一块。
+	 * 一个 2m 矿块的 MarchingCubes + 物理烘焙约 30~40ms；多个矿块如果在同一帧重建会明显卡顿。
+	 * 这里让所有 ADigVolume 共享一个节拍，每 30ms 最多建一块。
 	 */
 	double GNextClientDigMeshBuildTime = 0.0;
 	constexpr double GClientDigMeshBuildSpacing = 0.03;
-	int32 GClientDigInitialBuildsDone = 0;
-	double GClientDigInitialBuildsStart = 0.0;
 
 	/** 本进程当前允许建矿洞网格的版本；0 = 没有玩家在本端请求下矿。 */
 	int32 GClientMineBuildAllowedRevision = 0;
@@ -60,8 +57,8 @@ ADigVolume::ADigVolume()
 	PrimaryActorTick.bStartWithTickEnabled = false;
 	// M2：矿块只在服务器生成，洞的数组和几何参数复制给客户端，客户端本地重建显示网格。
 	bReplicates = true;
-	// 82 块矿的初始一次复制之后几乎不变；只有 CarveAt 才 ForceNetUpdate。
-	// 默认 100Hz 对 82 个 Actor 每帧做属性比较，是四人在线时服务器的额外负载。
+	// 初始模板复制之后矿块几乎不变；只有 CarveAt 才 ForceNetUpdate。
+	// 默认 100Hz 对全部矿块每帧做属性比较，是四人在线时服务器的额外负载。
 	SetNetUpdateFrequency(2.f);
 	SetMinNetUpdateFrequency(0.5f);
 	SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
@@ -237,7 +234,7 @@ void ADigVolume::Tick(float DeltaSeconds)
 	}
 
 	// 每日矿洞的 Actor 会先作为复制数据到达所有客户端；只有通过矿长请求下矿、
-	// 收到服务器 ClientM2PrepareMine 的客户端才开始真正重建 82 块网格。
+	// 收到服务器 ClientM2PrepareMine 的客户端才开始真正重建被挖过的网格。
 	// 只为实际要进矿的人花 CPU，留在营地的人不付这几秒的建网格成本。
 	if (const UWorld* World = GetWorld())
 	{
@@ -260,7 +257,6 @@ void ADigVolume::Tick(float DeltaSeconds)
 	}
 	GNextClientDigMeshBuildTime = Now + GClientDigMeshBuildSpacing;
 	bPendingClientMeshRebuild = false;
-	const bool bFirstClientBuild = !bClientMeshBuilt;
 
 	RebuildMesh();
 	if (RockMaterial)
@@ -270,24 +266,7 @@ void ADigVolume::Tick(float DeltaSeconds)
 	bClientMeshBuilt = true;
 	SetActorTickEnabled(false);
 
-	// 只记录初始 82 块的节流进度（每条 16 块），方便在日志里确认不再同一帧重建。
-	if (bFirstClientBuild && DigHoles.Num() == 0)
-	{
-		if (GClientDigInitialBuildsDone == 0)
-		{
-			GClientDigInitialBuildsStart = Now;
-		}
-		++GClientDigInitialBuildsDone;
-		if (GClientDigInitialBuildsDone == 1 || GClientDigInitialBuildsDone % 16 == 0
-			|| GClientDigInitialBuildsDone == 82)
-		{
-			UE_LOG(LogDig, Log, TEXT("[M2DigPerf] 客户端初始矿块网格进度 %d/82，距第一块 %.2fs，全局帧号 %llu"),
-				GClientDigInitialBuildsDone, Now - GClientDigInitialBuildsStart,
-				static_cast<unsigned long long>(GFrameCounter));
-		}
-	}
-
-	// 初始 82 块的逐块日志会拖慢加载；只在真的挖过洞的更新上保留一条诊断日志。
+	// 只对真正发生挖洞的动态重建保留诊断日志。
 	if (DigHoles.Num() > 0)
 	{
 		UE_LOG(LogDig, Log, TEXT("[M2Dig] 客户端重建矿块网格：%s holes=%d depleted=%d"), *GetName(), DigHoles.Num(), bDepleted ? 1 : 0);
@@ -525,7 +504,7 @@ void ADigVolume::RebuildMesh()
 	}
 	const double T5 = FPlatformTime::Seconds();
 
-	// 客户端初始 82 块是无洞的静态复制，不必为每块写一条毫秒级日志拖慢加载。
+	// 客户端无洞的块走静态模板；只有带洞的动态重建需要这条毫秒级日志。
 	if (HasAuthority() || DigHoles.Num() > 0)
 	{
 		UE_LOG(LogDig, Warning,

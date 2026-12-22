@@ -752,7 +752,7 @@ bool AstudyMultiplayerGameMode::HandleMineActionRequest(APlayerController* Reque
 	AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(Requester);
 	if (StudyPC)
 	{
-		// 只让真正请求下矿的这名玩家开始建本端网格；其余仍在营地的客户端不参与这轮 82 块重建。
+		// 只让真正请求下矿的这名玩家开始处理动态挖洞网格；其余仍在营地的客户端不参与这轮重建。
 		StudyPC->ClientM2PrepareMine(GS->M2MineRevision);
 	}
 	if (Mine->IsBuildFinished() && StudyPC && StudyPC->HasM2MineMeshReadyForRevision(GS->M2MineRevision))
@@ -1217,11 +1217,20 @@ bool AstudyMultiplayerGameMode::HandleRouletteBetRequest(APlayerController* Requ
 		*PS->GetPlayerName(), PS->GetSlotIndex(), StudyRouletteColorName(Color), BetAmount,
 		Number, StudyRouletteColorName(ResultColor), bWon ? TEXT("中") : TEXT("没中"), Payout,
 		CashBefore, PS->Cash, PS->RouletteBetsToday, AstudyGameState::RouletteMaxBetsPerDay, PS->RouletteProfit);
-	Notify(FString::Printf(
-		TEXT("押%s %d 币 → 开 %d 号%s，%s %d 币。\n手头现金 %d 币；今日已下注 %d/%d 注。"),
-		StudyRouletteColorName(Color), BetAmount, Number, StudyRouletteColorName(ResultColor),
-		bWon ? TEXT("命中返还") : TEXT("未中，返还"), Payout, PS->Cash,
-		PS->RouletteBetsToday, AstudyGameState::RouletteMaxBetsPerDay));
+	// 结果已由服务器确定。先让所有客户端把轮盘转到同一号码，停稳后再给下注者弹结算文字；
+	// 不再走“立刻弹结果”的 ClientM2Message，否则会看不到转动过程。
+	if (UWorld* World = GetWorld())
+	{
+		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+		{
+			AstudyPlayerController* ViewerPC = Cast<AstudyPlayerController>(It->Get());
+			if (ViewerPC)
+			{
+				ViewerPC->ClientM2RouletteSpin(
+					BetAmount, Color, Number, Payout, PS->Cash, PS->RouletteBetsToday, ViewerPC == StudyPC);
+			}
+		}
+	}
 	return true;
 }
 
@@ -4434,7 +4443,7 @@ void AstudyMultiplayerGameMode::BeginPlay()
 
 	// 不再使用 SharedWorld 关卡，矿洞仍和营地共处 Camp 一张地图；但当天第一次有人下矿前
 	// 这里不生成任何矿体，等 HandleMineActionRequest → EnsureSharedMineForToday() 按需生成。
-	// 这样玩家只是连进营地时不会收到 82 个矿块，也不会卡在建网格上。
+	// 这样玩家只是连进营地时不会提前实例化矿洞。
 	if (UWorld* World = GetWorld())
 	{
 		// 卸货区属于矿洞，不在营地：旧地图如果仍把 M2_UnloadZone 放在营地中部，

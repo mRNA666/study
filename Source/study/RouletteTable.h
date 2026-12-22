@@ -42,6 +42,12 @@ public:
 
 	virtual void Tick(float DeltaSeconds) override;
 
+	/**
+	 * M2 表现层：服务器已定下结果后，让本地这张轮盘同步转到对应号码。
+	 * 只播动画，不改金币/不结算（M2 的结算由服务器权威状态完成）。
+	 */
+	void PlayM2ResultSpin(int32 InResultNumber);
+
 	// ---------------- 网格（默认从 /Game/Roulette/ 取，可在关卡里改） ----------------
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Roulette|Mesh")
@@ -215,6 +221,10 @@ private:
 	// ---- 动画状态 ----
 	bool bSpinning = false;
 	float SpinTime = 0.f;
+	/** 本次动画时长；普通 StartSpin 用 SpinDuration，M2 表现层也可传入统一时长。 */
+	float ActiveSpinDuration = 5.f;
+	/** true = 这次只是 M2 的视觉转动，Tick 结束时不走单机 FinishSpin/GI 结算。 */
+	bool bVisualOnlySpin = false;
 
 	/** 转子：起始角 / 总转角 */
 	float StartYaw = 0.f;
@@ -267,6 +277,8 @@ private:
 
 	void AskBet(AstudyCharacter* Character, const FString& Warning = FString());
 	void StartSpin(AstudyCharacter* Character, int32 Color);
+	/** 公用：从号码开始倒推球落点/转子总转角，并启动转动计时。 */
+	void BeginSpinToNumber(int32 Number, float InDuration, bool bInVisualOnly);
 	void FinishSpin();
 	void UpdateSpinVisual(float Ease);
 	void RecomputeBallOrbit();

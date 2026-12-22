@@ -134,6 +134,30 @@ public:
 	/** 本矿洞按参数一共会生成多少块矿体（M2 生成前把它复制给客户端用于就绪校验）。 */
 	int32 GetTotalBlocks() const { return PendingBlocks.Num(); }
 
+	/** 一块的摆放信息：相对/世界位置 + 哪一面朝空腔 + 可选预烘焙网格。 */
+	struct FBlockSpec
+	{
+		FVector Location = FVector::ZeroVector;
+		FVector ExposedDir = FVector(0.f, 0.f, 1.f);
+		UStaticMesh* TemplateMesh = nullptr;
+	};
+
+	/**
+	 * 唯一的矿洞分块布局算法：运行时生成、离线烘焙模板都调用这里。
+	 * @param Base 矿洞原点；返回的 Location 已加上它。
+	 * @param OutHoleCenter 可选：输出天花板梯子洞中心（世界坐标）。
+	 */
+	static void BuildBlockLayout(
+		const FVector& Base,
+		float InRoomSizeCm,
+		float InBlockSizeCm,
+		int32 InWallLayers,
+		int32 InWallThicknessBlocks,
+		bool bInAddCeiling,
+		bool bInHasStashArea,
+		TArray<FBlockSpec>& OutBlocks,
+		FVector* OutHoleCenter = nullptr);
+
 	/**
 	 * M2 换日清理：只销毁本生成器生出的矿块 / 外壳 / 平台等，不负责矿洞外的世界 Actor。
 	 * 调用后生成器本身由 GameMode 销毁，下一次有人下矿会重新生成一座全新的矿洞。
@@ -144,14 +168,6 @@ protected:
 	virtual void BeginPlay() override;
 
 private:
-	/** 一块的摆放信息：位置 + 哪一面朝空腔 */
-	struct FBlockSpec
-	{
-		FVector Location = FVector::ZeroVector;
-		FVector ExposedDir = FVector(0.f, 0.f, 1.f);
-		UStaticMesh* TemplateMesh = nullptr;
-	};
-
 	/** 所有待生成的块 */
 	TArray<FBlockSpec> PendingBlocks;
 

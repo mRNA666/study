@@ -20,7 +20,6 @@ public class study : ModuleRules
 			"UMG",
 			"Slate",
 			"SlateCore",
-			"PhysicsCore",
 
 			// Dynamic mesh / SDF digging:
 			//   GeometryCore      -> FDynamicMesh3, FMarchingCubes

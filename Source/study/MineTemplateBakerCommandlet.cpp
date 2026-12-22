@@ -5,6 +5,7 @@
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "DigVolume.h"
+#include "MineGenerator.h"
 #include "Components/DynamicMeshComponent.h"
 #include "DynamicMesh/DynamicMesh3.h"
 #include "Engine/Engine.h"
@@ -18,87 +19,6 @@
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
 
-namespace
-{
-	struct FBakeBlockSpec
-	{
-		FVector Location = FVector::ZeroVector;
-		FVector ExposedDir = FVector(0.f, 0.f, 1.f);
-	};
-
-	/** 与 AMineGenerator::BuildBlockList 的默认 Mine1 规格一致：8m 内空、墙厚 2 圈、有顶、顶部留梯子洞。 */
-	void BuildCanonicalSpecs(TArray<FBakeBlockSpec>& OutSpecs)
-	{
-		const float RoomSizeCm = 800.f;
-		const float B = 200.f;
-		const int32 InnerCells = FMath::FloorToInt(RoomSizeCm / B);
-		const int32 Thick = 2;
-		const int32 NumPerSide = InnerCells + Thick * 2;
-		const float Half = (static_cast<float>(NumPerSide) * B) * 0.5f;
-		const int32 LayerCount = 2;
-
-		auto RingIndex = [NumPerSide](int32 ix, int32 iy)
-		{
-			return FMath::Min(FMath::Min(ix, iy), FMath::Min(NumPerSide - 1 - ix, NumPerSide - 1 - iy));
-		};
-
-		// 底面
-		for (int32 ix = 0; ix < NumPerSide; ++ix)
-		{
-			for (int32 iy = 0; iy < NumPerSide; ++iy)
-			{
-				FBakeBlockSpec Spec;
-				Spec.Location = FVector(-Half + B * 0.5f + ix * B, -Half + B * 0.5f + iy * B, -B * 0.5f);
-				Spec.ExposedDir = FVector(0.f, 0.f, 1.f);
-				OutSpecs.Add(Spec);
-			}
-		}
-
-		// 四面墙（两层）
-		for (int32 Layer = 0; Layer < LayerCount; ++Layer)
-		{
-			const float Z = B * 0.5f + Layer * B;
-			for (int32 ix = 0; ix < NumPerSide; ++ix)
-			{
-				for (int32 iy = 0; iy < NumPerSide; ++iy)
-				{
-					if (RingIndex(ix, iy) >= Thick)
-					{
-						continue;
-					}
-					FVector Dir;
-					if (ix <= iy && ix <= NumPerSide - 1 - ix && ix <= NumPerSide - 1 - iy) { Dir = FVector(1.f, 0.f, 0.f); }
-					else if (iy <= NumPerSide - 1 - ix && iy <= NumPerSide - 1 - iy) { Dir = FVector(0.f, 1.f, 0.f); }
-					else if (NumPerSide - 1 - ix <= NumPerSide - 1 - iy) { Dir = FVector(-1.f, 0.f, 0.f); }
-					else { Dir = FVector(0.f, -1.f, 0.f); }
-
-					FBakeBlockSpec Spec;
-					Spec.Location = FVector(-Half + B * 0.5f + ix * B, -Half + B * 0.5f + iy * B, Z);
-					Spec.ExposedDir = Dir;
-					OutSpecs.Add(Spec);
-				}
-			}
-		}
-
-		// 顶面：中间留一格给梯子
-		const float Z = B * 0.5f + LayerCount * B;
-		const int32 HoleIx = NumPerSide / 2;
-		for (int32 ix = 0; ix < NumPerSide; ++ix)
-		{
-			for (int32 iy = 0; iy < NumPerSide; ++iy)
-			{
-				if (ix == HoleIx && iy == HoleIx)
-				{
-					continue;
-				}
-				FBakeBlockSpec Spec;
-				Spec.Location = FVector(-Half + B * 0.5f + ix * B, -Half + B * 0.5f + iy * B, Z);
-				Spec.ExposedDir = FVector(0.f, 0.f, -1.f);
-				OutSpecs.Add(Spec);
-			}
-		}
-	}
-}
 
 UStudyMineTemplateBakeCommandlet::UStudyMineTemplateBakeCommandlet()
 {
@@ -118,8 +38,10 @@ int32 UStudyMineTemplateBakeCommandlet::Main(const FString& Params)
 	IFileManager::Get().DeleteDirectory(*ContentDirectory, false, true);
 	IFileManager::Get().MakeDirectory(*ContentDirectory, true);
 
-	TArray<FBakeBlockSpec> Specs;
-	BuildCanonicalSpecs(Specs);
+	TArray<AMineGenerator::FBlockSpec> Specs;
+	// 与运行时矿洞共用同一个布局函数，避免克隆一份分块算法后悄悄走样。
+	AMineGenerator::BuildBlockLayout(
+		FVector::ZeroVector, 800.f, 200.f, 2, 2, true, true, Specs, nullptr);
 	UE_LOG(LogTemp, Display, TEXT("[MineBake] 开始烘焙 %d 块矿洞模板 -> %s"), Specs.Num(), *TemplateDir);
 	if (Specs.Num() != 223)
 	{
@@ -153,7 +75,7 @@ int32 UStudyMineTemplateBakeCommandlet::Main(const FString& Params)
 	bool bAllOk = true;
 	for (int32 Index = 0; Index < Specs.Num(); ++Index)
 	{
-		const FBakeBlockSpec& Spec = Specs[Index];
+		const AMineGenerator::FBlockSpec& Spec = Specs[Index];
 		const FTransform Xf(FRotator::ZeroRotator, Spec.Location);
 		ADigVolume* Vol = World->SpawnActorDeferred<ADigVolume>(
 			ADigVolume::StaticClass(), Xf, nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);

@@ -79,6 +79,7 @@
 `AstudyGameInstance` 的 `Rivals` 在进入 M2 时清空，不参与联机逻辑。
 
 详见 [`Docs/M2-Camp联机与主菜单说明.md`](Docs/M2-Camp联机与主菜单说明.md)。
+完整接手说明见 [`Docs/技术交接-M2联机与矿洞.md`](Docs/技术交接-M2联机与矿洞.md)。
 早先的 [`Docs/M2-每日轮转与强制注说明.md`](Docs/M2-每日轮转与强制注说明.md)、
 [`Docs/M2-统一共享世界说明.md`](Docs/M2-统一共享世界说明.md) 记录历史阶段，涉及其它地图/按钮式 HUD 的内容已被本版替换。
 

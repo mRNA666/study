@@ -228,7 +228,8 @@ void UStudyMenuWidget::BuildLayout()
 			16, WarmWhite);
 		Body->SetAutoWrapText(true);
 		Body->SetWrapTextAt(900.f);
-		Body->SetLineHeightPercentage(1.15f);
+		// 保持 Slate 默认的整数行高。这里原先设 1.15 会让字体行高累计成 18.4px 的浮点误差，
+		// 首次打开说明页时 Slate TextLayout 校验失败并触发 ensure（开发版栈回溯实测卡约 0.55 秒）。
 		Scroll->AddChild(Body);
 		TextSize->AddChild(Scroll);
 

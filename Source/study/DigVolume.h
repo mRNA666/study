@@ -50,7 +50,7 @@ public:
 
 	/**
 	 * 服务器通过 ClientM2PrepareMine 只通知“准备下矿的人”开始建本端的每日矿洞网格。
-	 * 版本号对应的那次准备只在本进程生效；未请求下矿、仍留在营地的客户端不会跑 82 块重建。
+	 * 版本号对应的那次准备只在本进程生效；未请求下矿、仍留在营地的客户端不会重建被挖过的网格。
 	 */
 	static void SetClientMineBuildAllowedRevision(int32 Revision);
 	
@@ -224,7 +224,7 @@ protected :
 	UFUNCTION()
 	void OnRep_DigHoles();
 
-	/** 客户端把首次建网格 / 后续挖洞更新排进队，按全局节流每帧最多做一块，避免 82 块同帧卡死。 */
+	/** 客户端把首次动态化 / 后续挖洞更新排进队，按全局节流每帧最多做一块。 */
 	void QueueClientMeshRebuild();
 
 	/** 使用预烘焙的静态基础网格；不计算 SDF。 */

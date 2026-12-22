@@ -845,6 +845,40 @@ void ARouletteTable::OnDialogOption(AstudyCharacter* Character, int32 Index)
 
 // ==================== 转盘 ====================
 
+void ARouletteTable::BeginSpinToNumber(int32 Number, float InDuration, bool bInVisualOnly)
+{
+	ResultNumber = FMath::Clamp(Number, 0, GRoulettePockets - 1);
+	ResultIndex = IndexOfNumber(ResultNumber);
+
+	StartYaw = RotorMesh ? RotorMesh->GetRelativeRotation().Yaw : 0.f;
+	TotalSpin = 360.f * FMath::Max(RotorTurns, 0.f) + FMath::FRandRange(0.f, 360.f);
+	const float RotorFinalYaw = StartYaw + TotalSpin;
+	// 号码盘是固定的（外碗）就以 Actor 为基准；在转子上就以转子终角为基准。
+	const float RefYaw = bNumbersOnBowl ? 0.f : RotorFinalYaw;
+
+	// 先定结果，再让球落在结果那一格的中心，转子转过去配合球。
+	BallLandingYaw = FMath::UnwindDegrees(RefYaw + PocketLocalYaw(ResultIndex));
+	LastLandingLocalYaw = FMath::UnwindDegrees(BallLandingYaw - RefYaw);
+
+	if (BallMesh)
+	{
+		const FVector Cur = BallMesh->GetRelativeLocation();
+		BallStartYaw = FMath::RadiansToDegrees(FMath::Atan2(Cur.Y, Cur.X));
+	}
+	else
+	{
+		BallStartYaw = 0.f;
+	}
+	// 负号 = 逆着盘转；加几整圈保证转得够久。
+	BallSweep = -(360.f * FMath::Max(BallTurns, 0.f)
+		+ FMath::Fmod(BallStartYaw - BallLandingYaw + 1440.f, 360.f));
+
+	bSpinning = true;
+	bVisualOnlySpin = bInVisualOnly;
+	ActiveSpinDuration = FMath::Max(InDuration, 0.1f);
+	SpinTime = 0.f;
+}
+
 void ARouletteTable::StartSpin(AstudyCharacter* Character, int32 Color)
 {
 	UstudyGameInstance* GI = GetRun(this);
@@ -862,77 +896,38 @@ void ARouletteTable::StartSpin(AstudyCharacter* Character, int32 Color)
 	// ① 先把钱扣掉（押注已经离开口袋）
 	GI->Cash -= PendingBet;
 
-	// ② 盘怎么转：**纯视觉，跟结果无关** —— 转几整圈 + 一个随机零头，
-	//    停在哪无所谓，因为结果是由球决定的（③④）。
-	StartYaw = RotorMesh ? RotorMesh->GetRelativeRotation().Yaw : 0.f;
-	TotalSpin = 360.f * FMath::Max(RotorTurns, 0.f) + FMath::FRandRange(0.f, 360.f);
+	// ② 先摇结果，再演动画。
+	const int32 ChosenNumber = DebugForceNumber >= 0
+		? FMath::Clamp(DebugForceNumber, 0, GRoulettePockets - 1)
+		: FMath::RandRange(0, GRoulettePockets - 1);
+	BeginSpinToNumber(ChosenNumber, SpinDuration, false);
 
-	const float RotorFinalYaw = StartYaw + TotalSpin;
-
-	// 号码盘是固定的（外碗）就以 Actor 为基准；在转子上就以转子终角为基准
-	const float RefYaw = bNumbersOnBowl ? 0.f : RotorFinalYaw;
-
-	// ③ 球落在哪 —— 这就是结果本身
-	//    只有校准模式（DebugForceNumber >= 0）才反过来：先把球瞄准指定号码
-	if (DebugForceNumber >= 0)
-	{
-		const int32 iForce = IndexOfNumber(DebugForceNumber);
-		BallLandingYaw = FMath::UnwindDegrees(RefYaw + PocketLocalYaw(iForce));
-	}
-	else
-	{
-		BallLandingYaw = FMath::FRandRange(0.f, 360.f);
-	}
-
-	// ④ 由"球压在哪"反推是第几格 —— 球落在哪一格，那一格就是结果。
-	//    再也不会出现"瞄准了却停偏"这种事：判定就是照着球算的。
-	ResultIndex = IndexFromLocalYaw(FMath::UnwindDegrees(BallLandingYaw - RefYaw));
-	ResultNumber = NumberAtPocketIndex(ResultIndex);
-
-	// ★ 吸附到这一格的**正中心**：球永远停在某色块正中，不会跨在两格的分界线上。
-	//   球直径 4cm、一格弧长可能只有 5cm，不吸附就会"视觉压左、判定取右"。
-	if (bSnapBallToPocketCenter)
-	{
-		BallLandingYaw = FMath::UnwindDegrees(RefYaw + PocketLocalYaw(ResultIndex));
-	}
-
-	const int32 PocketColor = PocketColorOf(ResultNumber);
-
-	// 校准用的"实测角度"：球落在转子本地坐标的哪个角度。它和 PocketZeroYaw 无关，
-	// 所以拿两次这样的样本就能解出"偏移 + 方向"两个未知数。
-	LastLandingLocalYaw = FMath::UnwindDegrees(BallLandingYaw - RefYaw);
-
-	// ⑤ 球的运动：从它现在待的位置起飞，逆着盘转几圈，最后停在 BallLandingYaw
-	if (BallMesh)
-	{
-		const FVector Cur = BallMesh->GetRelativeLocation();
-		BallStartYaw = FMath::RadiansToDegrees(FMath::Atan2(Cur.Y, Cur.X));
-	}
-	else
-	{
-		BallStartYaw = 0.f;
-	}
-
-	// 负号 = 逆着盘转（真轮盘就是反向的）；＋几整圈保证"转得够久"
-	BallSweep = -(360.f * FMath::Max(BallTurns, 0.f)
-		+ FMath::Fmod(BallStartYaw - BallLandingYaw + 1440.f, 360.f));
-
-	// ⑥ 记下这一注，等停稳再结算（视觉和到账同一刻）
-	//    注意：输赢**不在这里算** —— 要等球真的停下来，读它压着什么颜色（见 FinishSpin）
+	// ③ 记下这一注，等停稳再结算（视觉和到账同一刻）
 	PendingColor = Color;
 	PendingPayout = 0;
-
-	bSpinning = true;
-	SpinTime = 0.f;
 	SpinningChar = Character;
 
 	UGameplayStatics::PlaySound2D(this, StudySounds::Click(), 0.8f);
 
 	UE_LOG(LogTemp, Log,
 		TEXT("[Roulette] 押 %s %d 币 → 第 %d 格 = 号码 %d（%s），%s（球落在 %.0f°，转子总转 %.0f°）"),
-		*ColorName(PendingColor), PendingBet, ResultIndex, ResultNumber, *ColorName(PocketColor),
+		*ColorName(PendingColor), PendingBet, ResultIndex, ResultNumber, *ColorName(PocketColorOf(ResultNumber)),
 		PendingPayout > 0 ? TEXT("中") : TEXT("没中"),
 		BallLandingYaw, TotalSpin);
+}
+
+void ARouletteTable::PlayM2ResultSpin(int32 InResultNumber)
+{
+	// M2 的结果由服务器权威生成。本端只复现同一落点，不碰 GI 或现金。
+	PendingBet = 0;
+	PendingColor = -1;
+	PendingPayout = 0;
+	SpinningChar = nullptr;
+	Stage = EStage::Idle;
+
+	BeginSpinToNumber(InResultNumber, SpinDuration, true);
+	UGameplayStatics::PlaySound2D(this, StudySounds::Click(), 0.8f);
+	UE_LOG(LogTemp, Log, TEXT("[Roulette][M2] 本端表现转动：结果=%d号，时长=%.1fs"), ResultNumber, ActiveSpinDuration);
 }
 
 void ARouletteTable::UpdateSpinVisual(float Ease)
@@ -970,14 +965,24 @@ void ARouletteTable::Tick(float DeltaSeconds)
 
 	SpinTime += DeltaSeconds;
 
-	const float T = FMath::Clamp(SpinTime / FMath::Max(SpinDuration, 0.1f), 0.f, 1.f);
+	const float T = FMath::Clamp(SpinTime / FMath::Max(ActiveSpinDuration, 0.1f), 0.f, 1.f);
 	const float Ease = 1.f - FMath::Pow(1.f - T, 3.f);		// 先快后慢
 
 	UpdateSpinVisual(Ease);
 
 	if (T >= 1.f)
 	{
-		FinishSpin();
+		if (bVisualOnlySpin)
+		{
+			// M2：服务器已经结算，本地动画结束只收尾，不重复走单机 GI 结算。
+			bSpinning = false;
+			bVisualOnlySpin = false;
+			ActiveSpinDuration = SpinDuration;
+		}
+		else
+		{
+			FinishSpin();
+		}
 	}
 }
 

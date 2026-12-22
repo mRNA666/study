@@ -22,6 +22,7 @@
 #include "DigVolume.h"
 #include "DropItem.h"
 #include "Merchant.h"
+#include "RouletteTable.h"
 
 namespace
 {
@@ -442,6 +443,65 @@ void AstudyPlayerController::ClientM2Message_Implementation(const FString& Title
 	ShowM2Message(Title, Body);
 }
 
+void AstudyPlayerController::ClientM2RouletteSpin_Implementation(int32 BetAmount, EStudyRouletteColor BetColor,
+	int32 ResultNumber, int32 Payout, int32 CashAfter, int32 BetsToday, bool bShowResult)
+{
+	if (!IsLocalController() || !GetWorld())
+	{
+		return;
+	}
+
+	ARouletteTable* Table = nullptr;
+	for (TActorIterator<ARouletteTable> It(GetWorld()); It; ++It)
+	{
+		Table = *It;
+		break;
+	}
+
+	const float Duration = Table ? FMath::Max(Table->SpinDuration, 0.f) : 0.f;
+	if (Table && Duration > 0.f)
+	{
+		// 服务器已经把结果定死；这里只让本地同一张盘面按同一号码演完转动。
+		Table->PlayM2ResultSpin(ResultNumber);
+	}
+
+	if (!bShowResult)
+	{
+		if (Duration > 0.f)
+		{
+			bM2RouletteSpinning = true;
+			FTimerDelegate Clear = FTimerDelegate::CreateWeakLambda(this, [this]()
+			{
+				bM2RouletteSpinning = false;
+			});
+			GetWorldTimerManager().SetTimer(M2RouletteResultTimer, Clear, Duration, false);
+		}
+		return;
+	}
+
+	const EStudyRouletteColor ResultColor = StudyRouletteColorOf(ResultNumber);
+	const FString Body = FString::Printf(
+		TEXT("押%s %d 币 → 开 %d 号%s，%s %d 币。\n手头现金 %d 币；今日已下注 %d/%d 注。"),
+		StudyRouletteColorName(BetColor), BetAmount, ResultNumber, StudyRouletteColorName(ResultColor),
+		Payout > 0 ? TEXT("命中返还") : TEXT("未中，返还"), Payout, CashAfter,
+		BetsToday, AstudyGameState::RouletteMaxBetsPerDay);
+
+	if (Duration <= 0.f)
+	{
+		bM2RouletteSpinning = false;
+		ShowM2Message(TEXT("轮盘结果"), Body);
+		return;
+	}
+
+	bM2RouletteSpinning = true;
+	FTimerDelegate ShowResult = FTimerDelegate::CreateWeakLambda(this, [this, Body]()
+	{
+		bM2RouletteSpinning = false;
+		ShowM2Message(TEXT("轮盘结果"), Body);
+	});
+	GetWorldTimerManager().SetTimer(M2RouletteResultTimer, ShowResult, Duration, false);
+}
+
 bool AstudyPlayerController::BeginM2MerchantInteraction(AMerchant* Merchant, AstudyCharacter* InCharacter)
 {
 	if (!Merchant || !InCharacter)
@@ -453,6 +513,11 @@ bool AstudyPlayerController::BeginM2MerchantInteraction(AMerchant* Merchant, Ast
 	if (!PS || !GS)
 	{
 		return false;
+	}
+	if (Merchant->Kind == EMerchantKind::Roulette && bM2RouletteSpinning)
+	{
+		ShowM2Message(Merchant->DisplayName, TEXT("轮子还在转。\n\n等它停稳再说。"));
+		return true;
 	}
 	const bool bWaitingLobby = GS->GetPhase() == EGamePhase::WaitingToStart;
 	if (GS->GetPhase() != EGamePhase::InProgress && !(bWaitingLobby && Merchant->Kind == EMerchantKind::Bed))

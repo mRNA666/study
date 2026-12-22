@@ -97,6 +97,14 @@ public:
 	void ClientM2Message(const FString& Title, const FString& Body);
 
 	/**
+	 * M2 轮盘结果已由服务器定下。所有客户端播同一落点的转动表现；
+	 * 只有下注者（bShowResult=true）在转盘停稳后收到结算文字。
+	 */
+	UFUNCTION(Client, Reliable)
+	void ClientM2RouletteSpin(int32 BetAmount, EStudyRouletteColor BetColor, int32 ResultNumber,
+		int32 Payout, int32 CashAfter, int32 BetsToday, bool bShowResult);
+
+	/**
 	 * 服务器命令拥有者客户端把自己的 Pawn 瞬移到目标区域（长距离同图传送）。
 	 * 仅靠 CharacterMovement 的普通位置纠偏在跨区域大跳时会被客户端以
 	 * “base 未解析”为由忽略，所以由服务器显式发一条 Reliable Client RPC 让本地 Pawn TeleportTo。
@@ -290,6 +298,8 @@ protected:
 	TWeakObjectPtr<AMerchant> M2DialogMerchant;
 	EStudyM2DialogPage M2DialogPage = EStudyM2DialogPage::None;
 	int32 M2DialogPendingStake = 0;
+	FTimerHandle M2RouletteResultTimer;
+	bool bM2RouletteSpinning = false;
 
 	// ---------------- M2 每日共享矿洞：客户端就绪握手 ----------------
 	/** 本端最近一次看到的矿洞实例版本；版本变化时重新等待本端全部矿块就绪。 */
