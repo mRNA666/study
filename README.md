@@ -83,25 +83,6 @@
 早先的 [`Docs/M2-每日轮转与强制注说明.md`](Docs/M2-每日轮转与强制注说明.md)、
 [`Docs/M2-统一共享世界说明.md`](Docs/M2-统一共享世界说明.md) 记录历史阶段，涉及其它地图/按钮式 HUD 的内容已被本版替换。
 
-自动复现验证（都隐藏窗口，不弹黑窗）：
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-state-smoke.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-world-smoke.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-dig-smoke.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-daily-smoke.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-merchant-smoke.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-mine-daily-smoke.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-lobby-smoke.ps1
-```
-
-**编辑器本地试玩**：点 **Play** 默认只起 1 个 Standalone 玩家并显示主菜单；
-`开始游戏 → 多人游戏 → 创建房间（主机）` 后才进入 M2 联机营地。
-不要再把编辑器的 Play 设置为 Listen Server + 4 Clients：那会在同一个编辑器进程里渲染 4 个 PIE 客户端，
-不仅绕过“创建房间”流程，还会因为同机四份渲染负载而严重掉帧。其他真人应从各自客户端的主菜单加入主机地址。
-
-
-
 ---
 
 ## 已知限制（都是刻意的）
