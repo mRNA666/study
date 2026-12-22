@@ -1,4 +1,4 @@
-﻿// Fill out your copyright notice in the Description page of Project Settings.
+// Fill out your copyright notice in the Description page of Project Settings.
 
 #pragma once
 
@@ -32,7 +32,9 @@ public:	AUnloadZone();
 
 	/**
 	 * true  = 矿洞里的"暂存点"：只存进 GameInstance，等回到营地才一次性结算。
-	 * false = 营地里的卸货区：直接计入 GameState 的金重。
+	 * false = 营地里的卸货区：直接计入个人金重。
+	 * M2 联机中卸货区位于共享矿洞入口，Owned Client 触发 RequestUnload；
+	 * 服务器在矿洞内把它记入 StashedGoldGrams，回到营地时再并入 GoldGrams。
 	 */
 	UPROPERTY(EditAnywhere, Category = "Unload")
 	bool bStashOnly = false;

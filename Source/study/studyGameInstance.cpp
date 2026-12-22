@@ -25,6 +25,9 @@ void UstudyGameInstance::ResetRun()
 	// 重开一局 → 开场主菜单重新弹一次
 	bMainMenuDone = false;
 	bMultiplayerMode = false;
+	bWaitingForHostJoin = false;
+	bJoinFailedFallback = false;
+	LastJoinError.Reset();
 
 	// 掺假 / 播报相关状态
 	FenceFavor = 60;

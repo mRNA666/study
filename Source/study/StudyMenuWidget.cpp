@@ -173,9 +173,6 @@ void UStudyMenuWidget::BuildLayout()
 	ModePage = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	PlaceCenter(Canvas, ModePage);
 	MenuUIRow(ModePage, MenuUIText(WidgetTree, TEXT("开始游戏"), 56, Gold, true), 0.f);
-	MenuUIRow(ModePage, MenuUIText(WidgetTree,
-		TEXT("单人游戏：和铁头、独眼、疤脸三个对手竞争，第 12 天结算资产。\n")
-		TEXT("多人游戏：四名真人联机，不启用任何 AI 对手。"), 18, Dim), 12.f);
 	{
 		USpacer* Gap = WidgetTree->ConstructWidget<USpacer>(USpacer::StaticClass());
 		Gap->SetSize(FVector2D(0.f, 24.f));
@@ -183,28 +180,13 @@ void UStudyMenuWidget::BuildLayout()
 	}
 	{
 		UButton* Btn = nullptr;
-		USizeBox* Box = MakeButtonWithBox(WidgetTree, TEXT("单人游戏"), 360.f, 66.f, Btn);
-		if (UTextBlock* Label = Btn ? Cast<UTextBlock>(Btn->GetChildAt(0)) : nullptr)
-		{
-			Label->SetText(FText::FromString(TEXT("单人游戏 · 三个 AI 对手")));
-		}
-		MenuUIRow(ModePage, Box);
+		MenuUIRow(ModePage, MakeButton(WidgetTree, TEXT("单人游戏"), 360.f, 66.f, Btn));
 		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnSinglePlayerClicked); }
 	}
 	{
 		UButton* Btn = nullptr;
-		USizeBox* Box = MakeButtonWithBox(WidgetTree, TEXT("多人游戏"), 360.f, 66.f, Btn);
-		if (UTextBlock* Label = Btn ? Cast<UTextBlock>(Btn->GetChildAt(0)) : nullptr)
-		{
-			Label->SetText(FText::FromString(TEXT("多人游戏 · 四名真人，无 AI")));
-		}
-		MenuUIRow(ModePage, Box);
+		MenuUIRow(ModePage, MakeButton(WidgetTree, TEXT("多人游戏"), 360.f, 66.f, Btn));
 		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnMultiplayerClicked); }
-	}
-	{
-		UButton* Btn = nullptr;
-		MenuUIRow(ModePage, MakeButton(WidgetTree, TEXT("返回"), 240.f, 54.f, Btn, 22), 18.f);
-		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnBackClicked); }
 	}
 
 	// ---------------- 游戏说明 ----------------
@@ -238,7 +220,7 @@ void UStudyMenuWidget::BuildLayout()
 			TEXT("【多人游戏】\n")
 			TEXT("四名真人由房主创建房间、其他人输入主机地址加入。多人直接使用同一张 Camp 与共享矿洞，不启用任何 AI 对手，所有状态以服务器为准。\n")
 			TEXT("· 走到原营地 NPC 前按 E 交互：矿长买开采权下矿、床准备/取消准备、黄金黑商按当前行情整批卖金、正规买家双数日按 1,000 币/g 收金、黑社会借还钱、轮盘输入金额后选颜色。\n")
-			TEXT("· 回营地后走进红框卸货区会自动卸货。每天至少下注 1 注才能准备；20:00 还在矿洞会被收晚归费并自动入库，黑市收摊。\n")
+			TEXT("· 矿洞入口的红框是卸货区：走进去把石头和含金暂存，回到营地时自动并入库存黄金；直接从矿洞回营地也会自动收取随身金。每天至少下注 1 注才能准备；20:00 还在矿洞会被收晚归费并自动入库，黑市收摊。\n")
 			TEXT("· 多人版目前暂未开放工艺品、听泉鉴宝鉴定、黑市掺黄铜和部分卖金；四人全部准备后进入下一天，第 12 天只锁定对局，等待后续终局规则。\n\n")
 			TEXT("【操作】\n")
 			TEXT("WASD 移动 · 空格跳跃 · 鼠标左键挖矿 · E 交互/拾取 · B 工艺品背包 · Tab 资产排行 · T 头灯 · Esc 设置菜单。\n")
@@ -297,11 +279,16 @@ void UStudyMenuWidget::BuildLayout()
 		{
 			S->SetVerticalAlignment(VAlign_Center);
 		}
+		JoinButton = Btn;
 		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnJoinClicked); }
 		MenuUIRow(MultiplayerPage, Row, 8.f);
 	}
+	JoinStatusText = MenuUIText(WidgetTree, TEXT(""), 16, Dim);
+	JoinStatusText->SetAutoWrapText(true);
+	JoinStatusText->SetVisibility(ESlateVisibility::Collapsed);
+	MenuUIRow(MultiplayerPage, JoinStatusText, 2.f);
 	MenuUIRow(MultiplayerPage, MenuUIText(WidgetTree,
-		TEXT("默认端口 7777。主机需要等客户端连接后再开始；当前联机版仍在继续迁移单人里的完整市场内容。"), 15, Dim), 4.f);
+		TEXT("默认端口 7777。主机创建房间后请保持运行；四人到齐并在床边全部准备后才会开始计时。"), 15, Dim), 4.f);
 	{
 		UButton* Btn = nullptr;
 		MenuUIRow(MultiplayerPage, MakeButton(WidgetTree, TEXT("返回"), 240.f, 52.f, Btn, 22), 14.f);
@@ -374,15 +361,10 @@ void UStudyMenuWidget::BuildLayout()
 	}
 	{
 		UButton* Btn = nullptr;
-		USizeBox* Box = MakeButton(WidgetTree, TEXT("继续游戏"), 340.f, 62.f, Btn);
+		USizeBox* Box = MakeButton(WidgetTree, TEXT("返回"), 340.f, 62.f, Btn);
 		SettingsBackText = Btn ? Cast<UTextBlock>(Btn->GetChildAt(0)) : nullptr;
 		MenuUIRow(PausePage, Box);
 		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnResumeClicked); }
-	}
-	{
-		UButton* Btn = nullptr;
-		MenuUIRow(PausePage, MakeButton(WidgetTree, TEXT("退出游戏"), 340.f, 62.f, Btn));
-		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnQuitClicked); }
 	}
 
 	MainPage->SetVisibility(ESlateVisibility::Collapsed);
@@ -439,6 +421,7 @@ FReply UStudyMenuWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKey
 
 void UStudyMenuWidget::ShowMainMenu()
 {
+	static bool bJoinFailSmokeAttempted = false;
 	bSettingsFromMain = false;
 	ShowPage(EStudyMenuPage::Main);
 
@@ -459,7 +442,46 @@ void UStudyMenuWidget::ShowMainMenu()
 		ShowPage(EStudyMenuPage::ModeSelect);
 		ShowPage(EStudyMenuPage::Multiplayer);
 		StartHost();
+		return;
 	}
+
+	// 开发冒烟：-M2MenuJoinFailSmoke 自动向本机不可用端口发一次真实 ClientTravel，
+	// 验证连接失败会回到多人页显示错误，而不是正常落入单人玩法。
+	if (FParse::Param(FCommandLine::Get(), TEXT("M2MenuJoinFailSmoke")) && !bJoinFailSmokeAttempted)
+	{
+		bJoinFailSmokeAttempted = true;
+		if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>())
+		{
+			GI->M2JoinAddress = TEXT("127.0.0.1:1");
+		}
+		ShowPage(EStudyMenuPage::Multiplayer);
+		UE_LOG(LogTemp, Log, TEXT("[MenuSmoke] 自动走：加入不可用主机 127.0.0.1:1，验证失败提示"));
+		StartJoin();
+		return;
+	}
+
+	// 开发端到端：-M2MenuJoinSmoke -M2JoinAddress=127.0.0.1:7777 自动走真实“加入房间”。
+	if (FParse::Param(FCommandLine::Get(), TEXT("M2MenuJoinSmoke")) && !bJoinFailSmokeAttempted)
+	{
+		bJoinFailSmokeAttempted = true;
+		FString SmokeAddress;
+		if (!FParse::Value(FCommandLine::Get(), TEXT("M2JoinAddress="), SmokeAddress))
+		{
+			SmokeAddress = TEXT("127.0.0.1:7777");
+		}
+		if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>())
+		{
+			GI->M2JoinAddress = SmokeAddress;
+		}
+		ShowPage(EStudyMenuPage::Multiplayer);
+		UE_LOG(LogTemp, Log, TEXT("[MenuSmoke] 自动走：加入可用主机 %s"), *SmokeAddress);
+		StartJoin();
+	}
+}
+
+void UStudyMenuWidget::ShowJoinFailedPage()
+{
+	ShowPage(EStudyMenuPage::Multiplayer);
 }
 
 void UStudyMenuWidget::ShowPauseMenu()
@@ -515,6 +537,20 @@ void UStudyMenuWidget::ShowPage(EStudyMenuPage Page)
 		if (Page == EStudyMenuPage::Multiplayer && JoinAddressBox)
 		{
 			JoinAddressBox->SetText(FText::FromString(GI->M2JoinAddress));
+			const bool bConnecting = GI->bWaitingForHostJoin;
+			if (JoinStatusText)
+			{
+				FString Status = bConnecting ? TEXT("正在连接主机，请稍候……") : GI->LastJoinError;
+				JoinStatusText->SetText(FText::FromString(Status));
+				JoinStatusText->SetColorAndOpacity(FSlateColor(bConnecting
+					? FLinearColor(0.95f, 0.78f, 0.28f, 1.f)
+					: FLinearColor(1.f, 0.42f, 0.35f, 1.f)));
+				JoinStatusText->SetVisibility(Status.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+			}
+			if (JoinButton)
+			{
+				JoinButton->SetIsEnabled(!bConnecting);
+			}
 		}
 	}
 
@@ -602,7 +638,7 @@ void UStudyMenuWidget::UpdateLabels()
 	}
 	if (SettingsBackText && CurrentPage == EStudyMenuPage::Settings)
 	{
-		SettingsBackText->SetText(FText::FromString(bSettingsFromMain ? TEXT("返回主菜单") : TEXT("继续游戏")));
+		SettingsBackText->SetText(FText::FromString(TEXT("返回")));
 	}
 }
 
@@ -658,6 +694,9 @@ void UStudyMenuWidget::OnSinglePlayerClicked()
 	{
 		GI->bMainMenuDone = true;
 		GI->bMultiplayerMode = false;
+		GI->bWaitingForHostJoin = false;
+		GI->bJoinFailedFallback = false;
+		GI->LastJoinError.Reset();
 	}
 	UE_LOG(LogTemp, Log, TEXT("[Menu] 选择：单人游戏（三个 AI 对手）"));
 	CloseMenu();
@@ -706,6 +745,9 @@ void UStudyMenuWidget::StartHost()
 	{
 		GI->bMainMenuDone = true;
 		GI->bMultiplayerMode = true;
+		GI->bWaitingForHostJoin = false;
+		GI->bJoinFailedFallback = false;
+		GI->LastJoinError.Reset();
 	}
 	UE_LOG(LogTemp, Log, TEXT("[Menu] 创建多人房间：ServerTravel Camp Listen，GameMode=studyMultiplayerGameMode"));
 	CloseMenu();
@@ -727,12 +769,18 @@ void UStudyMenuWidget::StartJoin()
 	}
 	if (GI)
 	{
-		GI->bMainMenuDone = true;
+		// 加入成功之前不把主菜单标记为已完成；ClientTravel 失败回落到默认图时，
+		// 由单人 GameMode/ABagHUD 根据 bWaitingForHostJoin 显示失败页而不是正常单人开局。
+		GI->bMainMenuDone = false;
 		GI->bMultiplayerMode = true;
 		GI->M2JoinAddress = Address;
+		GI->bWaitingForHostJoin = true;
+		GI->bJoinFailedFallback = false;
+		GI->LastJoinError.Reset();
 	}
 	UE_LOG(LogTemp, Log, TEXT("[Menu] 加入多人房间：%s"), *Address);
-	CloseMenu();
+	// 保留多人页显示“正在连接”；连接成功会换到 M2 世界并自动收起菜单，失败则保留重试提示。
+	ShowPage(EStudyMenuPage::Multiplayer);
 	PC->ClientTravel(Address, TRAVEL_Absolute);
 }
 

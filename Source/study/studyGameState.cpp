@@ -47,7 +47,9 @@ void AstudyGameState::ResetForMatch()
 	NoticeText.Reset();
 	NoticeTimeLeft = 0.f;
 
-	SetPhase(EGamePhase::InProgress);
+	// 创建房间/进入地图只建立一个“等待开始”的房间：时钟和玩法都不启动。
+	// 四名真人全部准备好后，由 GameMode::StartMatchFromWaitingRoom 再重置并发牌。
+	SetPhase(EGamePhase::WaitingToStart);
 
 	UE_LOG(LogTemp, Log, TEXT("[M2] GameState ResetForMatch：阶段=%s 第 %d 天 %02d:%02d 准备人数=%d/%d | 黑市日价=%.3f 乘数=1 严格度=0"),
 		PhaseName(Phase), DayIndex,
@@ -322,6 +324,8 @@ void AstudyGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
 	DOREPLIFETIME(AstudyGameState, DayIndex);
 	DOREPLIFETIME(AstudyGameState, ClockMinutes);
 	DOREPLIFETIME(AstudyGameState, ReadyPlayerCount);
+	DOREPLIFETIME(AstudyGameState, M2MineExpectedVolumes);
+	DOREPLIFETIME(AstudyGameState, M2MineRevision);
 
 	DOREPLIFETIME(AstudyGameState, BlackMarketDailyRate);
 	DOREPLIFETIME(AstudyGameState, BlackMarketMultiplier);

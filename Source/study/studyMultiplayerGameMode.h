@@ -8,6 +8,7 @@
 class AstudyGameState;
 class AstudyMultiplayerPlayerState;
 class ADropItem;
+class AMineGenerator;
 
 /**
  * M2 联机 GameMode（服务器唯一的规则裁判）。
@@ -91,6 +92,12 @@ private:
 	/** 只有服务器调用：确认 4 人全准备后换天，并清每人的当日状态。 */
 	bool TryAdvanceDay();
 
+	/** 准备大厅：4 名真人全部准备后，重置为第 1 天 08:00 并正式开始计时。 */
+	void StartMatchFromWaitingRoom();
+
+	/** 仅旧冒烟的兼容入口：命令行带旧 M2 冒烟标志时，四人到齐后自动过大厅直接开局。 */
+	void AutoStartWaitingRoomForLegacySmoke();
+
 	/** 四名玩家到齐且都有 0-3 的唯一座位号时返回 true。 */
 	bool HasFourValidPlayers() const;
 
@@ -102,6 +109,25 @@ private:
 
 	/** 只有服务器调用：推进所有在矿洞里的玩家的独立倒计时并处理超时/20:00 回营地。 */
 	void TickMiningSessions(float DeltaSeconds);
+
+	/**
+	 * 每日共享矿洞（当前只实现一种矿洞，类型由后续版本接入）：
+	 * - 当天第一次有人获准下矿时才生成，营地启动时不再预生成；
+	 * - 同一天所有人进的是同一座矿洞，挖洞/掉落共享；
+	 * - 换日时清理旧矿洞，下一天首次进入再重新生成。
+	 */
+	AMineGenerator* EnsureSharedMineForToday();
+	void TickPendingMineEntries();
+	bool CompleteMineEntry(APlayerController* Requester);
+	bool RemovePendingMineEntry(APlayerController* Requester);
+	void ResetSharedMineForNewDay();
+
+	/** 已通过下矿校验、正在等待矿洞生成 / 本端矿块网格就绪的请求。 */
+	TArray<TWeakObjectPtr<APlayerController>> PendingMineEntries;
+
+	/** 服务器当前这一天的共享矿洞生成器；换日清理后置空，下次有人下矿再创建。 */
+	UPROPERTY(Transient)
+	TObjectPtr<AMineGenerator> SharedMineGenerator;
 
 	/** 从地图标记里找某座位、某区域的传送目标（没找到时给安全兜底）。 */
 	FTransform FindM2SpawnTransform(EStudyPlayerZone Zone, int32 Slot) const;
@@ -189,6 +215,7 @@ private:
 	void SendM2DailySmokeBet(AstudyMultiplayerPlayerState* Target, int32 BetAmount, EStudyRouletteColor Color);
 	void SendM2DailySmokeReady(AstudyMultiplayerPlayerState* Target, bool bWantsReady);
 	void RunM2DailySmokeInitialScenario();
+	void ContinueM2DailySmokeAfterSlot1Entry();
 	bool CheckM2DailySmokeDay2State() const;
 	bool AllDailySmokeAcksReceived(int32 Phase) const
 	{
@@ -218,4 +245,21 @@ private:
 	double M2MerchantSmokeDeadline = 0.0;
 	int32 M2MerchantSmokeCashAfterSell = 0;
 	int32 M2MerchantSmokeQuotaBefore = 0;
+
+	// ---------------- 仅 -M2MineDailySmoke：每日共享矿洞的按需生成 / 换日重置 ----------------
+	void TickM2MineDailySmoke(double Now);
+	bool bM2MineDailySmokeStarted = false;
+	int32 M2MineDailySmokeStep = 0;
+	double M2MineDailySmokeDeadline = 0.0;
+	double M2MineDailySmokeSatisfiedAt = -1.0;
+	int32 M2MineDailySmokeFirstRevision = 0;
+	TWeakObjectPtr<AMineGenerator> M2MineDailySmokeFirstGenerator;
+
+	// ---------------- 仅 -M2LobbySmoke：创建房间后冻结时钟，四人全部准备才正式开始 ----------------
+	void TickM2LobbySmoke(double Now);
+	bool bM2LobbySmokeStarted = false;
+	int32 M2LobbySmokeStep = 0;
+	double M2LobbySmokeDeadline = 0.0;
+	double M2LobbySmokeClockStartTime = 0.0;
+	float M2LobbySmokeClockBefore = 0.f;
 };

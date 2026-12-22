@@ -81,6 +81,25 @@ void AstudyGameMode::BeginPlay()
 		return;
 	}
 
+	// 从多人游戏页点“加入房间”后 ClientTravel 失败，引擎会回到默认 Camp + 单人 GameMode。
+	// 这不是玩家想要的开局：保留主菜单并展示连接失败原因，不运行单人 AI/昼夜经济。
+	if (GI->bWaitingForHostJoin)
+	{
+		GI->bWaitingForHostJoin = false;
+		GI->bJoinFailedFallback = true;
+		GI->LastJoinError = FString::Printf(
+			TEXT("连接失败：无法加入 %s。请确认主机已经创建房间并保持运行、地址和端口正确，然后再试一次。"),
+			*GI->M2JoinAddress);
+		GI->bMainMenuDone = false;
+		GI->bMultiplayerMode = true;
+		GS->SetPhase(EGamePhase::WaitingToStart);
+		UE_LOG(LogTemp, Warning, TEXT("[Menu] 加入房间失败：%s；停留在多人游戏页等待重试，不启动单人玩法"), *GI->M2JoinAddress);
+		return;
+	}
+
+	GI->bJoinFailedFallback = false;
+	GI->LastJoinError.Reset();
+
 	// 第一次进入（或按 R 重开之后 bRunStarted 被清掉）：重置整局
 	if (!GI->bRunStarted)
 	{
@@ -357,6 +376,11 @@ void AstudyGameMode::Tick(float DeltaSeconds)
 
 	AstudyGameState* GS = GetStudyGameState();
 	UstudyGameInstance* GI = Cast<UstudyGameInstance>(UGameplayStatics::GetGameInstance(this));
+
+	if (GI && GI->bJoinFailedFallback)
+	{
+		return;
+	}
 
 	// 提示的倒计时：不管什么阶段都要走（结算面板上也可能要显示）
 	if (GS)

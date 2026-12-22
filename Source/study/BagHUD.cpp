@@ -44,6 +44,10 @@ void ABagHUD::BeginPlay()
 			GI->Rivals.Reset();
 			GI->bMainMenuDone = true;
 			GI->bMultiplayerMode = true;
+			// 真正连上了 M2 主机：结束“正在加入”状态，先前失败提示作废。
+			GI->bWaitingForHostJoin = false;
+			GI->bJoinFailedFallback = false;
+			GI->LastJoinError.Reset();
 		}
 	}
 
@@ -127,6 +131,10 @@ void ABagHUD::ShowMainMenuIfNeeded()
 	}
 
 	MenuWidget->ShowMainMenu();
+	if (GI && GI->bJoinFailedFallback)
+	{
+		MenuWidget->ShowJoinFailedPage();
+	}
 }
 
 void ABagHUD::TogglePauseMenu()

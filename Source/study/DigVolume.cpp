@@ -3,6 +3,10 @@
 
 #include "DigVolume.h"
 #include "Components/DynamicMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Components/SceneComponent.h"
+#include "Engine/StaticMesh.h"
+#include "PhysicsEngine/BodySetup.h"
 #include "DynamicMesh/DynamicMesh3.h"
 #include "DynamicMesh/MeshNormals.h"
 #include "Generators/MarchingCubes.h"
@@ -16,6 +20,7 @@
 #include "StudySounds.h"
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
+#include "studyGameState.h"
 
 DEFINE_LOG_CATEGORY(LogDig);
 
@@ -29,15 +34,42 @@ namespace
 	{
 		return (4.0 / 3.0) * kPi * R * R * R;
 	}
+
+	/**
+	 * 客户端建网格的全局节流时间。
+	 * 一个 2m 矿块的 MarchingCubes + 物理烘焙约 30~40ms；82 块如果在同一帧重建，
+	 * 进营地时就会卡住约 5 秒。这里让所有 ADigVolume 共享一个节拍，每 30ms 最多建一块。
+	 */
+	double GNextClientDigMeshBuildTime = 0.0;
+	constexpr double GClientDigMeshBuildSpacing = 0.03;
+	int32 GClientDigInitialBuildsDone = 0;
+	double GClientDigInitialBuildsStart = 0.0;
+
+	/** 本进程当前允许建矿洞网格的版本；0 = 没有玩家在本端请求下矿。 */
+	int32 GClientMineBuildAllowedRevision = 0;
+}
+
+void ADigVolume::SetClientMineBuildAllowedRevision(int32 Revision)
+{
+	GClientMineBuildAllowedRevision = Revision;
 }
 
 ADigVolume::ADigVolume()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = false;
 	// M2：矿块只在服务器生成，洞的数组和几何参数复制给客户端，客户端本地重建显示网格。
 	bReplicates = true;
-	MeshComp = CreateDefaultSubobject<UDynamicMeshComponent>(TEXT("MeshComp"));
-	SetRootComponent(MeshComp);
+	// 82 块矿的初始一次复制之后几乎不变；只有 CarveAt 才 ForceNetUpdate。
+	// 默认 100Hz 对 82 个 Actor 每帧做属性比较，是四人在线时服务器的额外负载。
+	SetNetUpdateFrequency(2.f);
+	SetMinNetUpdateFrequency(0.5f);
+	SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
+	SetRootComponent(SceneRoot);
+	BakedMeshComp = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("BakedMeshComp"));
+	BakedMeshComp->SetupAttachment(SceneRoot);
+	BakedMeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	BakedMeshComp->SetVisibility(false);
 
 	// 默认掉落物指向蓝图子类 BP_DropItem（它是 ADropItem 的子类，模型和外观都在蓝图里配）。
 	// 用 FClassFinder 而不是 StaticClass()：外观是内容，不该写死在 C++ 里。
@@ -62,6 +94,8 @@ void ADigVolume::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifeti
 	DOREPLIFETIME(ADigVolume, NoiseDirection);
 	DOREPLIFETIME(ADigVolume, DepletedSizeCm);
 	DOREPLIFETIME(ADigVolume, DigHoles);
+	DOREPLIFETIME(ADigVolume, BaselineMesh);
+	DOREPLIFETIME(ADigVolume, GeneratorOrigin);
 }
 
 void ADigVolume::PostNetInit()
@@ -70,8 +104,20 @@ void ADigVolume::PostNetInit()
 
 	if (!HasAuthority())
 	{
-		// 网络生成的 Actor 首次进入客户端后，用已复制的参数 + 洞列表建一次初始网格。
-		OnRep_DigHoles();
+		if (BaselineMesh)
+		{
+			// 先显示预烘焙的静态矿块；只有已经带洞的块才需要动态重建。
+			ApplyBakedBaseline();
+			if (DigHoles.Num() > 0)
+			{
+				QueueClientMeshRebuild();
+			}
+		}
+		else
+		{
+			// 没有模板资产的旧路径：按当前逻辑排队重建。
+			QueueClientMeshRebuild();
+		}
 	}
 }
 
@@ -83,16 +129,195 @@ void ADigVolume::OnRep_DigHoles()
 	}
 
 	bDepleted = false;
+	if (BaselineMesh && DigHoles.Num() == 0)
+	{
+		ApplyBakedBaseline();
+	}
+	else
+	{
+		QueueClientMeshRebuild();
+	}
+}
+
+void ADigVolume::QueueClientMeshRebuild()
+{
+	if (HasAuthority())
+	{
+		return;
+	}
+
+	bPendingClientMeshRebuild = true;
+	bClientPhysicsReady = false;
+	SetActorTickEnabled(true);
+}
+
+void ADigVolume::ApplyBakedBaseline()
+{
+	if (!BaselineMesh || !BakedMeshComp)
+	{
+		return;
+	}
+
+	bUsingBakedBaseline = true;
+	bClientMeshBuilt = true;
+	bClientPhysicsReady = true;
+	bDepleted = false;
+
+	// 动态网格是基础阶段的空壳；未挖过的块完全由静态资产负责渲染与碰撞。
+	if (MeshComp)
+	{
+		MeshComp->SetVisibility(false);
+		MeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(PhysicsTimerHandle);
+	}
+
+	// 这些是临时可挖的 223 块边界网格；不让 Lumen 为每一块在首次加载时同步烘网格卡/距离场。
+	// 必须在 SetStaticMesh 之前关，避免登记渲染状态时已经开始构建派生数据。
+	BakedMeshComp->SetAffectDistanceFieldLighting(false);
+	BakedMeshComp->SetAffectDynamicIndirectLighting(false);
+	BakedMeshComp->SetVisibleInRayTracing(false);
+	BakedMeshComp->SetStaticMesh(BaselineMesh);
+	BakedMeshComp->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	BakedMeshComp->SetCollisionObjectType(ECC_WorldStatic);
+	BakedMeshComp->SetCollisionResponseToAllChannels(ECR_Block);
+	BakedMeshComp->SetGenerateOverlapEvents(false);
+	BakedMeshComp->SetCanEverAffectNavigation(false);
+	if (RockMaterial)
+	{
+		BakedMeshComp->SetMaterial(0, RockMaterial);
+	}
+	BakedMeshComp->SetVisibility(true);
+	BakedMeshComp->MarkRenderStateDirty();
+}
+
+void ADigVolume::UseDynamicMeshForDig()
+{
+	if (!bUsingBakedBaseline)
+	{
+		return;
+	}
+
+	bUsingBakedBaseline = false;
+	bClientMeshBuilt = false;
+	bClientPhysicsReady = false;
+	if (BakedMeshComp)
+	{
+		BakedMeshComp->SetVisibility(false);
+		BakedMeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+	EnsureDynamicMeshComponent();
+	MeshComp->SetVisibility(true);
+}
+
+void ADigVolume::EnsureDynamicMeshComponent()
+{
+	if (MeshComp)
+	{
+		return;
+	}
+
+	MeshComp = NewObject<UDynamicMeshComponent>(this, TEXT("MeshComp"));
+	MeshComp->SetupAttachment(SceneRoot);
+	MeshComp->RegisterComponent();
+	// 刚创建时是空壳静态外观，等下面 RebuildMesh 填入被挖后的网格。
+	MeshComp->SetVisibility(false);
+	MeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+}
+
+void ADigVolume::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	if (!bPendingClientMeshRebuild || HasAuthority())
+	{
+		return;
+	}
+
+	// 每日矿洞的 Actor 会先作为复制数据到达所有客户端；只有通过矿长请求下矿、
+	// 收到服务器 ClientM2PrepareMine 的客户端才开始真正重建 82 块网格。
+	// 只为实际要进矿的人花 CPU，留在营地的人不付这几秒的建网格成本。
+	if (const UWorld* World = GetWorld())
+	{
+		if (const AstudyGameState* GS = World->GetGameState<AstudyGameState>())
+		{
+			// 必须同时满足“收到过允许版本”和“允许版本等于当前版本”。
+			// 不能只看 ExpectedVolumes>0：新 Actor 的创建包可能比 GameState 的属性更新先到本端。
+			if (GClientMineBuildAllowedRevision <= 0
+				|| GClientMineBuildAllowedRevision != GS->M2MineRevision)
+			{
+				return;
+			}
+		}
+	}
+
+	const double Now = FPlatformTime::Seconds();
+	if (Now < GNextClientDigMeshBuildTime)
+	{
+		return;
+	}
+	GNextClientDigMeshBuildTime = Now + GClientDigMeshBuildSpacing;
+	bPendingClientMeshRebuild = false;
+	const bool bFirstClientBuild = !bClientMeshBuilt;
+
 	RebuildMesh();
 	if (RockMaterial)
 	{
 		MeshComp->SetMaterial(0, RockMaterial);
 	}
-	UE_LOG(LogDig, Log, TEXT("[M2Dig] 客户端重建矿块网格：%s holes=%d depleted=%d"), *GetName(), DigHoles.Num(), bDepleted ? 1 : 0);
+	bClientMeshBuilt = true;
+	SetActorTickEnabled(false);
+
+	// 只记录初始 82 块的节流进度（每条 16 块），方便在日志里确认不再同一帧重建。
+	if (bFirstClientBuild && DigHoles.Num() == 0)
+	{
+		if (GClientDigInitialBuildsDone == 0)
+		{
+			GClientDigInitialBuildsStart = Now;
+		}
+		++GClientDigInitialBuildsDone;
+		if (GClientDigInitialBuildsDone == 1 || GClientDigInitialBuildsDone % 16 == 0
+			|| GClientDigInitialBuildsDone == 82)
+		{
+			UE_LOG(LogDig, Log, TEXT("[M2DigPerf] 客户端初始矿块网格进度 %d/82，距第一块 %.2fs，全局帧号 %llu"),
+				GClientDigInitialBuildsDone, Now - GClientDigInitialBuildsStart,
+				static_cast<unsigned long long>(GFrameCounter));
+		}
+	}
+
+	// 初始 82 块的逐块日志会拖慢加载；只在真的挖过洞的更新上保留一条诊断日志。
+	if (DigHoles.Num() > 0)
+	{
+		UE_LOG(LogDig, Log, TEXT("[M2Dig] 客户端重建矿块网格：%s holes=%d depleted=%d"), *GetName(), DigHoles.Num(), bDepleted ? 1 : 0);
+	}
 }
 
 void ADigVolume::OnConstruction(const FTransform& Transform)
 {
+	// 远端客户端的网络 Actor 刚生成时也会走 OnConstruction，但此时还是 CDO 默认参数
+	// （Size=100/Step=4），之后又会被复制的 210/10 参数重建一次 —— 前一次纯属白做。
+	// 客户端交给 PostNetInit/OnRep + Tick 节流队列，只按最终复制参数重建一次。
+	if (const UWorld* World = GetWorld())
+	{
+		if (World->IsGameWorld() && World->GetNetMode() == NM_Client)
+		{
+			return;
+		}
+	}
+
+	// 有预烘焙矿块时，初始矿洞只是挂上静态资产：不跑 SDF / Marching Cubes / 碰撞烘焙。
+	// 等这一块第一次被真正挖到（CarveAt→RebuildMesh），才切换到动态网格。
+	if (BaselineMesh)
+	{
+		CachedToWorld = Transform;
+		Super::OnConstruction(Transform);
+		bHasLastKeptCenter = false;
+		ApplyBakedBaseline();
+		return;
+	}
+
 	// 调试打印会用 EvalSDF，所以这里先垫一份变换（RebuildMesh 里还会再刷一次）
 	CachedToWorld = Transform;
 	Super::OnConstruction(Transform);
@@ -131,6 +356,14 @@ void ADigVolume::OnConstruction(const FTransform& Transform)
 void ADigVolume::RebuildMesh()
 {
 	using namespace UE::Geometry;
+
+	// 被挖到的块从静态基础模板切换到动态网格，之后只有这一块参与重建。
+	EnsureDynamicMeshComponent();
+	UseDynamicMeshForDig();
+
+	// 这次重建换了网格；在本端重新烘焙完成之前不再算“已就绪”。
+	bClientMeshBuilt = false;
+	bClientPhysicsReady = false;
 
 	// 采样前先把变换存好（EvalSDF 里两万多次采样都要用它）
 	CachedToWorld = GetActorTransform();
@@ -292,13 +525,21 @@ void ADigVolume::RebuildMesh()
 	}
 	const double T5 = FPlatformTime::Seconds();
 
-	UE_LOG(LogDig, Warning,
-		TEXT("[Dig] verts=%d tris=%d | MC=%.1f Copy=%.1f 碎片=%.1f Normals=%.1f SetMesh=%.1f | 总计=%.1fms | holes=%d | 删掉%d块/%d三角形 | size=%.0f step=%.1f amp=%.1f | 物理烘焙已延后"),
-		VertCount, TriCount,
-		(T1 - T0) * 1000.0, (T2 - T1) * 1000.0, (T2b - T2) * 1000.0,
-		(T3 - T2b) * 1000.0, (T4 - T3) * 1000.0, (T5 - T0) * 1000.0,
-		DigHoles.Num(), RemovedChunks, RemovedTris,
-		SizeCm, SampleStepCm, NoiseAmplitudeCm);
+	// 客户端初始 82 块是无洞的静态复制，不必为每块写一条毫秒级日志拖慢加载。
+	if (HasAuthority() || DigHoles.Num() > 0)
+	{
+		UE_LOG(LogDig, Warning,
+			TEXT("[Dig] verts=%d tris=%d | MC=%.1f Copy=%.1f 碎片=%.1f Normals=%.1f SetMesh=%.1f | 总计=%.1fms | holes=%d | 删掉%d块/%d三角形 | size=%.0f step=%.1f amp=%.1f | 物理烘焙已延后"),
+			VertCount, TriCount,
+			(T1 - T0) * 1000.0, (T2 - T1) * 1000.0, (T2b - T2) * 1000.0,
+			(T3 - T2b) * 1000.0, (T4 - T3) * 1000.0, (T5 - T0) * 1000.0,
+			DigHoles.Num(), RemovedChunks, RemovedTris,
+			SizeCm, SampleStepCm, NoiseAmplitudeCm);
+	}
+
+	// 两台机器上的权威端在 OnConstruction 时同步烘焙，远端客户端在延迟计时器里烘焙。
+	// 不论哪一端，网格内容此时已经写入组件；bClientPhysicsReady 由 FlushPhysics 置位。
+	bClientMeshBuilt = true;
 }
 
 void ADigVolume::MarkDepleted()
@@ -308,6 +549,8 @@ void ADigVolume::MarkDepleted()
 		return;
 	}
 	bDepleted = true;
+	bClientMeshBuilt = true;
+	bClientPhysicsReady = true;
 
 	UE_LOG(LogDig, Warning, TEXT("[Dig] 石头挖空（holes=%d），清空网格"), DigHoles.Num());
 
@@ -328,12 +571,21 @@ void ADigVolume::MarkDepleted()
 
 void ADigVolume::FlushPhysics()
 {
+	if (bUsingBakedBaseline)
+	{
+		return;
+	}
 	const double T0 = FPlatformTime::Seconds();
 
 	// 这里才是真正烘物理的地方：用整个网格生成 PhysX trimesh
 	MeshComp->EnableComplexAsSimpleCollision();
+	bClientMeshBuilt = true;
+	bClientPhysicsReady = true;
 
-	UE_LOG(LogDig, Warning, TEXT("[Dig] 物理烘焙 = %.1fms"), (FPlatformTime::Seconds() - T0) * 1000.0);
+	if (HasAuthority() || DigHoles.Num() > 0)
+	{
+		UE_LOG(LogDig, Warning, TEXT("[Dig] 物理烘焙 = %.1fms"), (FPlatformTime::Seconds() - T0) * 1000.0);
+	}
 }
 double ADigVolume::EvalFBM(const FVector3d& P, double Scale) const
 {
@@ -397,7 +649,9 @@ double ADigVolume::EvalSDF(const FVector3d& P) const
 	// 噪声用【世界坐标】：相邻块在同一个世界点上会算出同一个值，
 	// 暴露面的起伏才能跨块连续（用局部坐标的话每块从自己原点起算，地面会出现锯齿）。
 	// 变换用缓存好的那份 —— 这个函数一次重建要跑两万多次，别每次都去问 Actor 要变换。
-	const FVector3d WorldP = CachedToWorld.TransformPosition(P);
+	// 减去生成器世界原点：噪声使用“矿洞本地坐标”，同一份模板放到 Camp 任意位置
+	// 都得到和烘焙时完全一致的表面；相邻矿块仍共享同一坐标系，不会出现接缝。
+	const FVector3d WorldP = CachedToWorld.TransformPosition(P) - GeneratorOrigin;
 
 	// 方向遮罩：只有朝向 NoiseDirection 的那一面才有起伏。
 	// 其余五面保持纯粹的 BoxDist —— 在盒面上恰好等于 0，相邻块才能严丝合缝贴住。
@@ -467,6 +721,8 @@ float ADigVolume::CarveAt(const FVector& WorldLocation, float RadiusCm)
 	DigHoles.Add(NewHole);
 
 	RebuildMesh();
+	// 低 NetUpdateFrequency 下，挖洞后显式标记这一块立刻复制（洞数组/几何变化）。
+	ForceNetUpdate();
 
 	return static_cast<float>(RemovedVolume);
 }

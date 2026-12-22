@@ -529,6 +529,10 @@ void UStudyHUDWidget::Refresh()
 				{
 					M2Line = FString::Printf(TEXT("终局锁定 · 已准备 %d/4（结算规则待接入）"), GS->GetReadyPlayerCount());
 				}
+				else if (GS->GetPhase() == EGamePhase::WaitingToStart)
+				{
+					M2Line = FString::Printf(TEXT("等待开局 · 已准备 %d/4 · 到床边准备开局，四人全准备后开始计时"), GS->GetReadyPlayerCount());
+				}
 				else
 				{
 					const TCHAR* BetText = M2PS->HasCompletedMandatoryBet() ? TEXT("已完成") : TEXT("未完成");

@@ -232,6 +232,18 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "UI")
 	FString M2JoinAddress = TEXT("127.0.0.1:7777");
 
+	/** 已发出 ClientTravel、还没成功进入 M2 主机；失败回到默认地图时用它识别这不是一次正常单人开局。 */
+	UPROPERTY(BlueprintReadOnly, Category = "UI")
+	bool bWaitingForHostJoin = false;
+
+	/** ClientTravel 失败后暂留在营地/主菜单；不启动单人玩法，给出重试提示。 */
+	UPROPERTY(BlueprintReadOnly, Category = "UI")
+	bool bJoinFailedFallback = false;
+
+	/** 给多人游戏页显示的最近一次连接失败原因（成功创建/加入后清空）。 */
+	UPROPERTY(BlueprintReadOnly, Category = "UI")
+	FString LastJoinError;
+
 	/** 主音量 0~1（ESC 菜单里拖滑块改） */
 	UPROPERTY(BlueprintReadOnly, Category = "UI")
 	float MasterVolume = 0.7f;

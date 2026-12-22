@@ -51,10 +51,10 @@ void AUnloadZone::OnTriggerBeginOverlap(UPrimitiveComponent* /*OverlappedComp*/,
 		return;
 	}
 
-	// M2 营地卸货区：只有拥有者客户端发请求，由服务器把自己的携带金转入个人仓库。
+	// M2 矿洞卸货区（暂存点）：只有拥有者客户端发请求，由服务器把携带金转入个人暂存，回营后并入仓库。
 	if (const AstudyMultiplayerPlayerState* M2PS = Character->GetPlayerState<AstudyMultiplayerPlayerState>())
 	{
-		if (!Character->IsLocallyControlled() || M2PS->IsInMine())
+		if (!Character->IsLocallyControlled())
 		{
 			return;
 		}
@@ -62,7 +62,8 @@ void AUnloadZone::OnTriggerBeginOverlap(UPrimitiveComponent* /*OverlappedComp*/,
 		{
 			if (AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(Character->GetController()))
 			{
-				UE_LOG(LogTemp, Log, TEXT("[M2Gold] 进入营地卸货区：发 RequestUnload（只发请求，入账由服务器校验）"));
+				UE_LOG(LogTemp, Log, TEXT("[M2Gold] 进入%s卸货区：发 RequestUnload（矿洞内进暂存，回营后入库存）"),
+					M2PS->IsInMine() ? TEXT("矿洞") : TEXT("营地"));
 				StudyPC->RequestUnload();
 			}
 		}

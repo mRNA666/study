@@ -2,6 +2,7 @@
 
 
 #include "MineGenerator.h"
+#include "MineTemplate.h"
 #include "DigVolume.h"
 #include "DropItem.h"
 #include "LadderActor.h"
@@ -73,11 +74,33 @@ void AMineGenerator::BeginPlay()
 			RockMaterial ? 1 : 0, OreMaterial ? 1 : 0, RubbleMaterial ? 1 : 0);
 	}
 
+	LoadedTemplate = LoadObject<UMineTemplate>(nullptr, UMineTemplate::GetDefaultAssetPath());
+	if (LoadedTemplate && LoadedTemplate->Blocks.Num() > 0)
+	{
+		// 模板矿块只做静态网格组件初始化（不再跑 SDF），单块成本低很多：
+		// 提高每帧挂载数量，避免 223 块被 30Hz 服务器节拍拖成近 4 秒加载。
+		BlocksPerFrame = FMath::Max(BlocksPerFrame, 8);
+	}
+
 	if (HasAuthority())
 	{
 		// M2：可挖矿块只在服务器生成；ADigVolume 会作为复制 Actor 到客户端，
 		// 客户端用复制下来的几何参数 + DigHoles 重建显示网格。
 		BuildBlockList();
+		if (LoadedTemplate && LoadedTemplate->Blocks.Num() == PendingBlocks.Num())
+		{
+			for (int32 Index = 0; Index < PendingBlocks.Num(); ++Index)
+			{
+				PendingBlocks[Index].TemplateMesh = LoadedTemplate->Blocks[Index].Mesh;
+			}
+			UE_LOG(LogTemp, Log, TEXT("[Mine] 使用预烘焙模板：%s（%d 块，初始矿块不再运行 SDF/MarchingCubes）"),
+				*LoadedTemplate->GetPathName(), PendingBlocks.Num());
+		}
+		else if (LoadedTemplate)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[Mine] 模板块数不匹配：当前布局 %d，模板 %d；退回运行时生成"),
+				PendingBlocks.Num(), LoadedTemplate->Blocks.Num());
+		}
 		if (PendingBlocks.Num() <= 0)
 		{
 			bBuildFinished = true;
@@ -268,8 +291,11 @@ void AMineGenerator::SpawnBlock(const FBlockSpec& Spec)
 	Vol->DropItemClass = DropItemClass;
 	Vol->OreMaterial = OreMaterial;
 	Vol->RubbleMaterial = RubbleMaterial;
+	Vol->BaselineMesh = Spec.TemplateMesh;
+	Vol->GeneratorOrigin = GetActorLocation();
 
 	Vol->FinishSpawning(Xf);
+	GeneratedActors.Add(Vol);
 }
 
 void AMineGenerator::BuildOuterShell()
@@ -345,6 +371,7 @@ void AMineGenerator::BuildOuterShell()
 		}
 
 		Slab->FinishSpawning(Xf);
+		GeneratedActors.Add(Slab);
 	}
 
 	UE_LOG(LogTemp, Log, TEXT("[Mine] 外围空气墙已生成（%d 块，材质=%s）"),
@@ -391,6 +418,7 @@ void AMineGenerator::SpawnRockSlab(const FVector& WorldOffset, const FVector& Si
 	}
 
 	Slab->FinishSpawning(Xf);
+	GeneratedActors.Add(Slab);
 }
 
 void AMineGenerator::BuildStashArea()
@@ -487,10 +515,12 @@ void AMineGenerator::BuildStashArea()
 			}
 
 			Ladder->FinishSpawning(LadderXf);
+			GeneratedActors.Add(Ladder);
 		}
 	}
 
 	// ---- 暂存点：平台最里面那个 2×2 的区域 ----
+	if (bSpawnStashServices)
 	{
 		const FTransform StashXf(FRotator::ZeroRotator,
 			GetActorLocation() + FVector(PlatCenterX + PlatDepth * 0.5f - 100.f, PlatCenterY, PlatformTopZ + 10.f));
@@ -509,10 +539,12 @@ void AMineGenerator::BuildStashArea()
 			}
 
 			Stash->FinishSpawning(StashXf);
+			GeneratedActors.Add(Stash);
 		}
 	}
 
 	// ---- 矿洞向导：站在平台上、后背贴着左侧（-Y）墙，离梯子 1.5 米不挡路 ----
+	if (bSpawnStashServices)
 	{
 		// 平台 Y 范围是 Local.Y ± PlatWidth/2；人形模型进深约 30cm，所以放在 Y-80 处，
 		// 后背正好贴上 -Y 那面墙。
@@ -529,6 +561,7 @@ void AMineGenerator::BuildStashArea()
 			// 交互半径缩到 130cm：不要隔着平台就能说话
 			Guide->InteractRadiusCm = 130.f;
 			Guide->FinishSpawning(GuideXf);
+			GeneratedActors.Add(Guide);
 		}
 	}
 
@@ -543,4 +576,22 @@ float AMineGenerator::GetBuildProgress() const
 		return 1.f;
 	}
 	return FMath::Clamp(static_cast<float>(NextBlockIndex) / static_cast<float>(PendingBlocks.Num()), 0.f, 1.f);
+}
+
+void AMineGenerator::DestroyGeneratedActors()
+{
+	// Destroy() 后 Actor 在本帧末尾才真正移除；先清空数组引用，生成器随后被销毁时不再访问它们。
+	TArray<TObjectPtr<AActor>> ActorsToDestroy = MoveTemp(GeneratedActors);
+	GeneratedActors.Reset();
+	for (AActor* Actor : ActorsToDestroy)
+	{
+		if (IsValid(Actor))
+		{
+			Actor->Destroy();
+		}
+	}
+	PendingBlocks.Reset();
+	NextBlockIndex = 0;
+	bBuildFinished = true;
+	SetActorTickEnabled(false);
 }

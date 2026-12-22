@@ -7,7 +7,10 @@
 #include "DropItem.h"
 #include "MineGenerator.h"
 #include "Merchant.h"
+#include "UnloadZone.h"
 #include "BagHUD.h"
+#include "Components/BoxComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "studyGameInstance.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
@@ -84,6 +87,8 @@ namespace
 	enum class EM2DailySmokeStep : int32
 	{
 		WaitPlayers = 0,
+		/** 当天首次下矿要等矿洞按需生成 + 本端建网格/碰撞，slot1 真正进入后才继续原有断言。 */
+		WaitSlot1EntryForSetup,
 		WaitFirstBet,
 		ReportFirstBet,
 		WaitReportFirstBet,
@@ -112,6 +117,29 @@ namespace
 		OpenBankerRepay, WaitOpenBankerRepay, ChooseBankerRepay, WaitBankerRepayAmount, SubmitRepayAmount, WaitRepayResult,
 		OpenBuyer, WaitOpenBuyer, ChooseBuyer, WaitBuyerResult,
 		OpenAppraiser, WaitOpenAppraiser, ChooseAppraiser, WaitAppraiserDone,
+		Done,
+		Failed
+	};
+
+	/** -M2MineDailySmoke：验证按需生成、同日共享、换日清空后再次按需重建。 */
+	enum class EM2MineDailySmokeStep : int32
+	{
+		WaitPlayers = 0,
+		WaitFirstEntry,
+		WaitFirstDig,
+		WaitDay2Reset,
+		WaitSecondEntry,
+		Done,
+		Failed
+	};
+
+	/** -M2LobbySmoke：验证创建房间等待、时钟冻结、四人单独准备后才正式开始。 */
+	enum class EM2LobbySmokeStep : int32
+	{
+		WaitPlayers = 0,
+		WaitFrozenClock,
+		WaitThreeReady,
+		WaitStarted,
 		Done,
 		Failed
 	};
@@ -192,8 +220,28 @@ void AstudyMultiplayerGameMode::Tick(float DeltaSeconds)
 		return;
 	}
 
+	// 自动化兼容：旧冒烟只关心开局后的状态；它们的房间仍经过真实 Waiting→全准备，
+	// 只是由服务器在四人到齐后替测试客户端按下准备。新的 -M2LobbySmoke 不加这个捷径。
+	if (AstudyGameState* SmokeGS = GetGameState<AstudyGameState>())
+	{
+		const bool bLegacyM2Smoke =
+			FParse::Param(FCommandLine::Get(), TEXT("M2StateSmoke"))
+			|| FParse::Param(FCommandLine::Get(), TEXT("M2WorldSmoke"))
+			|| FParse::Param(FCommandLine::Get(), TEXT("M2DigSmoke"))
+			|| FParse::Param(FCommandLine::Get(), TEXT("M2DailySmoke"))
+			|| FParse::Param(FCommandLine::Get(), TEXT("M2MerchantSmoke"))
+			|| FParse::Param(FCommandLine::Get(), TEXT("M2MineDailySmoke"))
+			|| FParse::Param(FCommandLine::Get(), TEXT("M1NetSmoke"));
+		if (bLegacyM2Smoke && SmokeGS->GetPhase() == EGamePhase::WaitingToStart
+			&& HasFourValidPlayers() && GetNumPlayers() == MaxStudyPlayers)
+		{
+			AutoStartWaitingRoomForLegacySmoke();
+		}
+	}
+
 	// M2：共享时钟只在服务器推进，客户端靠 ClockMinutes 复制看到同一时间。
 	TickSharedClock(DeltaSeconds);
+	TickPendingMineEntries();
 	TickMiningSessions(DeltaSeconds);
 
 	const float Now = GetWorld()->GetTimeSeconds();
@@ -265,6 +313,16 @@ void AstudyMultiplayerGameMode::Tick(float DeltaSeconds)
 	if (FParse::Param(FCommandLine::Get(), TEXT("M2MerchantSmoke")))
 	{
 		TickM2MerchantSmoke(Now);
+	}
+
+	if (FParse::Param(FCommandLine::Get(), TEXT("M2MineDailySmoke")))
+	{
+		TickM2MineDailySmoke(Now);
+	}
+
+	if (FParse::Param(FCommandLine::Get(), TEXT("M2LobbySmoke")))
+	{
+		TickM2LobbySmoke(Now);
 	}
 }
 
@@ -379,9 +437,9 @@ bool AstudyMultiplayerGameMode::HandleReadyRequest(APlayerController* Requester,
 		return false;
 	}
 
-	if (GS->GetPhase() != EGamePhase::InProgress)
+	if (GS->GetPhase() == EGamePhase::Finished)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[M2] ReadyRequest 拒绝：%s 当前不在对局进行阶段（Phase=%d）"),
+		UE_LOG(LogTemp, Warning, TEXT("[M2] ReadyRequest 拒绝：%s 对局已结算锁定（Phase=%d）"),
 			*PS->GetPlayerName(), static_cast<int32>(GS->GetPhase()));
 		return false;
 	}
@@ -399,6 +457,29 @@ bool AstudyMultiplayerGameMode::HandleReadyRequest(APlayerController* Requester,
 		UE_LOG(LogTemp, Warning, TEXT("[M2] ReadyRequest 拒绝：%s(slot %d) 已不在局内，不能准备"),
 			*PS->GetPlayerName(), Slot);
 		return false;
+	}
+
+	// 等待大厅：这里的准备是“准备开局”，不检查每日强制注；与正式开始后的准备换天分开。
+	if (GS->GetPhase() == EGamePhase::WaitingToStart)
+	{
+		if (PS->IsReady() == bWantsReady)
+		{
+			UE_LOG(LogTemp, Log, TEXT("[M2Lobby] ReadyRequest 幂等：%s(slot %d) ready=%d"),
+				*PS->GetPlayerName(), Slot, bWantsReady ? 1 : 0);
+			return true;
+		}
+
+		PS->SetReadyOnServer(bWantsReady);
+		const int32 LobbyReadyCount = GS->RefreshReadyPlayerCount();
+		UE_LOG(LogTemp, Log, TEXT("[M2Lobby] %s(slot %d) -> ready=%d | 准备开局 %d/%d"),
+			*PS->GetPlayerName(), Slot, bWantsReady ? 1 : 0, LobbyReadyCount, MaxStudyPlayers);
+
+		if (bWantsReady && LobbyReadyCount == MaxStudyPlayers
+			&& GetNumPlayers() == MaxStudyPlayers && HasFourValidPlayers())
+		{
+			StartMatchFromWaitingRoom();
+		}
+		return true;
 	}
 
 	if (bWantsReady)
@@ -434,6 +515,52 @@ bool AstudyMultiplayerGameMode::HandleReadyRequest(APlayerController* Requester,
 	}
 
 	return true;
+}
+
+void AstudyMultiplayerGameMode::StartMatchFromWaitingRoom()
+{
+	AstudyGameState* GS = GetGameState<AstudyGameState>();
+	if (!HasAuthority() || !GS || GS->GetPhase() != EGamePhase::WaitingToStart
+		|| !HasFourValidPlayers() || GetNumPlayers() != MaxStudyPlayers
+		|| GS->RefreshReadyPlayerCount() != MaxStudyPlayers)
+	{
+		return;
+	}
+
+	// 正式开始前统一重置一次：此前在大厅的移动/准备不产生任何经济或天数结果。
+	for (APlayerState* PlayerState : GS->PlayerArray)
+	{
+		if (AstudyMultiplayerPlayerState* PS = Cast<AstudyMultiplayerPlayerState>(PlayerState))
+		{
+			PS->InitializeForMatch(PS->GetSlotIndex());
+		}
+	}
+
+	GS->ResetForMatch();
+	GS->SetPhase(EGamePhase::InProgress);
+	GS->RefreshReadyPlayerCount();
+	UE_LOG(LogTemp, Log,
+		TEXT("[M2Lobby] 四人全部准备 -> 重置并正式开始：第 1 天 08:00，Phase=InProgress，准备数清零，时钟从这里开始走"));
+}
+
+void AstudyMultiplayerGameMode::AutoStartWaitingRoomForLegacySmoke()
+{
+	AstudyGameState* GS = GetGameState<AstudyGameState>();
+	if (!HasAuthority() || !GS || GS->GetPhase() != EGamePhase::WaitingToStart)
+	{
+		return;
+	}
+
+	for (APlayerState* PlayerState : GS->PlayerArray)
+	{
+		if (AstudyMultiplayerPlayerState* PS = Cast<AstudyMultiplayerPlayerState>(PlayerState))
+		{
+			PS->SetReadyOnServer(true);
+		}
+	}
+	GS->RefreshReadyPlayerCount();
+	UE_LOG(LogTemp, Log, TEXT("[M2Lobby] 旧冒烟兼容：四人到齐，服务器替测试客户端全部准备开局"));
+	StartMatchFromWaitingRoom();
 }
 
 FTransform AstudyMultiplayerGameMode::FindM2SpawnTransform(EStudyPlayerZone Zone, int32 Slot) const
@@ -558,6 +685,19 @@ bool AstudyMultiplayerGameMode::HandleMineActionRequest(APlayerController* Reque
 		return false;
 	}
 
+	// 同一名玩家在等待生成/加载时重复点击不能重复排队或扣费；加载中回营地可以取消排队。
+	if (bEnterMine && PendingMineEntries.ContainsByPredicate(
+		[Requester](const TWeakObjectPtr<APlayerController>& Pending) { return Pending.Get() == Requester; }))
+	{
+		UE_LOG(LogTemp, Log, TEXT("[M2World] MineRequest 忽略：%s 已在等待进入矿洞"), *PS->GetPlayerName());
+		return true;
+	}
+	if (!bEnterMine && RemovePendingMineEntry(Requester))
+	{
+		UE_LOG(LogTemp, Log, TEXT("[M2World] MineRequest 取消：%s 取消等待下矿，仍留在营地"), *PS->GetPlayerName());
+		return true;
+	}
+
 	// 提前回营地：只影响请求者自己，不退款、不改已用次数。
 	if (!bEnterMine)
 	{
@@ -600,6 +740,59 @@ bool AstudyMultiplayerGameMode::HandleMineActionRequest(APlayerController* Reque
 		return false;
 	}
 
+	// 只有真正获准下矿时才按需生成当天的共享矿洞。生成/本端网格未就绪时先排队，
+	// 不提前扣费、不改 Zone、不传送；客户端矿块和碰撞都建好后再由 TickPendingMineEntries 完成。
+	AMineGenerator* Mine = EnsureSharedMineForToday();
+	if (!Mine)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[M2World] MineRequest 拒绝：%s 的每日共享矿洞生成器创建失败"), *PS->GetPlayerName());
+		return false;
+	}
+
+	AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(Requester);
+	if (StudyPC)
+	{
+		// 只让真正请求下矿的这名玩家开始建本端网格；其余仍在营地的客户端不参与这轮 82 块重建。
+		StudyPC->ClientM2PrepareMine(GS->M2MineRevision);
+	}
+	if (Mine->IsBuildFinished() && StudyPC && StudyPC->HasM2MineMeshReadyForRevision(GS->M2MineRevision))
+	{
+		return CompleteMineEntry(Requester);
+	}
+
+	PendingMineEntries.Add(Requester);
+	UE_LOG(LogTemp, Log,
+		TEXT("[M2World] EnterMine 排队：%s slot=%d | 等待矿洞生成(%d/%d 块) 与本端网格/碰撞就绪 | 尚未扣费/传送"),
+		*PS->GetPlayerName(), Slot,
+		FMath::RoundToInt(Mine->GetBuildProgress() * static_cast<float>(FMath::Max(Mine->GetTotalBlocks(), 1))),
+		Mine->GetTotalBlocks());
+	return true;
+}
+
+bool AstudyMultiplayerGameMode::CompleteMineEntry(APlayerController* Requester)
+{
+	if (!HasAuthority() || !Requester)
+	{
+		return false;
+	}
+
+	AstudyGameState* GS = GetGameState<AstudyGameState>();
+	AstudyMultiplayerPlayerState* PS = Requester->GetPlayerState<AstudyMultiplayerPlayerState>();
+	if (!GS || !PS || !GS->PlayerArray.Contains(PS) || GS->GetPhase() != EGamePhase::InProgress
+		|| !PS->IsAlive() || PS->IsInMine() || PS->GetSlotIndex() < 0 || PS->GetSlotIndex() >= MaxStudyPlayers)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[M2World] EnterMine 取消：%s 状态已变化，不再符合下矿条件"), *GetNameSafe(Requester));
+		return false;
+	}
+	if (PS->RightsBoughtToday >= AstudyGameState::MaxMineRightsPerDay
+		|| PS->Cash < AstudyGameState::MineRightPrice
+		|| GS->GetClockMinutes() >= AstudyGameState::DayEndMinutes - 0.01f)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[M2World] EnterMine 取消：%s 在等待期间已用完次数/现金不足/到收工时间"), *PS->GetPlayerName());
+		return false;
+	}
+
+	const int32 Slot = PS->GetSlotIndex();
 	const float GameMinutesPerRealSecond = 60.f / FMath::Max(AstudyGameState::RealSecondsPerGameHour, 1.f);
 	const float StopClock = FMath::Min(
 		GS->GetClockMinutes() + AstudyGameState::MineDurationSeconds * GameMinutesPerRealSecond,
@@ -623,6 +816,186 @@ bool AstudyMultiplayerGameMode::HandleMineActionRequest(APlayerController* Reque
 	return true;
 }
 
+bool AstudyMultiplayerGameMode::RemovePendingMineEntry(APlayerController* Requester)
+{
+	for (int32 Index = PendingMineEntries.Num() - 1; Index >= 0; --Index)
+	{
+		if (PendingMineEntries[Index].Get() == Requester)
+		{
+			PendingMineEntries.RemoveAt(Index);
+			return true;
+		}
+	}
+	return false;
+}
+
+void AstudyMultiplayerGameMode::TickPendingMineEntries()
+{
+	if (PendingMineEntries.IsEmpty())
+	{
+		return;
+	}
+
+	AstudyGameState* GS = GetGameState<AstudyGameState>();
+	AMineGenerator* Mine = IsValid(SharedMineGenerator) ? SharedMineGenerator.Get() : nullptr;
+	if (!GS || !Mine || !Mine->IsBuildFinished())
+	{
+		return;
+	}
+
+	// 从后往前：CompleteMineEntry 成功会改 Zone 并记日志；失败的排队项也要移除，不能无限等。
+	for (int32 Index = PendingMineEntries.Num() - 1; Index >= 0; --Index)
+	{
+		APlayerController* PC = PendingMineEntries[Index].Get();
+		if (!IsValid(PC))
+		{
+			PendingMineEntries.RemoveAt(Index);
+			continue;
+		}
+		AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(PC);
+		if (!StudyPC || !StudyPC->HasM2MineMeshReadyForRevision(GS->M2MineRevision))
+		{
+			continue;
+		}
+
+		PendingMineEntries.RemoveAt(Index);
+		if (CompleteMineEntry(PC))
+		{
+			UE_LOG(LogTemp, Log, TEXT("[M2World] EnterMine 完成：%s 的客户端已就绪，矿洞版本=%d"),
+				*GetNameSafe(PC), GS->M2MineRevision);
+		}
+	}
+}
+
+AMineGenerator* AstudyMultiplayerGameMode::EnsureSharedMineForToday()
+{
+	UWorld* World = GetWorld();
+	if (!World || !HasAuthority())
+	{
+		return nullptr;
+	}
+	if (IsValid(SharedMineGenerator))
+	{
+		return SharedMineGenerator.Get();
+	}
+
+	// 当前版本只有一种矿洞（砂岩）。以后接入多种矿洞时，这里按类型分别保存
+	// “当天该类型的生成器”，并让同类型的玩家共用它；类型未定之前不伪造额外类型。
+	for (TActorIterator<AMineGenerator> It(World); It; ++It)
+	{
+		if (FVector::Dist2D(It->GetActorLocation(), FVector(0.f, 6500.f, 0.f)) < 300.f)
+		{
+			SharedMineGenerator = *It;
+			AstudyGameState* GS = GetGameState<AstudyGameState>();
+			if (GS && GS->M2MineExpectedVolumes != SharedMineGenerator->GetTotalBlocks())
+			{
+				++GS->M2MineRevision;
+				GS->M2MineExpectedVolumes = SharedMineGenerator->GetTotalBlocks();
+				GS->ForceNetUpdate();
+			}
+			return SharedMineGenerator.Get();
+		}
+	}
+
+	const FTransform MineTransform(FRotator::ZeroRotator, FVector(0.f, 6500.f, 0.f));
+	AMineGenerator* Mine = World->SpawnActorDeferred<AMineGenerator>(
+		AMineGenerator::StaticClass(), MineTransform, nullptr, nullptr,
+		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	if (!Mine)
+	{
+		return nullptr;
+	}
+
+	// 与单人 Mine1 共用同一套 8 米 / 223 块矿洞规格和同一份预烘焙模板。
+	// 多人不生成单人向导/上层暂存服务（改走入口红框），但矿洞几何完全一致。
+	Mine->RoomSizeCm = 800.f;
+	Mine->BlockSizeCm = 200.f;
+	Mine->BlockOverlapCm = 10.f;
+	Mine->WallLayers = 2;
+	Mine->WallThicknessBlocks = 2;
+	Mine->bAddCeiling = true;
+	Mine->bHasStashArea = true;
+	Mine->bSpawnStashServices = false;
+	Mine->BlockSampleStepCm = 10.f;
+	// 每块 SDF 重建 + 物理烘焙都很重：每帧 2 块，避免房主首帧一次生成 4 块的长卡顿。
+	Mine->BlocksPerFrame = 2;
+	Mine->FinishSpawning(MineTransform);
+	SharedMineGenerator = Mine;
+
+	AstudyGameState* GS = GetGameState<AstudyGameState>();
+	const int32 TotalBlocks = Mine->GetTotalBlocks();
+	if (GS)
+	{
+		// 先让所有客户端知道这一版本需要等多少块，再开始收它们的就绪 ACK。
+		++GS->M2MineRevision;
+		GS->M2MineExpectedVolumes = TotalBlocks;
+		GS->ForceNetUpdate();
+	}
+
+	UE_LOG(LogTemp, Log,
+		TEXT("[M2Mine] 按需生成：第 %d 天第一次有人下矿，在 Camp (0,6500,0) 开始生成共享矿洞：%d 块，每帧 %d 块，版本=%d"),
+		GetGameState<AstudyGameState>() ? GetGameState<AstudyGameState>()->GetDayIndex() : -1,
+		TotalBlocks, Mine->BlocksPerFrame, GS ? GS->M2MineRevision : -1);
+	return Mine;
+}
+
+void AstudyMultiplayerGameMode::ResetSharedMineForNewDay()
+{
+	UWorld* World = GetWorld();
+	AstudyGameState* GS = GetGameState<AstudyGameState>();
+	if (!World || !HasAuthority())
+	{
+		return;
+	}
+
+	int32 VolumesBefore = 0;
+	int32 HolesBefore = 0;
+	for (TActorIterator<ADigVolume> It(World); It; ++It)
+	{
+		++VolumesBefore;
+		HolesBefore += It->DigHoles.Num();
+	}
+	int32 DropsBefore = 0;
+	for (TActorIterator<ADropItem> It(World); It; ++It)
+	{
+		++DropsBefore;
+		It->Destroy();
+	}
+
+	// 生成器自己记录了运行时生出的矿块、外壳、平台等；先由它把这一批全部销毁。
+	if (IsValid(SharedMineGenerator))
+	{
+		SharedMineGenerator->DestroyGeneratedActors();
+		SharedMineGenerator->Destroy();
+	}
+	SharedMineGenerator = nullptr;
+
+	// 兜底：即使某个矿块没被生成器记录（旧存档/异常中断），也不能把上一天的矿体留到新一天。
+	for (TActorIterator<ADigVolume> It(World); It; ++It)
+	{
+		if (IsValid(*It))
+		{
+			It->Destroy();
+		}
+	}
+
+	const int32 CancelledRequests = PendingMineEntries.Num();
+	PendingMineEntries.Reset();
+
+	if (GS)
+	{
+		// 0 表示“今天还没人下矿，矿洞未生成”；版本号同时作废所有上一天的客户端 ACK。
+		GS->M2MineExpectedVolumes = 0;
+		++GS->M2MineRevision;
+		GS->ForceNetUpdate();
+	}
+
+	UE_LOG(LogTemp, Log,
+		TEXT("[M2Mine] 换日清理：旧矿洞已清空（矿块 %d、洞 %d、掉落 %d、取消等待下矿 %d）| 新一天第 %d 天暂不生成，等首次下矿按需重建 | 版本=%d"),
+		VolumesBefore, HolesBefore, DropsBefore, CancelledRequests,
+		GS ? GS->GetDayIndex() : -1, GS ? GS->M2MineRevision : -1);
+}
+
 bool AstudyMultiplayerGameMode::HandleUnloadRequest(APlayerController* Requester)
 {
 	if (!HasAuthority() || !Requester)
@@ -639,12 +1012,6 @@ bool AstudyMultiplayerGameMode::HandleUnloadRequest(APlayerController* Requester
 		return false;
 	}
 
-	if (PS->IsInMine())
-	{
-		UE_LOG(LogTemp, Warning, TEXT("[M2Gold] Unload 拒绝：%s 在矿洞，必须先回营地"), *PS->GetPlayerName());
-		return false;
-	}
-
 	if (PS->CarriedWeightKg <= 0.f && PS->CarriedGoldGrams <= 0.f)
 	{
 		UE_LOG(LogTemp, Log, TEXT("[M2Gold] Unload 忽略：%s 背上是空的"), *PS->GetPlayerName());
@@ -655,11 +1022,21 @@ bool AstudyMultiplayerGameMode::HandleUnloadRequest(APlayerController* Requester
 	const float DeliveredGold = FMath::Max(0.f, PS->CarriedGoldGrams);
 	PS->CarriedWeightKg = 0.f;
 	PS->CarriedGoldGrams = 0.f;
-	PS->GoldGrams += DeliveredGold;
-
-	UE_LOG(LogTemp, Log,
-		TEXT("[M2Gold] Unload OK：%s slot=%d 放下 %.2fkg，交回 %.2fg → 库存黄金 %.2fg"),
-		*PS->GetPlayerName(), PS->GetSlotIndex(), DeliveredWeight, DeliveredGold, PS->GoldGrams);
+	if (PS->IsInMine())
+	{
+		// 矿洞卸货区 = 原单机的“暂存点”：先记入暂存，回营地时才并入仓库。
+		PS->StashedGoldGrams += DeliveredGold;
+		UE_LOG(LogTemp, Log,
+			TEXT("[M2Gold] MineStash OK：%s slot=%d 在矿洞卸货区放下 %.2fkg，暂存 %.2fg（累计 %.2fg，回营后并入库存）"),
+			*PS->GetPlayerName(), PS->GetSlotIndex(), DeliveredWeight, DeliveredGold, PS->StashedGoldGrams);
+	}
+	else
+	{
+		PS->GoldGrams += DeliveredGold;
+		UE_LOG(LogTemp, Log,
+			TEXT("[M2Gold] Unload OK：%s slot=%d 放下 %.2fkg，交回 %.2fg → 库存黄金 %.2fg"),
+			*PS->GetPlayerName(), PS->GetSlotIndex(), DeliveredWeight, DeliveredGold, PS->GoldGrams);
+	}
 	return true;
 }
 
@@ -1023,11 +1400,27 @@ void AstudyMultiplayerGameMode::ReturnPlayerToCampOnServer(AstudyMultiplayerPlay
 
 	const int32 Slot = PS->GetSlotIndex();
 	const float Remaining = PS->MineTimeLeft;
+	const float CarriedWeight = FMath::Max(0.f, PS->CarriedWeightKg);
+	const float CarriedGold = FMath::Max(0.f, PS->CarriedGoldGrams);
+
+	// 与原单机离矿的 CollectCarriedGoldFromPlayers 同口径：离开矿洞时还没放进暂存点的
+	// 随身金也一起收进暂存；回营后与暂存合并，进入个人仓库。矿石重量清空。
+	PS->StashedGoldGrams += CarriedGold;
+	PS->CarriedGoldGrams = 0.f;
+	PS->CarriedWeightKg = 0.f;
+
 	const bool bMoved = TeleportPlayerToZone(PS, EStudyPlayerZone::Camp);
 	PS->EndMiningSessionOnServer();
 
-	UE_LOG(LogTemp, Log, TEXT("[M2World] ReturnToCamp：%s slot=%d 原因=%s | 剩余%.1fs | 传送=%d | 不退款 rights=%d cash=%d"),
-		*PS->GetPlayerName(), Slot, *Reason, Remaining, bMoved ? 1 : 0, PS->RightsBoughtToday, PS->Cash);
+	// 回到营地：把矿洞暂存（含刚收的随身金）一次性并入库存黄金。
+	const float SettledStash = FMath::Max(0.f, PS->StashedGoldGrams);
+	PS->GoldGrams += SettledStash;
+	PS->StashedGoldGrams = 0.f;
+
+	UE_LOG(LogTemp, Log,
+		TEXT("[M2World] ReturnToCamp：%s slot=%d 原因=%s | 剩余%.1fs | 传送=%d | 不退款 rights=%d cash=%d | 自动收金 %.1fkg/%.2fg → 库存 %.2fg（暂存清零）"),
+		*PS->GetPlayerName(), Slot, *Reason, Remaining, bMoved ? 1 : 0, PS->RightsBoughtToday, PS->Cash,
+		CarriedWeight, CarriedGold, PS->GoldGrams);
 }
 
 void AstudyMultiplayerGameMode::HandleLateReturnOnServer(AstudyMultiplayerPlayerState* PS)
@@ -1050,9 +1443,6 @@ void AstudyMultiplayerGameMode::HandleLateReturnOnServer(AstudyMultiplayerPlayer
 
 	ReturnPlayerToCampOnServer(PS, TEXT("20:00 收工时间到（晚归）"));
 
-	const float Stashed = FMath::Max(0.f, PS->StashedGoldGrams);
-	PS->GoldGrams += Stashed;
-	PS->StashedGoldGrams = 0.f;
 	PS->RefreshMandatoryBetDoneOnServer();
 
 	UE_LOG(LogTemp, Log,
@@ -1163,6 +1553,8 @@ bool AstudyMultiplayerGameMode::TryAdvanceDay()
 	}
 
 	GS->BeginNewDay();
+	// 新的一天所有矿洞重置为满矿状态；这里只清理旧实例，等当天第一次有人下矿再按需生成。
+	ResetSharedMineForNewDay();
 	bFinalDayReadyLogged = false;
 
 	UE_LOG(LogTemp, Log, TEXT("[M2] 换天：第 %d 天 -> 第 %d 天 %02d:%02d | ReadyCount=%d/%d"),
@@ -1723,7 +2115,9 @@ void AstudyMultiplayerGameMode::TickM2WorldSmoke(double Now)
 		}
 		if (M2WorldSmokeSatisfiedAt < 0.0)
 		{
-			M2WorldSmokeSatisfiedAt = Now + 1.0;
+			// PlayerState 的复制频率较低；给所有客户端多留一点时间收到 Zone=Camp 等更新，
+			// 避免服务器状态已回营但快照还是上一帧（1.0s 曾出现刚好差 1ms 的时序抖动）。
+			M2WorldSmokeSatisfiedAt = Now + 1.8;
 			LogServerSnapshot(TEXT("slot0 已下矿，其余人仍在营地"));
 			return;
 		}
@@ -2209,7 +2603,7 @@ void AstudyMultiplayerGameMode::TickM2DigSmoke(double Now)
 			FailDigSmoke(TEXT("至少一个客户端没看到初始的 0 洞 / 0 掉落 / 0 背负"));
 			return;
 		}
-		UE_LOG(LogTemp, Log, TEXT("[M2DigSmoke] Phase 0 OK：4 个客户端都看到了 82 个已复制矿块、0 洞、0 掉落、无背负"));
+		UE_LOG(LogTemp, Log, TEXT("[M2DigSmoke] Phase 0 OK：4 个客户端都看到了 223 个已复制矿块、0 洞、0 掉落、无背负"));
 
 		// 仅测试用：把矿石掉率临时设为 100%，让同一轮冒烟稳定产出一块含金矿石，
 		// 以便后面的“卸货→卖金”一定有正的金重可验证。正常游戏不改 OreChance。
@@ -2221,8 +2615,15 @@ void AstudyMultiplayerGameMode::TickM2DigSmoke(double Now)
 		// 负例：slot2 在营地发挖矿请求，服务器应因“不在矿洞”拒绝。
 		SendM2DigSmokeDig(FindPlayerStateBySlot(2), FVector(-450.f, 0.f, 130.f));
 
+		// 统一为原单人 8 米矿洞后，中心落点到墙面的距离超过 230cm 挖掘射程；
+		// 测试把 slot0 向左侧墙移动体验距离（正常游戏由玩家自己走近矿壁）。
+		if (APawn* DigPawn = FindPlayerStateBySlot(0) ? FindPlayerStateBySlot(0)->GetPawn() : nullptr)
+		{
+			DigPawn->SetActorLocation(FVector(-300.f, 6380.f, 130.f), false, nullptr, ETeleportType::TeleportPhysics);
+		}
+
 		// 同帧连发两次同方向请求，验证服务器冷却只接受第一下。
-		const FVector AimPoint(-450.f, 6380.f, 150.f);
+		const FVector AimPoint(-440.f, 6380.f, 150.f);
 		SendM2DigSmokeDig(FindPlayerStateBySlot(0), AimPoint);
 		SendM2DigSmokeDig(FindPlayerStateBySlot(0), AimPoint);
 		M2DigSmokeAttempts = 0;
@@ -2263,7 +2664,7 @@ void AstudyMultiplayerGameMode::TickM2DigSmoke(double Now)
 			M2DigSmokeAttempts++;
 			M2DigSmokeNextActionTime = Now + 0.8;
 			UE_LOG(LogTemp, Log, TEXT("[M2DigSmoke] 服务器 holes=%d drops=%d，再次请求挖矿（第 %d 次重试）"), Holes, Drops, M2DigSmokeAttempts);
-			SendM2DigSmokeDig(FindPlayerStateBySlot(0), FVector(-450.f, 6380.f, 150.f));
+			SendM2DigSmokeDig(FindPlayerStateBySlot(0), FVector(-440.f, 6380.f, 150.f));
 		}
 		break;
 	}
@@ -2617,6 +3018,37 @@ void AstudyMultiplayerGameMode::RunM2DailySmokeInitialScenario()
 		Fail(TEXT("slot1 下矿请求失败（晚归费用例前置）"));
 		return;
 	}
+	if (!Slot1->IsInMine())
+	{
+		// 每日共享矿洞现在是当天首次有人下矿才生成：请求已受理并排队。
+		// 等它真正完成（扣费、Zone、倒计时都只在完成时写入）后，再继续后面的晚归前置。
+		M2DailySmokeStep = static_cast<int32>(EM2DailySmokeStep::WaitSlot1EntryForSetup);
+		M2DailySmokeDeadline = Now + 30.0;
+		UE_LOG(LogTemp, Log, TEXT("[M2DailySmoke] slot1 下矿请求已排队，等待每日矿洞按需生成和客户端网格就绪"));
+		return;
+	}
+	ContinueM2DailySmokeAfterSlot1Entry();
+}
+
+void AstudyMultiplayerGameMode::ContinueM2DailySmokeAfterSlot1Entry()
+{
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	auto Fail = [this, Now](const FString& Reason)
+	{
+		UE_LOG(LogTemp, Error, TEXT("[M2DailySmoke] FAIL：%s（step=%d t=%.2f）"), *Reason, M2DailySmokeStep, Now);
+		LogServerSnapshot(TEXT("每日冒烟失败时"));
+		M2DailySmokeStep = static_cast<int32>(EM2DailySmokeStep::Failed);
+		M2DailySmokeDeadline = 0.0;
+	};
+
+	AstudyMultiplayerPlayerState* Slot0 = FindPlayerStateBySlot(0);
+	AstudyMultiplayerPlayerState* Slot1 = FindPlayerStateBySlot(1);
+	APlayerController* PC1 = Slot1 ? Slot1->GetPlayerController() : nullptr;
+	if (!Slot0 || !Slot1 || !PC1)
+	{
+		Fail(TEXT("slot1 下矿完成后找不到 PlayerState/PlayerController"));
+		return;
+	}
 	if (!Slot1->IsInMine() || Slot1->Cash != 2000 || Slot1->RightsBoughtToday != 1 || Slot1->MyTrips != 1)
 	{
 		Fail(TEXT("slot1 下矿后现金/次数/Zone 不符合预期"));
@@ -2729,7 +3161,7 @@ void AstudyMultiplayerGameMode::TickM2DailySmoke(double Now)
 		M2DailySmokeForcedNumber = -1;
 	};
 
-	if (M2DailySmokeStep >= static_cast<int32>(EM2DailySmokeStep::WaitFirstBet)
+	if (M2DailySmokeStep >= static_cast<int32>(EM2DailySmokeStep::WaitSlot1EntryForSetup)
 		&& M2DailySmokeStep <= static_cast<int32>(EM2DailySmokeStep::WaitFinalLocked)
 		&& Now > M2DailySmokeDeadline)
 	{
@@ -2758,6 +3190,16 @@ void AstudyMultiplayerGameMode::TickM2DailySmoke(double Now)
 		M2DailySmokeNextActionTime = 0.0;
 		LogServerSnapshot(TEXT("每日冒烟开始前"));
 		RunM2DailySmokeInitialScenario();
+		break;
+	}
+	case EM2DailySmokeStep::WaitSlot1EntryForSetup:
+	{
+		const AstudyMultiplayerPlayerState* S1 = FindPlayerStateBySlot(1);
+		if (S1 && S1->IsInMine())
+		{
+			UE_LOG(LogTemp, Log, TEXT("[M2DailySmoke] slot1 已完成首次按需下矿，继续验证晚归/每日重置"));
+			ContinueM2DailySmokeAfterSlot1Entry();
+		}
 		break;
 	}
 	case EM2DailySmokeStep::WaitFirstBet:
@@ -3269,14 +3711,45 @@ void AstudyMultiplayerGameMode::TickM2MerchantSmoke(double Now)
 	case EM2MerchantSmokeStep::WaitMine:
 		if (S0->IsInMine() && S0->Cash == 0 && S0->RightsBoughtToday == 1)
 		{
-			UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] 矿长对话 OK：选“买开采权并下矿” -> 服务器扣 4,000 并只传送 slot0 到 Camp 内共享矿洞"));
+			UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] 矿长对话 OK：选“买开采权并下矿” -> 服务器扣 4,000、只传送 slot0 到 Camp 内共享矿洞"));
+			// 给 slot0 一点“刚捡到矿”的测试携带量，等复制后由客户端走进矿洞入口的卸货区。
+			S0->CarriedWeightKg = 5.f;
+			S0->CarriedGoldGrams = 12.f;
+			M2MerchantSmokeNextActionTime = Now + 2.2;
+			M2_MERCHANT_NEXT(SeedUnloadTeleport);
+		}
+		return;
+	case EM2MerchantSmokeStep::SeedUnloadTeleport:
+		if (Now < M2MerchantSmokeNextActionTime)
+		{
+			return;
+		}
+		SendM2MerchantSmokeTeleport(S0, FVector(0.f, 6380.f, 120.f));
+		M2MerchantSmokeNextActionTime = Now + 1.2;
+		M2_MERCHANT_NEXT(WaitUnloadZone);
+		return;
+	case EM2MerchantSmokeStep::WaitUnloadZone:
+		if (Now < M2MerchantSmokeNextActionTime)
+		{
+			return;
+		}
+		if (S0->IsInMine() && S0->CarriedWeightKg <= 0.001f && S0->CarriedGoldGrams <= 0.001f
+			&& FMath::IsNearlyEqual(S0->StashedGoldGrams, 12.f, 0.01f) && S0->GoldGrams <= 0.001f)
+		{
+			UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] 矿洞卸货区 OK：slot0 在矿洞入口红框触发 RequestUnload -> 背负清零，12g 只进暂存（库存仍 0）"));
 			SendM2WorldMineAction(S0, false);
-			M2MerchantSmokeNextActionTime = Now + 0.6;
+			M2MerchantSmokeNextActionTime = Now + 0.8;
 			M2_MERCHANT_NEXT(WaitBackCamp);
 		}
 		return;
 	case EM2MerchantSmokeStep::WaitBackCamp:
 		if (Now < M2MerchantSmokeNextActionTime || S0->IsInMine()) { return; }
+		if (S0->CarriedWeightKg > 0.001f || S0->StashedGoldGrams > 0.001f
+			|| !FMath::IsNearlyEqual(S0->GoldGrams, 12.f, 0.01f))
+		{
+			return;
+		}
+		UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] 回营结算 OK：矿洞暂存的 12g 在回到营地后并入库存黄金（GoldGrams=12，暂存清零）"));
 		M2MerchantSmokeNextActionTime = Now + 0.3;
 		M2_MERCHANT_NEXT(OpenBed);
 		return;
@@ -3314,31 +3787,6 @@ void AstudyMultiplayerGameMode::TickM2MerchantSmoke(double Now)
 		if (!S0->IsReady() && GS->GetReadyPlayerCount() == 0)
 		{
 			UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] 床对话 OK：再次交互选 0 -> 取消准备成功"));
-			// 给 slot0 一点“背着矿回到营地”的测试携带量，等复制后由客户端走进卸货区自动请求卸货。
-			S0->CarriedWeightKg = 5.f;
-			S0->CarriedGoldGrams = 12.f;
-			M2MerchantSmokeNextActionTime = Now + 2.2;
-			M2_MERCHANT_NEXT(SeedUnloadTeleport);
-		}
-		return;
-	case EM2MerchantSmokeStep::SeedUnloadTeleport:
-		if (Now < M2MerchantSmokeNextActionTime)
-		{
-			return;
-		}
-		SendM2MerchantSmokeTeleport(S0, FVector(-120.f, 320.f, 120.f));
-		M2MerchantSmokeNextActionTime = Now + 1.2;
-		M2_MERCHANT_NEXT(WaitUnloadZone);
-		return;
-	case EM2MerchantSmokeStep::WaitUnloadZone:
-		if (Now < M2MerchantSmokeNextActionTime)
-		{
-			return;
-		}
-		if (S0->CarriedWeightKg <= 0.001f && S0->CarriedGoldGrams <= 0.001f
-			&& FMath::IsNearlyEqual(S0->GoldGrams, 12.f, 0.01f))
-		{
-			UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] 卸货区 OK：slot0 带着 5kg/12g 走进 Camp 红框 -> 自动 RequestUnload -> 背负清零，库存黄金 0->12g"));
 			M2DailySmokeForcedNumber = 1;	// 轮盘测试开 1 号红
 			M2MerchantSmokeNextActionTime = Now + 0.4;
 			M2_MERCHANT_NEXT(OpenRoulette);
@@ -3570,8 +4018,384 @@ void AstudyMultiplayerGameMode::PostLogin(APlayerController* NewPlayer)
 		*GetNameSafe(NewPlayer->GetPawn()), NewPS->Cash, NewPS->IsReady() ? 1 : 0);
 }
 
+void AstudyMultiplayerGameMode::TickM2LobbySmoke(double Now)
+{
+#if !UE_BUILD_SHIPPING
+	if (!bM2LobbySmokeStarted)
+	{
+		bM2LobbySmokeStarted = true;
+		M2LobbySmokeStep = static_cast<int32>(EM2LobbySmokeStep::WaitPlayers);
+		UE_LOG(LogTemp, Log, TEXT("[M2LobbySmoke] 启用：验证创建房间后时钟冻结、前3人准备仍不开始、第4人准备才重置到第1天08:00正式开始"));
+	}
+
+	AstudyGameState* GS = GetGameState<AstudyGameState>();
+	if (!GS)
+	{
+		return;
+	}
+	auto FailSmoke = [this, Now](const FString& Reason)
+	{
+		UE_LOG(LogTemp, Error, TEXT("[M2LobbySmoke] FAIL：%s（step=%d t=%.2f）"), *Reason, M2LobbySmokeStep, Now);
+		M2LobbySmokeStep = static_cast<int32>(EM2LobbySmokeStep::Failed);
+		M2LobbySmokeDeadline = 0.0;
+	};
+	if (M2LobbySmokeStep >= static_cast<int32>(EM2LobbySmokeStep::WaitFrozenClock)
+		&& M2LobbySmokeStep <= static_cast<int32>(EM2LobbySmokeStep::WaitStarted)
+		&& Now > M2LobbySmokeDeadline)
+	{
+		FailSmoke(TEXT("等待四人到齐/准备/开局超时"));
+		return;
+	}
+
+	switch (static_cast<EM2LobbySmokeStep>(M2LobbySmokeStep))
+	{
+	case EM2LobbySmokeStep::WaitPlayers:
+	{
+		if (!HasFourValidPlayers() || GetNumPlayers() != MaxStudyPlayers)
+		{
+			return;
+		}
+		if (M2LobbySmokeClockStartTime <= 0.0)
+		{
+			M2LobbySmokeClockStartTime = Now;
+			M2LobbySmokeClockBefore = GS->GetClockMinutes();
+			M2LobbySmokeStep = static_cast<int32>(EM2LobbySmokeStep::WaitFrozenClock);
+			M2LobbySmokeDeadline = Now + 15.0;
+			UE_LOG(LogTemp, Log, TEXT("[M2LobbySmoke] 四人已连入等待大厅：Phase=%d 第%d天 Clock=%.2f Ready=%d/4（先观察2秒）"),
+				static_cast<int32>(GS->GetPhase()), GS->GetDayIndex(), M2LobbySmokeClockBefore, GS->GetReadyPlayerCount());
+		}
+		break;
+	}
+	case EM2LobbySmokeStep::WaitFrozenClock:
+	{
+		if (GS->GetPhase() != EGamePhase::WaitingToStart || GS->GetReadyPlayerCount() != 0
+			|| GS->GetDayIndex() != 1 || !FMath::IsNearlyEqual(GS->GetClockMinutes(), 480.f, 0.001f)
+			|| GS->M2MineExpectedVolumes != 0)
+		{
+			FailSmoke(TEXT("创建房间/四人等待时不是 WaitingToStart 或时钟已经被推进"));
+			return;
+		}
+		if (Now - M2LobbySmokeClockStartTime < 2.0)
+		{
+			return;
+		}
+
+		AstudyPlayerController* PC0 = Cast<AstudyPlayerController>(FindPlayerStateBySlot(0) ? FindPlayerStateBySlot(0)->GetPlayerController() : nullptr);
+		if (!PC0 || HandleMineActionRequest(PC0, true) || HandleRouletteBetRequest(PC0, 500, EStudyRouletteColor::Red))
+		{
+			FailSmoke(TEXT("等待大厅冻结期间仍接受了采矿权购买/轮盘下注"));
+			return;
+		}
+		UE_LOG(LogTemp, Log, TEXT("[M2LobbySmoke] 等待大厅 OK：2秒内时钟保持第1天08:00不动，玩法和矿洞均未启动"));
+
+		for (int32 Slot = 0; Slot < 3; ++Slot)
+		{
+			SendM2DailySmokeReady(FindPlayerStateBySlot(Slot), true);
+		}
+		M2LobbySmokeStep = static_cast<int32>(EM2LobbySmokeStep::WaitThreeReady);
+		M2LobbySmokeDeadline = Now + 15.0;
+		break;
+	}
+	case EM2LobbySmokeStep::WaitThreeReady:
+	{
+		if (GS->GetReadyPlayerCount() != 3)
+		{
+			return;
+		}
+		if (GS->GetPhase() != EGamePhase::WaitingToStart
+			|| !FMath::IsNearlyEqual(GS->GetClockMinutes(), 480.f, 0.001f))
+		{
+			FailSmoke(TEXT("只有3人准备时房间却提前开始或时钟走了"));
+			return;
+		}
+		UE_LOG(LogTemp, Log, TEXT("[M2LobbySmoke] 3/4 已准备：仍为 WaitingToStart，第1天08:00没有变化；发送第4人的准备请求"));
+		SendM2DailySmokeReady(FindPlayerStateBySlot(3), true);
+		M2LobbySmokeStep = static_cast<int32>(EM2LobbySmokeStep::WaitStarted);
+		M2LobbySmokeDeadline = Now + 15.0;
+		break;
+	}
+	case EM2LobbySmokeStep::WaitStarted:
+	{
+		if (GS->GetPhase() != EGamePhase::InProgress)
+		{
+			return;
+		}
+		if (GS->GetDayIndex() != 1 || GS->GetReadyPlayerCount() != 0
+			|| GS->GetClockMinutes() < 480.f || GS->GetClockMinutes() > 486.f)
+		{
+			FailSmoke(TEXT("四人准备后不是从第1天08:00开始，或准备数没有清零"));
+			return;
+		}
+		for (int32 Slot = 0; Slot < MaxStudyPlayers; ++Slot)
+		{
+			const AstudyMultiplayerPlayerState* PS = FindPlayerStateBySlot(Slot);
+			if (!PS || PS->IsReady() || PS->Cash != 4000 || PS->RightsBoughtToday != 0
+				|| PS->MyTrips != 0 || PS->bMandatoryBetDone || PS->IsInMine())
+			{
+				FailSmoke(FString::Printf(TEXT("正式开始重置后 slot%d 的初始状态不正确"), Slot));
+				return;
+			}
+		}
+		UE_LOG(LogTemp, Log,
+			TEXT("[M2LobbySmoke] PASS：4人准备前时钟冻结在480(08:00)；3/4不提前开局；第4人准备后重置到第1天08:00、Ready=0、现金4000、次数0，Phase=InProgress并开始计时（当前%.2f）"),
+			GS->GetClockMinutes());
+		M2LobbySmokeStep = static_cast<int32>(EM2LobbySmokeStep::Done);
+		M2LobbySmokeDeadline = 0.0;
+		break;
+	}
+	case EM2LobbySmokeStep::Done:
+	case EM2LobbySmokeStep::Failed:
+	default:
+		break;
+	}
+#endif
+}
+
+void AstudyMultiplayerGameMode::TickM2MineDailySmoke(double Now)
+{
+#if !UE_BUILD_SHIPPING
+	if (!bM2MineDailySmokeStarted)
+	{
+		bM2MineDailySmokeStarted = true;
+		M2MineDailySmokeStep = static_cast<int32>(EM2MineDailySmokeStep::WaitPlayers);
+		UE_LOG(LogTemp, Log, TEXT("[M2MineSmoke] 启用：验证营地开局不生成矿洞、首次下矿按需生成、同一天共同挖同一座、换日清空后再次按需重建"));
+	}
+
+	AstudyGameState* GS = GetGameState<AstudyGameState>();
+	if (!GS)
+	{
+		return;
+	}
+
+	auto CountMineActors = [this](int32& OutGenerators, int32& OutVolumes, int32& OutHoles, int32& OutDrops)
+	{
+		OutGenerators = 0;
+		OutVolumes = 0;
+		OutHoles = 0;
+		OutDrops = 0;
+		for (TActorIterator<AMineGenerator> It(GetWorld()); It; ++It)
+		{
+			if (IsValid(*It) && !It->IsActorBeingDestroyed()) { ++OutGenerators; }
+		}
+		for (TActorIterator<ADigVolume> It(GetWorld()); It; ++It)
+		{
+			if (IsValid(*It) && !It->IsActorBeingDestroyed())
+			{
+				++OutVolumes;
+				OutHoles += It->DigHoles.Num();
+			}
+		}
+		for (TActorIterator<ADropItem> It(GetWorld()); It; ++It)
+		{
+			if (IsValid(*It) && !It->IsActorBeingDestroyed()) { ++OutDrops; }
+		}
+	};
+
+	auto FailSmoke = [this, Now](const FString& Reason)
+	{
+		UE_LOG(LogTemp, Error, TEXT("[M2MineSmoke] FAIL：%s（step=%d t=%.2f）"), *Reason, M2MineDailySmokeStep, Now);
+		M2MineDailySmokeStep = static_cast<int32>(EM2MineDailySmokeStep::Failed);
+		M2MineDailySmokeDeadline = 0.0;
+	};
+
+	if (M2MineDailySmokeStep >= static_cast<int32>(EM2MineDailySmokeStep::WaitFirstEntry)
+		&& M2MineDailySmokeStep <= static_cast<int32>(EM2MineDailySmokeStep::WaitSecondEntry)
+		&& Now > M2MineDailySmokeDeadline)
+	{
+		FailSmoke(TEXT("等待按需生成/挖矿/换日重置/次日重建超时"));
+		return;
+	}
+
+	int32 Generators = 0, Volumes = 0, Holes = 0, Drops = 0;
+	CountMineActors(Generators, Volumes, Holes, Drops);
+
+	switch (static_cast<EM2MineDailySmokeStep>(M2MineDailySmokeStep))
+	{
+	case EM2MineDailySmokeStep::WaitPlayers:
+	{
+		if (!HasFourValidPlayers() || GetNumPlayers() != MaxStudyPlayers)
+		{
+			M2MineDailySmokeSatisfiedAt = -1.0;
+			return;
+		}
+		if (M2MineDailySmokeSatisfiedAt < 0.0)
+		{
+			M2MineDailySmokeSatisfiedAt = Now + 2.0;
+			return;
+		}
+		if (Now < M2MineDailySmokeSatisfiedAt)
+		{
+			return;
+		}
+		if (GS->GetDayIndex() != 1 || GS->M2MineExpectedVolumes != 0
+			|| Generators != 0 || Volumes != 0 || Holes != 0 || Drops != 0)
+		{
+			FailSmoke(FString::Printf(TEXT("四人在营地等待时矿洞被提前生成：Generators=%d Volumes=%d Holes=%d Drops=%d Expected=%d"),
+				Generators, Volumes, Holes, Drops, GS->M2MineExpectedVolumes));
+			return;
+		}
+		UE_LOG(LogTemp, Log, TEXT("[M2MineSmoke] 初始 OK：四人都已连入营地，但没有矿洞生成器/矿块/掉落（Expected=0）"));
+
+		AstudyMultiplayerPlayerState* S0 = FindPlayerStateBySlot(0);
+		AstudyMultiplayerPlayerState* S1 = FindPlayerStateBySlot(1);
+		if (!S0 || !S1)
+		{
+			FailSmoke(TEXT("找不到 slot0/slot1"));
+			return;
+		}
+		// 两人都通过真实客户端 Server RPC 请求下矿，验证同一天进入同一座共享矿洞。
+		SendM2WorldMineAction(S0, true);
+		SendM2WorldMineAction(S1, true);
+		M2MineDailySmokeStep = static_cast<int32>(EM2MineDailySmokeStep::WaitFirstEntry);
+		M2MineDailySmokeDeadline = Now + 35.0;
+		M2MineDailySmokeSatisfiedAt = -1.0;
+		break;
+	}
+	case EM2MineDailySmokeStep::WaitFirstEntry:
+	{
+		AstudyMultiplayerPlayerState* S0 = FindPlayerStateBySlot(0);
+		AstudyMultiplayerPlayerState* S1 = FindPlayerStateBySlot(1);
+		if (!S0 || !S1 || !S0->IsInMine() || !S1->IsInMine())
+		{
+			return;
+		}
+		if (Generators != 1 || Volumes != 223 || Holes != 0 || Drops != 0
+			|| !IsValid(SharedMineGenerator) || GS->M2MineExpectedVolumes != 223)
+		{
+			FailSmoke(FString::Printf(TEXT("首次按需下矿后矿洞不完整：Gen=%d Vol=%d Holes=%d Drops=%d Expected=%d"),
+				Generators, Volumes, Holes, Drops, GS->M2MineExpectedVolumes));
+			return;
+		}
+		M2MineDailySmokeFirstRevision = GS->M2MineRevision;
+		M2MineDailySmokeFirstGenerator = SharedMineGenerator;
+		UE_LOG(LogTemp, Log,
+			TEXT("[M2MineSmoke] 按需生成/同日共享 OK：slot0 与 slot1 都进入同一座矿洞（唯一生成器，223 块满矿，版本=%d），此前营地等待时 0 块"),
+			M2MineDailySmokeFirstRevision);
+
+		// 和采矿冒烟相同：站到新 8 米矿洞的左侧墙前再挖，230cm 射程才够得着。
+		if (APawn* DigPawn = S0->GetPawn())
+		{
+			DigPawn->SetActorLocation(FVector(-300.f, 6380.f, 130.f), false, nullptr, ETeleportType::TeleportPhysics);
+		}
+		SendM2DigSmokeDig(S0, FVector(-440.f, 6380.f, 150.f));
+		M2MineDailySmokeStep = static_cast<int32>(EM2MineDailySmokeStep::WaitFirstDig);
+		M2MineDailySmokeDeadline = Now + 30.0;
+		break;
+	}
+	case EM2MineDailySmokeStep::WaitFirstDig:
+	{
+		if (Holes <= 0 || Drops <= 0)
+		{
+			return;
+		}
+		UE_LOG(LogTemp, Log, TEXT("[M2MineSmoke] 第一天挖矿 OK：共享矿洞已产生 %d 个洞、%d 个掉落（用于验证次日是否清空）"), Holes, Drops);
+		for (int32 Slot = 0; Slot < MaxStudyPlayers; ++Slot)
+		{
+			if (AstudyMultiplayerPlayerState* PS = FindPlayerStateBySlot(Slot))
+			{
+				PS->bMandatoryBetDone = true;
+				SendM2DailySmokeReady(PS, true);
+			}
+		}
+		M2MineDailySmokeStep = static_cast<int32>(EM2MineDailySmokeStep::WaitDay2Reset);
+		M2MineDailySmokeDeadline = Now + 30.0;
+		M2MineDailySmokeSatisfiedAt = -1.0;
+		break;
+	}
+	case EM2MineDailySmokeStep::WaitDay2Reset:
+	{
+		if (GS->GetDayIndex() != 2 || GS->GetReadyPlayerCount() != 0)
+		{
+			return;
+		}
+		for (int32 Slot = 0; Slot < MaxStudyPlayers; ++Slot)
+		{
+			const AstudyMultiplayerPlayerState* PS = FindPlayerStateBySlot(Slot);
+			if (!PS || PS->IsInMine() || PS->IsReady())
+			{
+				return;
+			}
+		}
+		if (M2MineDailySmokeSatisfiedAt < 0.0)
+		{
+			// 给 Destroy()/网络销毁一个缓冲，确认旧的矿体/掉落确实都清掉了。
+			M2MineDailySmokeSatisfiedAt = Now + 0.6;
+			return;
+		}
+		if (Now < M2MineDailySmokeSatisfiedAt)
+		{
+			return;
+		}
+		if (Generators != 0 || Volumes != 0 || Holes != 0 || Drops != 0 || GS->M2MineExpectedVolumes != 0)
+		{
+			FailSmoke(FString::Printf(TEXT("第 2 天重置不干净：Gen=%d Vol=%d Holes=%d Drops=%d Expected=%d"),
+				Generators, Volumes, Holes, Drops, GS->M2MineExpectedVolumes));
+			return;
+		}
+		UE_LOG(LogTemp, Log, TEXT("[M2MineSmoke] 每日重置 OK：进入第 2 天后旧矿洞的 223 块、洞、掉落全部销毁，且尚未提前重建（Expected=0）"));
+
+		AstudyMultiplayerPlayerState* S2 = FindPlayerStateBySlot(2);
+		if (!S2 || S2->Cash < AstudyGameState::MineRightPrice)
+		{
+			FailSmoke(TEXT("第 2 天找不到有足够现金下矿的 slot2"));
+			return;
+		}
+		SendM2WorldMineAction(S2, true);
+		M2MineDailySmokeStep = static_cast<int32>(EM2MineDailySmokeStep::WaitSecondEntry);
+		M2MineDailySmokeDeadline = Now + 35.0;
+		M2MineDailySmokeSatisfiedAt = -1.0;
+		break;
+	}
+	case EM2MineDailySmokeStep::WaitSecondEntry:
+	{
+		const AstudyMultiplayerPlayerState* S2 = FindPlayerStateBySlot(2);
+		if (!S2 || !S2->IsInMine())
+		{
+			return;
+		}
+		if (M2MineDailySmokeSatisfiedAt < 0.0)
+		{
+			M2MineDailySmokeSatisfiedAt = Now + 0.5;
+			return;
+		}
+		if (Now < M2MineDailySmokeSatisfiedAt)
+		{
+			return;
+		}
+		if (Generators != 1 || Volumes != 223 || Holes != 0 || Drops != 0
+			|| GS->M2MineExpectedVolumes != 223
+			|| GS->M2MineRevision <= M2MineDailySmokeFirstRevision
+			|| M2MineDailySmokeFirstGenerator.Get() == SharedMineGenerator.Get())
+		{
+			FailSmoke(FString::Printf(TEXT("第 2 天首次下矿未生成全新矿洞：Gen=%d Vol=%d Holes=%d Drops=%d Expected=%d Rev=%d(旧=%d)"),
+				Generators, Volumes, Holes, Drops, GS->M2MineExpectedVolumes,
+				GS->M2MineRevision, M2MineDailySmokeFirstRevision));
+			return;
+		}
+		UE_LOG(LogTemp, Log,
+			TEXT("[M2MineSmoke] PASS：第 2 天首次有人下矿时按需重建了全新的 223 块满矿（洞 0、掉落 0，新生成器/新版本=%d）；每日共享矿洞状态刷新通过"),
+			GS->M2MineRevision);
+		M2MineDailySmokeStep = static_cast<int32>(EM2MineDailySmokeStep::Done);
+		M2MineDailySmokeDeadline = 0.0;
+		break;
+	}
+	case EM2MineDailySmokeStep::Done:
+	case EM2MineDailySmokeStep::Failed:
+	default:
+		break;
+	}
+#endif
+}
+
 void AstudyMultiplayerGameMode::Logout(AController* Exiting)
 {
+	if (APlayerController* ExitingPC = Cast<APlayerController>(Exiting))
+	{
+		if (RemovePendingMineEntry(ExitingPC))
+		{
+			UE_LOG(LogTemp, Log, TEXT("[M2Mine] 等待下矿的玩家离开，已取消其排队请求：%s"), *GetNameSafe(ExitingPC));
+		}
+	}
 	const FString LeavingName = Exiting && Exiting->PlayerState ? Exiting->PlayerState->GetPlayerName() : TEXT("?");
 	AstudyMultiplayerPlayerState* LeavingPS = Exiting ? Cast<AstudyMultiplayerPlayerState>(Exiting->PlayerState) : nullptr;
 
@@ -3608,38 +4432,31 @@ void AstudyMultiplayerGameMode::BeginPlay()
 		GI->Rivals.Reset();
 	}
 
-	// 不再使用 SharedWorld 关卡：在 Camp 远离营地的 (0,6500,0) 运行时布置共享矿洞，
-	// 参数与之前共用世界的 82 块矿一致；四名玩家在同一张 Camp 地图内进出矿。
+	// 不再使用 SharedWorld 关卡，矿洞仍和营地共处 Camp 一张地图；但当天第一次有人下矿前
+	// 这里不生成任何矿体，等 HandleMineActionRequest → EnsureSharedMineForToday() 按需生成。
+	// 这样玩家只是连进营地时不会收到 82 个矿块，也不会卡在建网格上。
 	if (UWorld* World = GetWorld())
 	{
-		bool bAlreadyHasMine = false;
-		for (TActorIterator<AMineGenerator> It(World); It; ++It)
+		// 卸货区属于矿洞，不在营地：旧地图如果仍把 M2_UnloadZone 放在营地中部，
+		// 这里在 M2 启动时归位到共享矿洞入口内侧 (0,6380,100)，并改成“矿洞暂存”语义。
+		// （下一次保存 Camp 地图后它就是静态摆在那里的 M2_MineUnloadZone，本段成为幂等修正。）
+		for (TActorIterator<AUnloadZone> It(World); It; ++It)
 		{
-			if (FVector::Dist2D(It->GetActorLocation(), FVector(0.f, 6500.f, 0.f)) < 300.f)
+			AUnloadZone* Zone = *It;
+			if (Zone && Zone->GetActorLocation().Y < 1500.f)
 			{
-				bAlreadyHasMine = true;
-				break;
-			}
-		}
-		if (!bAlreadyHasMine)
-		{
-			const FTransform MineTransform(FRotator::ZeroRotator, FVector(0.f, 6500.f, 0.f));
-			AMineGenerator* Mine = World->SpawnActorDeferred<AMineGenerator>(
-				AMineGenerator::StaticClass(), MineTransform, nullptr, nullptr,
-				ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
-			if (Mine)
-			{
-				Mine->RoomSizeCm = 600.f;
-				Mine->BlockSizeCm = 200.f;
-				Mine->BlockOverlapCm = 10.f;
-				Mine->WallLayers = 2;
-				Mine->WallThicknessBlocks = 1;
-				Mine->bAddCeiling = true;
-				Mine->bHasStashArea = false;
-				Mine->BlockSampleStepCm = 10.f;
-				Mine->BlocksPerFrame = 4;
-				Mine->FinishSpawning(MineTransform);
-				UE_LOG(LogTemp, Log, TEXT("[M2Camp] 已在 Camp 地图 (0,6500,0) 布置共享矿洞（82 块，沿用 M2 挖掘/复制参数）"));
+				Zone->SetActorLocation(FVector(0.f, 6380.f, 100.f), false, nullptr, ETeleportType::TeleportPhysics);
+				Zone->bStashOnly = true;
+				if (Zone->Trigger)
+				{
+					Zone->Trigger->SetBoxExtent(FVector(70.f, 70.f, 100.f), false);
+				}
+				if (Zone->Marker)
+				{
+					Zone->Marker->SetRelativeLocation(FVector(0.f, 0.f, -94.f));
+					Zone->Marker->SetRelativeScale3D(FVector(1.2f, 1.2f, 0.12f));
+				}
+				UE_LOG(LogTemp, Log, TEXT("[M2Camp] 卸货区归位：Camp 中部 -> 矿洞入口内侧 (0,6380,100)，140x140cm 触发范围，改为矿洞暂存"));
 			}
 		}
 	}

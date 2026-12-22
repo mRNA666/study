@@ -10,6 +10,9 @@
 DECLARE_LOG_CATEGORY_EXTERN(LogDig, Log, All);
 
 class UDynamicMeshComponent;
+class UStaticMeshComponent;
+class UStaticMesh;
+class USceneComponent;
 class UMaterialInterface;
 class ADropItem;
 
@@ -33,9 +36,42 @@ class STUDY_API ADigVolume : public AActor
 public:	
 	ADigVolume();
 	virtual void PostNetInit() override;
+	virtual void Tick(float DeltaSeconds) override;
+
+	/**
+	 * M2 每日共享矿洞的入场门槛：本端矿块网格已按复制参数建好，且物理烘焙完成
+	 * （或被挖空而不再需要碰撞）。服务器据此判断这名玩家的客户端已经可以安全传送。
+	 */
+	bool IsMeshReadyForMineEntry() const
+	{
+		return (bUsingBakedBaseline && IsValid(BaselineMesh))
+			|| (bClientMeshBuilt && bClientPhysicsReady && !bPendingClientMeshRebuild);
+	}
+
+	/**
+	 * 服务器通过 ClientM2PrepareMine 只通知“准备下矿的人”开始建本端的每日矿洞网格。
+	 * 版本号对应的那次准备只在本进程生效；未请求下矿、仍留在营地的客户端不会跑 82 块重建。
+	 */
+	static void SetClientMineBuildAllowedRevision(int32 Revision);
 	
-	UPROPERTY(VisibleAnywhere,BlueprintReadOnly,Category = "Dig")
-	TObjectPtr<UDynamicMeshComponent> MeshComp;//组件成员
+	/** 只有第一次被挖到时才创建的动态网格组件；没被挖过的预烘焙矿块不创建它。 */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "Dig")
+	TObjectPtr<UDynamicMeshComponent> MeshComp;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Dig")
+	TObjectPtr<USceneComponent> SceneRoot;
+
+	/** 预烘焙的矿块基础外观：没有洞时直接用这份静态网格与碰撞。 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Dig")
+	TObjectPtr<UStaticMeshComponent> BakedMeshComp;
+
+	/** 从矿洞模板传入的预烘焙矿块；客户端复制到后直接加载同一份资产。 */
+	UPROPERTY(EditAnywhere, Replicated, Category = "Dig")
+	TObjectPtr<UStaticMesh> BaselineMesh;
+
+	/** 生成矿洞的世界原点；噪声按相对它的坐标计算，让同一模板可复用在不同位置。 */
+	UPROPERTY(EditAnywhere, Replicated, Category = "Dig")
+	FVector GeneratorOrigin = FVector::ZeroVector;
 
 	/**
 	 * 岩石材质。设了就会套到网格组件上；留空则显示引擎默认材质（灰格子）。
@@ -188,6 +224,18 @@ protected :
 	UFUNCTION()
 	void OnRep_DigHoles();
 
+	/** 客户端把首次建网格 / 后续挖洞更新排进队，按全局节流每帧最多做一块，避免 82 块同帧卡死。 */
+	void QueueClientMeshRebuild();
+
+	/** 使用预烘焙的静态基础网格；不计算 SDF。 */
+	void ApplyBakedBaseline();
+
+	/** 这一块第一次被挖时：关闭静态基础外观，之后由 MeshComp 显示动态网格。 */
+	void UseDynamicMeshForDig();
+
+	/** 第一次需要动态网格时再 NewObject + Register，避免 223 块未挖矿块承担组件初始化成本。 */
+	void EnsureDynamicMeshComponent();
+
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	/** 已经挖空（网格为空） */
@@ -200,6 +248,16 @@ protected :
 	 */
 	FVector LastKeptCenter = FVector::ZeroVector;
 	bool bHasLastKeptCenter = false;
+
+	/** 仅客户端：本 Actor 是否已至少完成过一次网格重建；以及是否有待重建的更新。 */
+	bool bClientMeshBuilt = false;
+	bool bPendingClientMeshRebuild = false;
+
+	/** 本端网格的碰撞是否已经烘焙完成。远端客户端在 FlushPhysics 成功后才算就绪。 */
+	bool bClientPhysicsReady = false;
+
+	/** 当前是否显示预烘焙静态基础矿块（未被挖过）。 */
+	bool bUsingBakedBaseline = false;
 
 	/** 真正做物理烘焙（很贵，约 30ms@3cm），由计时器延迟调用，避免卡在点击那一帧 */
 	void FlushPhysics();

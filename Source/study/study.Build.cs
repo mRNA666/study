@@ -20,6 +20,7 @@ public class study : ModuleRules
 			"UMG",
 			"Slate",
 			"SlateCore",
+			"PhysicsCore",
 
 			// Dynamic mesh / SDF digging:
 			//   GeometryCore      -> FDynamicMesh3, FMarchingCubes
@@ -28,7 +29,20 @@ public class study : ModuleRules
 			"GeometryFramework"
 		});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { });
+		PrivateDependencyModuleNames.AddRange(new string[] {
+			"AssetRegistry"
+		});
+
+		// 矿洞初始网格的离线烘焙工具（UStudyMineTemplateBakeCommandlet）。
+		// 只在编辑器构建中存在；打包后的游戏仅加载已经烘好的模板资产。
+		if (Target.bBuildEditor)
+		{
+			PrivateDependencyModuleNames.AddRange(new string[] {
+				"UnrealEd",
+				"GeometryScriptingCore",
+				"GeometryScriptingEditor"
+			});
+		}
 
 		PublicIncludePaths.AddRange(new string[] {
 			"study",

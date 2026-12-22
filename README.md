@@ -42,14 +42,21 @@
 ### Camp 联机 M2 与主菜单
 
 现在主菜单（`StudyMenuWidget`）保留了「脏  金 / D I R T Y   G O L D」大标题，下面依次是
-**开始游戏 / 游戏说明 / 设置 / 退出游戏**；「开始游戏」再选择 **单人游戏（原三个 AI 对手）** 或
-**多人游戏（四名真人，无 AI）**。多人页提供「创建房间（主机）」和输入主机地址「加入房间」。
+**开始游戏 / 游戏说明 / 设置 / 退出游戏**；「开始游戏」只有 **单人游戏 / 多人游戏** 两个按钮。
+设置页只有音量/头灯滑块和一个「返回」。多人页提供「创建房间（主机）」和输入主机地址「加入房间」；
+连接失败会回到多人页显示错误供重试，不会落入单人玩法。
 
 - **单人游戏**：仍走原 `studyGameMode` + `studyGameInstance` + 铁头/独眼/疤脸三个 AI 对手；
   `Camp` / `Mine1` 两关和原有商人、工艺品、贷款、排行、结算都保留。
 - **多人游戏**：以原 **`/Game/Maps/Camp`** 为唯一联机地图，由主机的 Listen Server 使用
-  `studyMultiplayerGameMode` 启动；运行时在 Camp 远离营地的 (0,6500,0) 布置共享矿洞（82 块）。
-  不再有 SharedWorld / NetTest 测试关卡。玩家使用原 Camp 的商人、床、轮盘赌台按 **E** 交互
+  `studyMultiplayerGameMode` 启动。**创建/加入房间后先进入等待大厅，时钟冻结在第 1 天 08:00**；
+  四名真人在床边全部准备后才重置并正式开始计时。
+  **当天第一次有人在矿长处买开采权下矿时**，才在 Camp 远离营地的 (0,6500,0) 实例化当天共享矿洞。
+  单人 Mine1 和多人共用同一套 **223 块预烘焙静态模板**（`Content/MineTemplates/Sandstone`）：
+  初始矿块直接加载网格/碰撞，不再跑 SDF/Marching Cubes；只有被挖到的块才创建动态网格局部重建。
+  同一天选择下矿的玩家进入同一座矿洞一起挖；换日清空矿洞与掉落，下一天首次下矿再实例化满矿模板。
+  当前只有一种矿洞，矿洞类型以后再加。不再有 SharedWorld / NetTest 测试关卡。
+  玩家使用原 Camp 的商人、床、轮盘赌台按 **E** 交互
   （沿用的 `StudyHUDWidget` 对话界面，没有新的按钮式 M2 HUD）。联机状态由
   `AstudyGameState` / 各人的 `AstudyMultiplayerPlayerState` 保存并复制。
 
@@ -58,15 +65,16 @@
 | Camp 里的 NPC / 设施 | M2 下当前可用 |
 |---|---|
 | 矿长 | 买开采权并下矿：扣 4,000 币、每日 3 次、只传送本人到 Camp 内的共享矿洞；到期/20:00 由服务器送回营地（F/G/H/J 快捷键已移除） |
-| 床 | 准备 / 取消准备；未完成每日强制注时不能准备 |
+| 床 | 等待大厅：准备开局/取消准备（不要求强制注），四人全准备才正式开始；开局后：完成每日强制注再准备，四人全准备进入下一天 |
 | 黄金黑商 | 按当前黑市价整批卖出库存黄金（好感、砸价、20:00 收摊已接通；部分卖金/掺黄铜暂未迁移） |
 | 正规买家 | 双数日出现，按 1,000 币/g 收黄金，扣共享额度并砸黑市价（工艺品/掺假暂未迁移） |
 | 黑社会 | 借钱 / 还钱，10% 日息、20,000 上限，服务端校验金额 |
 | 轮盘赌台 | 数字输入下注额 → 选红/黑/绿；每天最多 3 注、至少 1 注、首注 500、上限 50%、全押/零现金规则由服务器结算 |
 | 听泉鉴宝 | 原 NPC 保留并可按 E 打开说明，但联机版工艺品与鉴定暂未迁移 |
-| 营地卸货区 | Camp 中央新增的卸货区（HUD 红框标出）：背着矿走进来自动请求卸货，含金进库存黄金，负重清空 |
+| 矿洞卸货区 | 共享矿洞入口内侧 `(0,6380,100)`（HUD 红框标出）：走近自动请求卸货，含金先进个人暂存；回营地时自动并入库存黄金，负重清空 |
 
-挖矿、拾取、挖出的洞/掉落物全队共享都由服务器权威判定；服务器还会处理 20:00 晚归费/自动入库、
+同一天同一座矿洞里的挖矿、拾取、挖出的洞/掉落物由服务器权威判定并共享；掉落物谁先捡到算谁的，
+背包和回营入库的黄金仍归个人。服务器还会处理 20:00 晚归费/自动入库、
 黑市日价/严格度/乘数重置、每日强制注、四人全准备换天、第 12 天操作锁定（不生成第 13 天）。
 `AstudyGameInstance` 的 `Rivals` 在进入 M2 时清空，不参与联机逻辑。
 
@@ -82,7 +90,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-world-smoke
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-dig-smoke.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-daily-smoke.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-merchant-smoke.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-mine-daily-smoke.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Scripts\run-m2-lobby-smoke.ps1
 ```
+
+**编辑器本地试玩**：点 **Play** 默认只起 1 个 Standalone 玩家并显示主菜单；
+`开始游戏 → 多人游戏 → 创建房间（主机）` 后才进入 M2 联机营地。
+不要再把编辑器的 Play 设置为 Listen Server + 4 Clients：那会在同一个编辑器进程里渲染 4 个 PIE 客户端，
+不仅绕过“创建房间”流程，还会因为同机四份渲染负载而严重掉帧。其他真人应从各自客户端的主菜单加入主机地址。
 
 
 

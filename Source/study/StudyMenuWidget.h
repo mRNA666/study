@@ -42,6 +42,9 @@ public:
 	/** ESC 设置菜单（半透明，能看见后面的游戏画面）。 */
 	void ShowPauseMenu();
 
+	/** 加入失败回退后直接打开多人游戏页，显示错误并保留地址供重试。 */
+	void ShowJoinFailedPage();
+
 	/** 全部隐藏 + 解除暂停 + 应用设置。 */
 	void CloseMenu();
 
@@ -94,6 +97,8 @@ protected:
 	UPROPERTY() TObjectPtr<UTextBlock> HeadLightValueText;
 	UPROPERTY() TObjectPtr<UTextBlock> SettingsBackText;
 	UPROPERTY() TObjectPtr<UEditableTextBox> JoinAddressBox;
+	UPROPERTY() TObjectPtr<UButton> JoinButton;
+	UPROPERTY() TObjectPtr<UTextBlock> JoinStatusText;
 
 	bool bMenuOpen = false;
 	EStudyMenuPage CurrentPage = EStudyMenuPage::None;

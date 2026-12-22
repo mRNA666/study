@@ -10,6 +10,8 @@ class ADigVolume;
 class ADropItem;
 class UMaterialInterface;
 class USceneComponent;
+class UMineTemplate;
+class UStaticMesh;
 
 /**
  * 程序生成矿洞。
@@ -79,6 +81,13 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Mine")
 	bool bHasStashArea = true;
 
+	/**
+	 * 是否在上层平台生成玩法服务（暂存卸货区 + 矿洞向导）。
+	 * M2 保留同一个矿洞几何/平台/梯子，但卸货仍走入口红框、不使用单人向导，所以设 false。
+	 */
+	UPROPERTY(EditAnywhere, Category = "Mine")
+	bool bSpawnStashServices = true;
+
 	/** 暂存平台的边长（cm） */
 	UPROPERTY(EditAnywhere, Category = "Mine")
 	float StashPlatformSizeCm = 700.f;
@@ -122,6 +131,15 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Mine")
 	bool IsBuildFinished() const { return bBuildFinished; }
 
+	/** 本矿洞按参数一共会生成多少块矿体（M2 生成前把它复制给客户端用于就绪校验）。 */
+	int32 GetTotalBlocks() const { return PendingBlocks.Num(); }
+
+	/**
+	 * M2 换日清理：只销毁本生成器生出的矿块 / 外壳 / 平台等，不负责矿洞外的世界 Actor。
+	 * 调用后生成器本身由 GameMode 销毁，下一次有人下矿会重新生成一座全新的矿洞。
+	 */
+	void DestroyGeneratedActors();
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -131,10 +149,19 @@ private:
 	{
 		FVector Location = FVector::ZeroVector;
 		FVector ExposedDir = FVector(0.f, 0.f, 1.f);
+		UStaticMesh* TemplateMesh = nullptr;
 	};
 
 	/** 所有待生成的块 */
 	TArray<FBlockSpec> PendingBlocks;
+
+	/** 运行时由本生成器生出的矿块、外壳、平台等；换日清理时逐个销毁，避免残留旧洞。 */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<AActor>> GeneratedActors;
+
+	/** 离线条目 `/Game/MineTemplates/Sandstone/MineTemplate`；有它时矿块直接取预烘焙静态网格。 */
+	UPROPERTY(Transient)
+	TObjectPtr<UMineTemplate> LoadedTemplate;
 
 	int32 NextBlockIndex = 0;
 

@@ -39,6 +39,15 @@ public:
 	/** Constructor */
 	AstudyPlayerController();
 
+	/** M2：本端检查每日共享矿洞的矿块网格是否全部建好，全部就绪后向服务器上报。 */
+	virtual void Tick(float DeltaSeconds) override;
+
+	/** 服务器端查询：这名玩家是否已确认“当前版本”的矿洞网格/碰撞全部就绪。 */
+	bool HasM2MineMeshReadyForRevision(int32 Revision) const
+	{
+		return M2MineReadyRevision == Revision;
+	}
+
 	// ---------------- M2：客户端请求入口（服务器权威） ----------------
 
 	/**
@@ -94,6 +103,10 @@ public:
 	 */
 	UFUNCTION(Client, Reliable)
 	void ClientM2TeleportPawn(FVector Location, FRotator Rotation);
+
+	/** 服务器 -> 请求下矿的客户端：允许开始重建当前版本的每日矿洞网格（未下矿的营地客户端不触发）。 */
+	UFUNCTION(Client, Reliable)
+	void ClientM2PrepareMine(int32 Revision);
 
 	/** 控制台：StudyReady / StudyUnready / StudyState，便于无 UI 时调试状态复制。 */
 	UFUNCTION(Exec)
@@ -184,7 +197,7 @@ public:
 	UFUNCTION(Client, Reliable)
 	void ClientM2MerchantSmokeNumber(float Value);
 
-	/** 仅 -M2MerchantSmoke：把本端 Pawn 移进营地卸货区，验证 AUnloadZone 自动触发 RequestUnload。 */
+	/** 仅 -M2MerchantSmoke：把本端 Pawn 移进矿洞卸货区，验证 AUnloadZone 自动触发 RequestUnload。 */
 	UFUNCTION(Client, Reliable)
 	void ClientM2MerchantSmokeTeleport(float X, float Y, float Z);
 
@@ -226,6 +239,10 @@ protected:
 	/** 客户端 -> 服务器的下矿 / 回营地请求。服务器只认这条连接对应的 PlayerState。 */
 	UFUNCTION(Server, Reliable)
 	void ServerRequestMineAction(bool bEnterMine);
+
+	/** 客户端 -> 服务器：本端当前版本的共享矿洞已全部建好网格并烘焙碰撞，可以传送了。 */
+	UFUNCTION(Server, Reliable)
+	void ServerM2MineMeshesReady(int32 Revision);
 
 	UFUNCTION(Server, Reliable)
 	void ServerRequestUnload();
@@ -273,4 +290,12 @@ protected:
 	TWeakObjectPtr<AMerchant> M2DialogMerchant;
 	EStudyM2DialogPage M2DialogPage = EStudyM2DialogPage::None;
 	int32 M2DialogPendingStake = 0;
+
+	// ---------------- M2 每日共享矿洞：客户端就绪握手 ----------------
+	/** 本端最近一次看到的矿洞实例版本；版本变化时重新等待本端全部矿块就绪。 */
+	int32 M2MineSeenRevision = 0;
+	/** 仅客户端：当前版本是否已经上报过就绪（每个版本只报一次）。 */
+	bool bM2MineReadyReported = false;
+	/** 服务器副本上记录的、该连接已 ACK 的矿洞版本。 */
+	int32 M2MineReadyRevision = 0;
 };

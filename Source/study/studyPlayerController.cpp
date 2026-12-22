@@ -68,6 +68,11 @@ void AstudyPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
 
+	if (IsLocalController())
+	{
+		// 每次本端控制器开始运行都从“未获准建矿洞网格”开始，避免同进程重连/换局沿用旧版本号。
+		ADigVolume::SetClientMineBuildAllowedRevision(0);
+	}
 	
 	// only spawn touch controls on local player controllers
 	if (ShouldUseTouchControls() && IsLocalPlayerController())
@@ -87,6 +92,60 @@ void AstudyPlayerController::BeginPlay()
 		}
 
 	}
+}
+
+void AstudyPlayerController::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	// 只有拥有本地玩家实例的端会做本端网格就绪检查；Dedicated Server 的远程玩家在这里全部跳过。
+	if (!IsLocalController() || !GetWorld())
+	{
+		return;
+	}
+
+	const AstudyGameState* GS = GetWorld()->GetGameState<AstudyGameState>();
+	const AstudyMultiplayerPlayerState* LocalPS = GetPlayerState<AstudyMultiplayerPlayerState>();
+	if (!GS || !LocalPS)
+	{
+		return;
+	}
+
+	const int32 Revision = GS->M2MineRevision;
+	if (M2MineSeenRevision != Revision)
+	{
+		// 换日清场或新一天首次生成都会改版本；上一天已上报的标志必须作废。
+		M2MineSeenRevision = Revision;
+		bM2MineReadyReported = false;
+	}
+
+	if (bM2MineReadyReported || GS->M2MineExpectedVolumes <= 0)
+	{
+		return;
+	}
+
+	int32 Total = 0;
+	int32 Ready = 0;
+	for (TActorIterator<ADigVolume> It(GetWorld()); It; ++It)
+	{
+		++Total;
+		if (It->IsMeshReadyForMineEntry())
+		{
+			++Ready;
+		}
+	}
+
+	if (Total != GS->M2MineExpectedVolumes || Ready != GS->M2MineExpectedVolumes)
+	{
+		return;
+	}
+
+	bM2MineReadyReported = true;
+	ServerM2MineMeshesReady(Revision);
+	UE_LOG(LogTemp, Log,
+		TEXT("[M2Mine] 客户端矿洞网格就绪：%d/%d 块，版本=%d，slot=%d，帧=%llu"),
+		Ready, GS->M2MineExpectedVolumes, Revision, LocalPS->GetSlotIndex(),
+		static_cast<unsigned long long>(GFrameCounter));
 }
 
 void AstudyPlayerController::SetupInputComponent()
@@ -288,6 +347,37 @@ void AstudyPlayerController::ServerSetReady_Implementation(bool bWantsReady)
 	GM->HandleReadyRequest(this, bWantsReady);
 }
 
+void AstudyPlayerController::ServerM2MineMeshesReady_Implementation(int32 Revision)
+{
+	const UWorld* World = GetWorld();
+	const AstudyGameState* GS = World ? World->GetGameState<AstudyGameState>() : nullptr;
+	if (!GS || GS->M2MineRevision != Revision)
+	{
+		UE_LOG(LogTemp, Log, TEXT("[M2Mine] 忽略过期的客户端矿洞就绪 ACK：Revision=%d，当前=%d（%s）"),
+			Revision, GS ? GS->M2MineRevision : -1, *GetNameSafe(this));
+		return;
+	}
+
+	M2MineReadyRevision = Revision;
+	const AstudyMultiplayerPlayerState* StudyPS = GetPlayerState<AstudyMultiplayerPlayerState>();
+	UE_LOG(LogTemp, Log, TEXT("[M2Mine] 服务器收到客户端矿洞就绪：%s slot=%d 版本=%d 矿块=%d"),
+		*GetNameSafe(this), StudyPS ? StudyPS->GetSlotIndex() : -1, Revision, GS->M2MineExpectedVolumes);
+}
+
+void AstudyPlayerController::ClientM2PrepareMine_Implementation(int32 Revision)
+{
+	if (!IsLocalController())
+	{
+		return;
+	}
+
+	// 只需更新本进程共享的允许版本；各 ADigVolume 的 Tick 会在本帧之后开始按节流队列重建。
+	ADigVolume::SetClientMineBuildAllowedRevision(Revision);
+	const AstudyMultiplayerPlayerState* StudyPS = GetPlayerState<AstudyMultiplayerPlayerState>();
+	UE_LOG(LogTemp, Log, TEXT("[M2Mine] 客户端收到开始准备矿洞：版本=%d slot=%d（只重建本人要进入的矿洞）"),
+		Revision, StudyPS ? StudyPS->GetSlotIndex() : -1);
+}
+
 void AstudyPlayerController::StudyReady()
 {
 	RequestSetReady(true);
@@ -364,9 +454,12 @@ bool AstudyPlayerController::BeginM2MerchantInteraction(AMerchant* Merchant, Ast
 	{
 		return false;
 	}
-	if (GS->GetPhase() != EGamePhase::InProgress)
+	const bool bWaitingLobby = GS->GetPhase() == EGamePhase::WaitingToStart;
+	if (GS->GetPhase() != EGamePhase::InProgress && !(bWaitingLobby && Merchant->Kind == EMerchantKind::Bed))
 	{
-		ShowM2Message(TEXT("营地"), TEXT("对局已经锁定，商人们都收摊了。"));
+		ShowM2Message(TEXT("营地"), bWaitingLobby
+			? TEXT("房间正在等待开局，请先到床边准备；正式开始后商人们才营业。")
+			: TEXT("对局已经锁定，商人们都收摊了。"));
 		return true;
 	}
 	M2DialogMerchant = Merchant;
@@ -387,9 +480,12 @@ void AstudyPlayerController::OpenM2MerchantPage(EStudyM2DialogPage Page, const F
 		CloseM2MerchantState();
 		return;
 	}
-	if (GS->GetPhase() != EGamePhase::InProgress)
+	const bool bWaitingLobby = GS->GetPhase() == EGamePhase::WaitingToStart;
+	if (GS->GetPhase() != EGamePhase::InProgress && !(bWaitingLobby && Merchant->Kind == EMerchantKind::Bed))
 	{
-		ShowM2Message(TEXT("营地"), TEXT("对局已经锁定，商人们都收摊了。"));
+		ShowM2Message(TEXT("营地"), bWaitingLobby
+			? TEXT("房间正在等待开局，请先到床边准备；正式开始后商人们才营业。")
+			: TEXT("对局已经锁定，商人们都收摊了。"));
 		return;
 	}
 
@@ -546,6 +642,25 @@ void AstudyPlayerController::OpenM2MerchantPage(EStudyM2DialogPage Page, const F
 	}
 	case EMerchantKind::Bed:
 	{
+		if (GS->GetPhase() == EGamePhase::WaitingToStart)
+		{
+			FString Body = FString::Printf(
+				TEXT("房间等待开始：第 1 天 08:00，时钟已冻结。\n已准备 %d/%d 人。\n\n"
+					"四名真人全部准备后，才会重置状态并正式开始计时。"),
+				GS->GetReadyPlayerCount(), AstudyGameState::MaxPlayers);
+			if (PS->IsReady())
+			{
+				Body += TEXT("\n\n你已经准备好开局，正在等其他玩家。");
+				OpenOptions(Body, { TEXT("取消准备"), TEXT("离开") });
+			}
+			else
+			{
+				Body += TEXT("\n\n要准备开局吗？");
+				OpenOptions(Body, { TEXT("准备开局"), TEXT("离开") });
+			}
+			return;
+		}
+
 		FString Body = FString::Printf(TEXT("现在已经 第 %d/%d 天。\n已准备 %d/%d 人。\n\n"),
 			GS->GetDayIndex(), AstudyGameState::TotalDays, GS->GetReadyPlayerCount(), AstudyGameState::MaxPlayers);
 		if (PS->IsReady())
@@ -694,10 +809,12 @@ bool AstudyPlayerController::HandleM2DialogOption(AMerchant* Merchant, int32 Ind
 		}
 		return true;
 	case EMerchantKind::Bed:
-		if (Index == 0 && GS->GetPhase() == EGamePhase::InProgress)
+		if (Index == 0 && (GS->GetPhase() == EGamePhase::InProgress
+			|| GS->GetPhase() == EGamePhase::WaitingToStart))
 		{
 			const bool bWantsReady = !PS->IsReady();
-			if (PS->IsReady() || PS->HasCompletedMandatoryBet())
+			if (GS->GetPhase() == EGamePhase::WaitingToStart
+				|| PS->IsReady() || PS->HasCompletedMandatoryBet())
 			{
 				CloseM2MerchantState();
 				RequestSetReady(bWantsReady);

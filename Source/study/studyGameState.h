@@ -79,6 +79,22 @@ public:
 	/** 正规买家双数日补货线：共享池不足 300 g 时补到 300 g。 */
 	static constexpr float BuyerQuotaMinPerWindow = 300.f;
 
+	// ---------------- M2 每日共享矿洞 ----------------
+
+	/**
+	 * 当前这一天共享矿洞已经生成了多少矿块；0 = 今天还没有人下矿、矿洞尚未生成。
+	 * 客户端用它与本端已建好网格/碰撞的 ADigVolume 数量对照，全部就绪后才通知服务器可以传送。
+	 */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Mine")
+	int32 M2MineExpectedVolumes = 0;
+
+	/**
+	 * 共享矿洞实例版本。每天清理、以及当天首次生成时都会递增；
+	 * 客户端只在当前版本的矿块全部就绪后上报一次，服务器不会接受上一天的旧 ACK。
+	 */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Mine")
+	int32 M2MineRevision = 0;
+
 	/** 一天从 8:00 开始，20:00 结束；1 真实秒 = 1 游戏分钟（60 秒 = 1 游戏小时） */
 	static constexpr float DayStartMinutes = 8.f * 60.f;
 	static constexpr float DayEndMinutes = 20.f * 60.f;
