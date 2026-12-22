@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/GameStateBase.h"
 #include "studyMatchTypes.h"
+#include "StudyGameRules.h"
 #include "studyGameState.generated.h"
 
 /**
@@ -47,29 +48,29 @@ public:
 	// ---------------- M2 对局规则常量（与旧单机当前基线一致） ----------------
 
 	static constexpr int32 MaxPlayers = 4;
-	static constexpr int32 TotalDays = 12;
-	static constexpr int32 StartingCash = 4000;
+	static constexpr int32 TotalDays = StudyRules::TotalDays;
+	static constexpr int32 StartingCash = StudyRules::StartingCash;
 	static constexpr int32 StartingFenceFavor = 60;
 
 	/** M2 共享世界：下矿一次的固定费用、每天上限、一次开采实时秒数（与旧单机当前口径一致） */
-	static constexpr int32 MineRightPrice = 4000;
-	static constexpr int32 MaxMineRightsPerDay = 3;
-	static constexpr float MineDurationSeconds = 180.f;
-	static constexpr float MaxCarryWeightKg = 50.f;
+	static constexpr int32 MineRightPrice = StudyRules::MineRightPrice;
+	static constexpr int32 MaxMineRightsPerDay = StudyRules::MaxMineRightsPerDay;
+	static constexpr float MineDurationSeconds = StudyRules::MineDurationSeconds;
+	static constexpr float MaxCarryWeightKg = StudyRules::MaxCarryWeightKg;
 
 	/** v4.0 每日强制注 / 轮盘初值 */
 	static constexpr int32 RouletteMinBet = 500;
 	static constexpr int32 RouletteMaxBetsPerDay = 3;
 	static constexpr float RouletteMaxStakeFraction = 0.5f;
 	static constexpr float RouletteRedBlackPayout = 2.f;
-	static constexpr float RouletteGreenPayout = 36.f;
+	static constexpr float RouletteGreenPayout = StudyRules::RouletteGreenPayout;
 
 	/** 20:00 还在矿洞的晚归费；现金不够时扣到 0。 */
-	static constexpr int32 LateReturnFee = 2000;
+	static constexpr int32 LateReturnFee = StudyRules::LateReturnFee;
 
 	/** 黑社会日息；只在每天早上滚一次。 */
-	static constexpr float LoanDailyRate = 0.10f;
-	static constexpr int32 LoanLimit = 20000;
+	static constexpr float LoanDailyRate = StudyRules::LoanDailyRate;
+	static constexpr int32 LoanLimit = StudyRules::LoanLimit;
 
 	/** 黑市每日基础价的重掷区间；第 1 天严格度为 0，之后 0.05~1。 */
 	static constexpr float BlackMarketDailyRateMin = 0.55f;
@@ -78,7 +79,7 @@ public:
 	static constexpr float FenceStrictnessMax = 1.f;
 
 	/** 正规买家双数日补货线：共享池不足 300 g 时补到 300 g。 */
-	static constexpr float BuyerQuotaMinPerWindow = 300.f;
+	static constexpr float BuyerQuotaMinPerWindow = StudyRules::BuyerQuotaMinPerWindow;
 
 	// ---------------- M2 每日共享矿洞 ----------------
 
@@ -97,16 +98,16 @@ public:
 	int32 M2MineRevision = 0;
 
 	/** 一天从 8:00 开始，20:00 结束；1 真实秒 = 1 游戏分钟（60 秒 = 1 游戏小时） */
-	static constexpr float DayStartMinutes = 8.f * 60.f;
-	static constexpr float DayEndMinutes = 20.f * 60.f;
-	static constexpr float RealSecondsPerGameHour = 60.f;
+	static constexpr float DayStartMinutes = StudyRules::DayStartMinutes;
+	static constexpr float DayEndMinutes = StudyRules::DayEndMinutes;
+	static constexpr float RealSecondsPerGameHour = StudyRules::RealSecondsPerGameHour;
 
 	/** 正规基准价：1 g 黄金 = 1000 币 */
-	static constexpr int32 BasePricePerGram = 1000;
+	static constexpr int32 BasePricePerGram = StudyRules::BasePricePerGram;
 
 	/** 黑市初始日价 / 正规买家一季初始额度 */
 	static constexpr float InitialBlackMarketDailyRate = 0.65f;
-	static constexpr float InitialBuyerQuotaGrams = 2000.f;
+	static constexpr float InitialBuyerQuotaGrams = StudyRules::InitialBuyerQuotaGrams;
 
 	/** 旧单机结算面板用过的黑市系数，保留给仍在引用它的单机代码。 */
 	static constexpr float BlackMarketRate = 0.65f;

@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Engine/GameInstance.h"
 #include "studyMatchTypes.h"
+#include "StudyGameRules.h"
 #include "studyGameInstance.generated.h"
 
 /**
@@ -156,16 +157,16 @@ public:
 	/**
 	 * 当前欠款 = 本金 + 累计利息 − 已还。
 	 * 每天醒来滚一次：LoanBalance ×= (1 + LoanDailyRate)
-	 * —— 也就是"利滚利"，不还就是每天多 3%。
+	 * —— 也就是"利滚利"。
 	 */
 	UPROPERTY(BlueprintReadOnly, Category = "Loan")
 	float LoanBalance = 0.f;
 
 	/** 日息 10%（利滚利，借一天不还就多一成） */
-	static constexpr float LoanDailyRate = 0.10f;
+	static constexpr float LoanDailyRate = StudyRules::LoanDailyRate;
 
 	/** 欠款上限（含已经滚出来的利息）。没有上限的话借钱=白送钱，经济会被刷爆 */
-	static constexpr int32 LoanLimit = 20000;
+	static constexpr int32 LoanLimit = StudyRules::LoanLimit;
 
 	bool HasLoan() const { return LoanBalance >= 1.f; }
 
@@ -173,10 +174,10 @@ public:
 	int32 GetLoanOwed() const { return FMath::RoundToInt(LoanBalance); }
 
 	/** 今天不还，明天会多欠这么多（界面上给玩家看） */
-	int32 GetLoanDailyInterest() const { return FMath::RoundToInt(LoanBalance * LoanDailyRate); }
+	int32 GetLoanDailyInterest() const { return StudyRules::LoanInterest(LoanBalance); }
 
 	/** 还能再借多少 */
-	int32 GetLoanRoom() const { return FMath::Max(0, LoanLimit - FMath::RoundToInt(LoanBalance)); }
+	int32 GetLoanRoom() const { return StudyRules::LoanRoom(LoanBalance); }
 
 	/** 借钱（进现金）。返回 false = 金额不合法或超过额度 */
 	bool TakeLoan(int32 Amount);
@@ -195,7 +196,7 @@ public:
 	 * 这样"玩家调一个数"和"AI 用同一个数"永远一致（没有轮盘时用这个默认值）。
 	 */
 	UPROPERTY(BlueprintReadOnly, Category = "Loan")
-	int32 RouletteGreenMultiplier = 36;
+	int32 RouletteGreenMultiplier = StudyRules::RouletteGreenPayout;
 
 	/** 欧式 37 格：0 = 绿，其余 18 红 18 黑。返回 0 红 / 1 黑 / 2 绿 */
 	static int32 RouletteColorOf(int32 Pocket);
@@ -446,35 +447,35 @@ public:
 	// ---------------- 常量 ----------------
 
 	/** 一天从几点开始（8:00） */
-	static constexpr float DayStartMinutes = 8.f * 60.f;
+	static constexpr float DayStartMinutes = StudyRules::DayStartMinutes;
 
 	/** 白天结束（20:00）。到点后时间停住，玩家必须去床上睡。
 	 *  8:00 → 20:00 = 12 小时；配合 RealSecondsPerGameHour = 60，正好 12 真实分钟。 */
-	static constexpr float DayEndMinutes = 20.f * 60.f;
+	static constexpr float DayEndMinutes = StudyRules::DayEndMinutes;
 
 	/** 每天最多买几次开采权 */
-	static constexpr int32 MaxMineRightsPerDay = 3;
+	static constexpr int32 MaxMineRightsPerDay = StudyRules::MaxMineRightsPerDay;
 
 	/** 1 游戏小时 = 多少真实秒（60 → 1 真实秒 = 1 游戏分钟） */
-	static constexpr float RealSecondsPerGameHour = 60.f;
+	static constexpr float RealSecondsPerGameHour = StudyRules::RealSecondsPerGameHour;
 
 	/** 一局总共几天（PRD §2.3：一季 12 个游戏日） */
-	static constexpr int32 TotalDays = 12;
+	static constexpr int32 TotalDays = StudyRules::TotalDays;
 
 	/** 一次开采能挖多久（真实秒） */
-	static constexpr float MineDurationSeconds = 180.f;
+	static constexpr float MineDurationSeconds = StudyRules::MineDurationSeconds;
 
 	/** 开局启动资金（币）。够买一次开采权，之后要靠卖金赚 */
-	static constexpr int32 StartingCash = 4000;
+	static constexpr int32 StartingCash = StudyRules::StartingCash;
 
 	/** 正规买家一季总共能收多少克足金（PRD §2.9：全场共享池子，先到先得） */
-	static constexpr float BuyerQuotaPerSeason = 2000.f;
+	static constexpr float BuyerQuotaPerSeason = StudyRules::InitialBuyerQuotaGrams;
 
 	/** 池子不足这个数时，下一个窗口补到它（避免季末只剩碎额度、窗口形同虚设） */
-	static constexpr float BuyerQuotaMinPerWindow = 300.f;
+	static constexpr float BuyerQuotaMinPerWindow = StudyRules::BuyerQuotaMinPerWindow;
 
 	/** 20:00 还在矿洞里，向导来接你的路费 */
-	static constexpr int32 LatePickupFee = 2000;
+	static constexpr int32 LatePickupFee = StudyRules::LateReturnFee;
 
 	/**
 	 * 黑市回收价的硬地板（币/克）。

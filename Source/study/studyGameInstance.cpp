@@ -173,7 +173,7 @@ void UstudyGameInstance::ApplyBlackMarketDump(float Grams)
 	// 卖 15 g → 价格 -3%；地板 60%，防止几个人一起砸到底
 	// （v3.24 从 0.004 降到 0.002：四个人一季往市场里倒两千多克，
 	//   原来那个速率让抛售永远快过回血，价格常年钉在地板上。）
-	BlackMarketMultiplier = FMath::Clamp(BlackMarketMultiplier - Grams * 0.002f, 0.60f, 1.f);
+	BlackMarketMultiplier = StudyRules::MarketMultiplierAfterSale(BlackMarketMultiplier, Grams);
 }
 
 void UstudyGameInstance::TickRivals(float DeltaSeconds)
@@ -201,7 +201,7 @@ void UstudyGameInstance::TickRivals(float DeltaSeconds)
 	RivalClock += DeltaSeconds * GameMinutesPerSecond;
 
 	// 黑市价随时间恢复（每秒 0.0012 → 跌 6% 大约 50 秒回满）
-	BlackMarketMultiplier = FMath::Min(1.f, BlackMarketMultiplier + DeltaSeconds * 0.0012f);
+	BlackMarketMultiplier = StudyRules::MarketMultiplierAfterRecovery(BlackMarketMultiplier, DeltaSeconds);
 
 	for (int32 i = 0; i < Rivals.Num(); ++i)
 	{
@@ -777,53 +777,27 @@ void UstudyGameInstance::RefillShelfIfNeeded()
 
 float UstudyGameInstance::GetFavorFactor() const
 {
-	// PRD §2.9 四档收购价 68 / 65 / 58 / 50，除以基准 65 得到乘数
-	if (FenceFavor >= 80) { return 1.046f; }	// 老主顾
-	if (FenceFavor >= 55) { return 1.000f; }	// 熟人
-	if (FenceFavor >= 30) { return 0.892f; }	// 生面孔
-	return 0.769f;								// 麻烦精
+	return StudyRules::FenceTerms(FenceFavor).FavorFactor;
 }
 
 int32 UstudyGameInstance::GetFavorPercent() const
 {
-	if (FenceFavor >= 80) { return 68; }
-	if (FenceFavor >= 55) { return 65; }
-	if (FenceFavor >= 30) { return 58; }
-	return 50;
+	return StudyRules::FenceTerms(FenceFavor).Percent;
 }
 
 FString UstudyGameInstance::GetFavorLabel() const
 {
-	if (FenceFavor >= 80) { return TEXT("老主顾"); }
-	if (FenceFavor >= 55) { return TEXT("熟人"); }
-	if (FenceFavor >= 30) { return TEXT("生面孔"); }
-	return TEXT("麻烦精");
+	return StudyRules::FenceTerms(FenceFavor).Label;
 }
 
 float UstudyGameInstance::GetFencePricePerGram() const
 {
-	// 顺序固定：正规基准价 × 当天基础价 × 抛售砸价 × 好感系数（PRD §2.9 硬约束）
-	const float Raw = static_cast<float>(AstudyGameState::BasePricePerGram)
-		* BlackMarketDailyRate
-		* BlackMarketMultiplier
-		* GetFavorFactor();
-
-	// v3.24：硬地板，而且地板本身跟着好感档走 ——
-	// 四个人一季往市场里倒两千多克，砸价会长期钉在 0.60，
-	// 要是四档拿同一个地板，好感度在后期就等于不存在了。
-	return FMath::Max(Raw, GetFenceFloorPrice());
+	return StudyRules::FencePricePerGram(BlackMarketDailyRate, BlackMarketMultiplier, FenceFavor);
 }
 
 float UstudyGameInstance::GetFenceFloorPrice() const
 {
-	//   老主顾 68% → 460 × 68/65 = 481
-	//   熟人   65% → 460（基准）
-	//   生面孔 58% → 440（内插，玩家没指定）
-	//   麻烦精 50% → 420（玩家指定：按比例本来是 354，和熟人的差得太狠）
-	if (FenceFavor >= 80) { return 481.f; }
-	if (FenceFavor >= 55) { return 460.f; }
-	if (FenceFavor >= 30) { return 440.f; }
-	return 420.f;
+	return StudyRules::FenceTerms(FenceFavor).FloorPrice;
 }
 
 void UstudyGameInstance::RollDailyStrictness()
@@ -964,42 +938,17 @@ int32 UstudyGameInstance::GetMyAssetTotal() const
 
 int32 UstudyGameInstance::RouletteColorOf(int32 Pocket)
 {
-	if (Pocket == 0)
-	{
-		return 2;	// 0 = 绿
-	}
-
-	static const int32 Reds[] =
-	{
-		1, 3, 5, 7, 9, 12, 14, 16, 18,
-		19, 21, 23, 25, 27, 30, 32, 34, 36
-	};
-
-	for (int32 N : Reds)
-	{
-		if (N == Pocket)
-		{
-			return 0;
-		}
-	}
-
-	return 1;
+	return static_cast<int32>(StudyRouletteColorOf(Pocket));
 }
 
 int32 UstudyGameInstance::RollRoulettePocket()
 {
-	return FMath::RandRange(0, 36);
+	return StudyRules::RollRoulettePocket();
 }
 
 FString UstudyGameInstance::RouletteColorText(int32 Color)
 {
-	switch (Color)
-	{
-	case 0:  return TEXT("红");
-	case 1:  return TEXT("黑");
-	case 2:  return TEXT("绿");
-	default: return TEXT("？");
-	}
+	return Color >= 0 && Color <= 2 ? StudyRouletteColorName(static_cast<EStudyRouletteColor>(Color)) : TEXT("？");
 }
 
 // ==================== 黑社会的放数 ====================
@@ -1035,20 +984,14 @@ bool UstudyGameInstance::RepayLoan(int32 Amount)
 	}
 
 	// 三个上限取最小：想还的 / 手上的现金 / 实际欠款
-	const int32 Pay = FMath::Min3(Amount, Cash, FMath::CeilToInt(LoanBalance));
+	const int32 Pay = StudyRules::RepaymentAmount(Amount, Cash, LoanBalance);
 	if (Pay <= 0)
 	{
 		return false;
 	}
 
 	Cash -= Pay;
-	LoanBalance = FMath::Max(0.f, LoanBalance - static_cast<float>(Pay));
-
-	// 尾差（0.4 币这种）直接抹掉，免得永远差一点点还清
-	if (LoanBalance < 1.f)
-	{
-		LoanBalance = 0.f;
-	}
+	LoanBalance = StudyRules::BalanceAfterRepayment(LoanBalance, Pay);
 
 	UE_LOG(LogTemp, Log, TEXT("[Loan] 还了 %d 币 → 欠款 %d（现金 %d）"),
 		Pay, GetLoanOwed(), Cash);

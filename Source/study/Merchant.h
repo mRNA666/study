@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "StudyGameRules.h"
 #include "Merchant.generated.h"
 
 class UStaticMeshComponent;
@@ -90,7 +91,7 @@ public:
 
 	/** 开采权价格（币） */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Merchant")
-	int32 MineRightPrice = 4000;
+	int32 MineRightPrice = StudyRules::MineRightPrice;
 
 	/** 交互半径（cm） */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Merchant")

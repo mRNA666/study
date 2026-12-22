@@ -26,14 +26,21 @@ enum class EStudyRouletteColor : uint8
 	Green	UMETA(DisplayName = "绿")
 };
 
-/** 欧式轮盘号码 -> 颜色；全服唯一口径。 */
+/** 欧式轮盘号码 -> 颜色；与单人轮盘模型及 AI 共用真实红黑号码表。 */
 inline EStudyRouletteColor StudyRouletteColorOf(int32 Number)
 {
 	if (Number == 0)
 	{
 		return EStudyRouletteColor::Green;
 	}
-	return (Number % 2 == 1) ? EStudyRouletteColor::Red : EStudyRouletteColor::Black;
+	switch (Number)
+	{
+	case 1: case 3: case 5: case 7: case 9: case 12: case 14: case 16: case 18:
+	case 19: case 21: case 23: case 25: case 27: case 30: case 32: case 34: case 36:
+		return EStudyRouletteColor::Red;
+	default:
+		return EStudyRouletteColor::Black;
+	}
 }
 
 inline const TCHAR* StudyRouletteColorName(EStudyRouletteColor Color)

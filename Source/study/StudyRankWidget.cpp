@@ -1,6 +1,7 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "StudyRankWidget.h"
+#include "UI/StudyUIFactory.h"
 #include "studyCharacter.h"
 #include "studyGameInstance.h"
 
@@ -15,20 +16,6 @@
 
 namespace
 {
-	FSlateFontInfo RankUIFont(int32 Size, bool bBold = false)
-	{
-		return FCoreStyle::GetDefaultFontStyle(bBold ? "Bold" : "Regular", Size);
-	}
-
-	UTextBlock* RankUIText(UWidgetTree* Tree, const FString& Str, int32 Size,
-		const FLinearColor& Color, bool bBold = false)
-	{
-		UTextBlock* T = Tree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
-		T->SetText(FText::FromString(Str));
-		T->SetFont(RankUIFont(Size, bBold));
-		T->SetColorAndOpacity(FSlateColor(Color));
-		return T;
-	}
 
 	void RankUIRow(UVerticalBox* Box, UWidget* W, float PadY = 6.f)
 	{
@@ -51,16 +38,16 @@ TSharedRef<SWidget> UStudyRankWidget::RebuildWidget()
 
 void UStudyRankWidget::BuildLayout()
 {
-	const FLinearColor Gold(0.95f, 0.78f, 0.28f, 1.f);
-	const FLinearColor White(0.92f, 0.92f, 0.95f, 1.f);
-	const FLinearColor Dim(0.65f, 0.65f, 0.70f, 1.f);
+	const FLinearColor Gold = StudyUI::Theme().Accent;
+	const FLinearColor White = StudyUI::Theme().Text;
+	const FLinearColor Dim = StudyUI::Theme().Muted;
 
 	// 根：画布（全透明），中间放一块半透明面板
 	UCanvasPanel* Canvas = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass());
 	WidgetTree->RootWidget = Canvas;
 
 	PanelBorder = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	PanelBorder->SetBrushColor(FLinearColor(0.02f, 0.02f, 0.03f, 0.78f));
+	StudyUI::Panel(PanelBorder, .92f);
 	PanelBorder->SetPadding(FMargin(36.f, 26.f));
 
 	RowBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
@@ -74,19 +61,19 @@ void UStudyRankWidget::BuildLayout()
 		CanvasSlot->SetPosition(FVector2D::ZeroVector);
 	}
 
-	RankUIRow(RowBox, RankUIText(WidgetTree, TEXT("资 产 排 行"), 34, Gold, true), 2.f);
-	RankUIRow(RowBox, RankUIText(WidgetTree, TEXT("按 Tab 关闭"), 18, Dim), 0.f);
+	RankUIRow(RowBox, StudyUI::Text(WidgetTree, TEXT("资 产 排 行"), 34, Gold, true), 2.f);
+	RankUIRow(RowBox, StudyUI::Text(WidgetTree, TEXT("按 Tab 关闭"), 18, Dim), 0.f);
 
 	// 四行名次（文字在 Refresh 里填）
 	for (int32 i = 0; i < 4; ++i)
 	{
-		UTextBlock* Line = RankUIText(WidgetTree, TEXT(""), 28, White);
+		UTextBlock* Line = StudyUI::Text(WidgetTree, TEXT(""), 28, White);
 		RowTexts.Add(Line);
 		RankUIRow(RowBox, Line, 4.f);
 	}
 
 	// 底部：黑市行情
-	MarketText = RankUIText(WidgetTree, TEXT(""), 20, Dim);
+	MarketText = StudyUI::Text(WidgetTree, TEXT(""), 20, Dim);
 	RankUIRow(RowBox, MarketText, 10.f);
 
 	SetVisibility(ESlateVisibility::Collapsed);
@@ -172,8 +159,8 @@ void UStudyRankWidget::Refresh()
 	// 资产从高到低
 	List.Sort([](const FEntry& A, const FEntry& B) { return A.Asset > B.Asset; });
 
-	const FLinearColor Gold(0.95f, 0.78f, 0.28f, 1.f);
-	const FLinearColor White(0.92f, 0.92f, 0.95f, 1.f);
+	const FLinearColor Gold = StudyUI::Theme().Accent;
+	const FLinearColor White = StudyUI::Theme().Text;
 
 	for (int32 i = 0; i < RowTexts.Num(); ++i)
 	{

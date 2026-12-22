@@ -1,6 +1,7 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "StudyBagWidget.h"
+#include "UI/StudyUIFactory.h"
 #include "studyGameInstance.h"
 
 #include "Blueprint/WidgetTree.h"
@@ -14,23 +15,6 @@
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
 
-namespace
-{
-	FSlateFontInfo BagFont(int32 Size, bool bBold = false)
-	{
-		return FCoreStyle::GetDefaultFontStyle(bBold ? "Bold" : "Regular", Size);
-	}
-
-	UTextBlock* BagText(UWidgetTree* Tree, const FString& Str, int32 Size,
-		const FLinearColor& Color, bool bBold = false)
-	{
-		UTextBlock* T = Tree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
-		T->SetText(FText::FromString(Str));
-		T->SetFont(BagFont(Size, bBold));
-		T->SetColorAndOpacity(FSlateColor(Color));
-		return T;
-	}
-}
 
 TSharedRef<SWidget> UStudyBagWidget::RebuildWidget()
 {
@@ -52,15 +36,15 @@ void UStudyBagWidget::NativeConstruct()
 
 void UStudyBagWidget::BuildLayout()
 {
-	const FLinearColor Gold(0.95f, 0.78f, 0.28f, 1.f);
-	const FLinearColor White(0.92f, 0.92f, 0.95f, 1.f);
-	const FLinearColor Dim(0.62f, 0.62f, 0.68f, 1.f);
+	const FLinearColor Gold = StudyUI::Theme().Accent;
+	const FLinearColor White = StudyUI::Theme().Text;
+	const FLinearColor Dim = StudyUI::Theme().Muted;
 
 	UCanvasPanel* Canvas = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass());
 	WidgetTree->RootWidget = Canvas;
 
 	PanelBorder = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	PanelBorder->SetBrushColor(FLinearColor(0.02f, 0.02f, 0.03f, 0.86f));
+	StudyUI::Panel(PanelBorder, .96f);
 	PanelBorder->SetPadding(FMargin(30.f, 22.f));
 
 	if (UCanvasPanelSlot* CanvasSlot = Canvas->AddChildToCanvas(PanelBorder))
@@ -74,12 +58,12 @@ void UStudyBagWidget::BuildLayout()
 	ListBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	PanelBorder->SetContent(ListBox);
 
-	if (UVerticalBoxSlot* S = ListBox->AddChildToVerticalBox(BagText(WidgetTree, TEXT("工艺品背包"), 32, Gold, true)))
+	if (UVerticalBoxSlot* S = ListBox->AddChildToVerticalBox(StudyUI::Text(WidgetTree, TEXT("工艺品背包"), 32, Gold, true)))
 	{
 		S->SetPadding(FMargin(0.f, 0.f, 0.f, 4.f));
 		S->SetHorizontalAlignment(HAlign_Left);
 	}
-	if (UVerticalBoxSlot* S = ListBox->AddChildToVerticalBox(BagText(WidgetTree, TEXT("按 B 关闭"), 18, Dim)))
+	if (UVerticalBoxSlot* S = ListBox->AddChildToVerticalBox(StudyUI::Text(WidgetTree, TEXT("按 B 关闭"), 18, Dim)))
 	{
 		S->SetPadding(FMargin(0.f, 0.f, 0.f, 12.f));
 		S->SetHorizontalAlignment(HAlign_Left);
@@ -87,7 +71,7 @@ void UStudyBagWidget::BuildLayout()
 
 	for (int32 i = 0; i < 14; ++i)
 	{
-		UTextBlock* Line = BagText(WidgetTree, TEXT(""), 22, White);
+		UTextBlock* Line = StudyUI::Text(WidgetTree, TEXT(""), 22, White);
 		Lines.Add(Line);
 		if (UVerticalBoxSlot* S = ListBox->AddChildToVerticalBox(Line))
 		{
@@ -96,7 +80,7 @@ void UStudyBagWidget::BuildLayout()
 		}
 	}
 
-	SumText = BagText(WidgetTree, TEXT(""), 22, Dim, true);
+	SumText = StudyUI::Text(WidgetTree, TEXT(""), 22, Dim, true);
 	if (UVerticalBoxSlot* S = ListBox->AddChildToVerticalBox(SumText))
 	{
 		S->SetPadding(FMargin(0.f, 14.f, 0.f, 0.f));
@@ -213,7 +197,7 @@ void UStudyBagWidget::Refresh()
 				*UstudyGameInstance::GetCategoryName(It.Category), It.NominalGrams,
 				It.RealPurity * 100.f,
 				FMath::RoundToInt(It.NominalGrams * It.RealPurity * 1000.f))));
-			Lines[i]->SetColorAndOpacity(FSlateColor(FLinearColor(0.92f, 0.92f, 0.95f, 1.f)));
+			Lines[i]->SetColorAndOpacity(FSlateColor(StudyUI::Theme().Text));
 		}
 		else
 		{
@@ -221,7 +205,7 @@ void UStudyBagWidget::Refresh()
 				TEXT("· %-6s  标称 %.0f g   黑商报 %.0f%%   鉴定：—"),
 				*UstudyGameInstance::GetCategoryName(It.Category), It.NominalGrams,
 				It.DeclaredPurity * 100.f)));
-			Lines[i]->SetColorAndOpacity(FSlateColor(FLinearColor(0.70f, 0.70f, 0.74f, 1.f)));
+			Lines[i]->SetColorAndOpacity(FSlateColor(StudyUI::Theme().Muted));
 		}
 	}
 

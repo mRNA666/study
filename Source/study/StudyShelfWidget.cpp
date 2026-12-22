@@ -1,6 +1,7 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "StudyShelfWidget.h"
+#include "UI/StudyUIFactory.h"
 #include "studyGameInstance.h"
 #include "Merchant.h"
 #include "StudySounds.h"
@@ -8,6 +9,7 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
+#include "Components/ButtonSlot.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/HorizontalBox.h"
@@ -21,23 +23,6 @@
 #include "Kismet/GameplayStatics.h"
 #include "InputCoreTypes.h"
 
-namespace
-{
-	FSlateFontInfo ShelfFont(int32 Size, bool bBold = false)
-	{
-		return FCoreStyle::GetDefaultFontStyle(bBold ? "Bold" : "Regular", Size);
-	}
-
-	UTextBlock* ShelfText(UWidgetTree* Tree, const FString& Str, int32 Size,
-		const FLinearColor& Color, bool bBold = false)
-	{
-		UTextBlock* T = Tree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
-		T->SetText(FText::FromString(Str));
-		T->SetFont(ShelfFont(Size, bBold));
-		T->SetColorAndOpacity(FSlateColor(Color));
-		return T;
-	}
-}
 
 TSharedRef<SWidget> UStudyShelfWidget::RebuildWidget()
 {
@@ -59,15 +44,15 @@ void UStudyShelfWidget::NativeConstruct()
 
 void UStudyShelfWidget::BuildLayout()
 {
-	const FLinearColor Gold(0.95f, 0.78f, 0.28f, 1.f);
-	const FLinearColor White(0.92f, 0.92f, 0.95f, 1.f);
-	const FLinearColor Dim(0.62f, 0.62f, 0.68f, 1.f);
+	const FLinearColor Gold = StudyUI::Theme().Accent;
+	const FLinearColor White = StudyUI::Theme().Text;
+	const FLinearColor Dim = StudyUI::Theme().Muted;
 
 	UCanvasPanel* Canvas = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass());
 	WidgetTree->RootWidget = Canvas;
 
 	PanelBorder = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	PanelBorder->SetBrushColor(FLinearColor(0.02f, 0.02f, 0.03f, 0.86f));
+	StudyUI::Panel(PanelBorder, .96f);
 	PanelBorder->SetPadding(FMargin(30.f, 22.f));
 
 	if (UCanvasPanelSlot* CanvasSlot = Canvas->AddChildToCanvas(PanelBorder))
@@ -85,7 +70,7 @@ void UStudyShelfWidget::BuildLayout()
 	// ---------------- 左列 ----------------
 	ListBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 
-	UTextBlock* Title = ShelfText(WidgetTree, TEXT("柜台上的货"), 32, Gold, true);
+	UTextBlock* Title = StudyUI::Text(WidgetTree, TEXT("柜台上的货"), 32, Gold, true);
 	if (UVerticalBoxSlot* S = ListBox->AddChildToVerticalBox(Title))
 	{
 		S->SetPadding(FMargin(0.f, 0.f, 0.f, 10.f));
@@ -94,10 +79,11 @@ void UStudyShelfWidget::BuildLayout()
 
 	for (int32 i = 0; i < 8; ++i)
 	{
-		UButton* Btn = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass());
-		UTextBlock* Txt = ShelfText(WidgetTree, TEXT(""), 22, White);
+		UButton* Btn = StudyUI::Button(WidgetTree, TEXT(""), EStudyButtonStyle::Secondary, 22);
+		UTextBlock* Txt = CastChecked<UTextBlock>(Btn->GetChildAt(0));
+		Txt->SetFont(StudyUI::Font(22));
 		Txt->SetJustification(ETextJustify::Left);
-		Btn->AddChild(Txt);
+		if (UButtonSlot* TextSlot = Cast<UButtonSlot>(Txt->Slot)) { TextSlot->SetHorizontalAlignment(HAlign_Left); }
 
 		switch (i)
 		{
@@ -126,10 +112,7 @@ void UStudyShelfWidget::BuildLayout()
 	}
 
 	{
-		UButton* CloseBtn = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass());
-		UTextBlock* T = ShelfText(WidgetTree, TEXT("关  上  （Esc）"), 22, White, true);
-		T->SetJustification(ETextJustify::Center);
-		CloseBtn->AddChild(T);
+		UButton* CloseBtn = StudyUI::Button(WidgetTree, TEXT("关  上  （Esc）"), EStudyButtonStyle::Secondary, 22);
 		CloseBtn->OnClicked.AddDynamic(this, &UStudyShelfWidget::OnCloseClicked);
 
 		USizeBox* Box = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
@@ -151,7 +134,7 @@ void UStudyShelfWidget::BuildLayout()
 	// ---------------- 详情列 ----------------
 	DetailBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 
-	DetailText = ShelfText(WidgetTree, TEXT(""), 22, White);
+	DetailText = StudyUI::Text(WidgetTree, TEXT(""), 22, White);
 	DetailText->SetAutoWrapText(true);
 	if (UVerticalBoxSlot* S = DetailBox->AddChildToVerticalBox(DetailText))
 	{
@@ -159,10 +142,7 @@ void UStudyShelfWidget::BuildLayout()
 	}
 
 	{
-		UButton* BuyBtn = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass());
-		UTextBlock* T = ShelfText(WidgetTree, TEXT("买   下"), 24, FLinearColor(1.f, 0.97f, 0.9f, 1.f), true);
-		T->SetJustification(ETextJustify::Center);
-		BuyBtn->AddChild(T);
+		UButton* BuyBtn = StudyUI::Button(WidgetTree, TEXT("买   下"), EStudyButtonStyle::Primary, 24);
 		BuyBtn->OnClicked.AddDynamic(this, &UStudyShelfWidget::OnBuyClicked);
 
 		USizeBox* Box = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
@@ -175,10 +155,7 @@ void UStudyShelfWidget::BuildLayout()
 		}
 	}
 	{
-		UButton* BackBtn = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass());
-		UTextBlock* T = ShelfText(WidgetTree, TEXT("返   回"), 24, White, true);
-		T->SetJustification(ETextJustify::Center);
-		BackBtn->AddChild(T);
+		UButton* BackBtn = StudyUI::Button(WidgetTree, TEXT("返   回"), EStudyButtonStyle::Secondary, 24);
 		BackBtn->OnClicked.AddDynamic(this, &UStudyShelfWidget::OnBackClicked);
 
 		USizeBox* Box = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
@@ -197,7 +174,7 @@ void UStudyShelfWidget::BuildLayout()
 	}
 
 	// ---------------- 右列：抢货信息 ----------------
-	BuyerText = ShelfText(WidgetTree, TEXT(""), 20, Dim);
+	BuyerText = StudyUI::Text(WidgetTree, TEXT(""), 20, Dim);
 	BuyerText->SetAutoWrapText(true);
 
 	USizeBox* RightBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
@@ -338,7 +315,7 @@ void UStudyShelfWidget::Refresh()
 				RowTexts[i]->SetText(FText::FromString(FString::Printf(
 					TEXT("%d.  %s   —— 已被人买走"),
 					i + 1, *UstudyGameInstance::GetCategoryName(RowRef.Item.Category))));
-				RowTexts[i]->SetColorAndOpacity(FSlateColor(FLinearColor(0.35f, 0.35f, 0.38f, 1.f)));
+				RowTexts[i]->SetColorAndOpacity(FSlateColor(StudyUI::Theme().Muted));
 				RowTexts[i]->SetOpacity(0.55f);
 			}
 			else
@@ -347,7 +324,7 @@ void UStudyShelfWidget::Refresh()
 					TEXT("%d.  %s    %.0f g    报 %.0f%%    %d 币"),
 					i + 1, *UstudyGameInstance::GetCategoryName(RowRef.Item.Category),
 					RowRef.Item.NominalGrams, RowRef.Item.DeclaredPurity * 100.f, RowRef.Item.Price)));
-				RowTexts[i]->SetColorAndOpacity(FSlateColor(FLinearColor(0.92f, 0.92f, 0.95f, 1.f)));
+				RowTexts[i]->SetColorAndOpacity(FSlateColor(StudyUI::Theme().Text));
 				RowTexts[i]->SetOpacity(1.f);
 			}
 		}

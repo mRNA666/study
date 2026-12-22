@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "Logging/LogMacros.h"
+#include "StudyGameRules.h"
 #include "studyCharacter.generated.h"
 
 class UInputComponent;
@@ -273,7 +274,7 @@ public:
 
 	/** 背包容量（kg）。超过这个重量就装不进去了 */
 	UPROPERTY(EditAnywhere, Category = "Bag")
-	float MaxCarryKg = 50.f;
+	float MaxCarryKg = StudyRules::MaxCarryWeightKg;
 
 	/** 装满时的移速倍率（PRD：满包移速 60%） */
 	UPROPERTY(EditAnywhere, Category = "Bag")

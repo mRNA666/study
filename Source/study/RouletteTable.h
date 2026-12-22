@@ -161,7 +161,7 @@ public:
 
 	/** 押绿命中返还几倍（真实轮盘 36 倍 = 2.7% 庄家优势） */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Roulette|Rules")
-	int32 GreenMultiplier = 36;
+	int32 GreenMultiplier = StudyRules::RouletteGreenPayout;
 
 	/** 一次转多久（秒） */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Roulette|Rules")

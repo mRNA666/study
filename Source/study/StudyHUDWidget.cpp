@@ -2,6 +2,7 @@
 
 
 #include "StudyHUDWidget.h"
+#include "UI/StudyUIFactory.h"
 #include "studyCharacter.h"
 #include "studyGameState.h"
 #include "studyGameInstance.h"
@@ -34,21 +35,6 @@
 
 namespace
 {
-	/** 统一取字体：FCoreStyle 的默认字体带 CJK 回退，中文能正常显示 */
-	FSlateFontInfo Font(int32 Size, bool bBold = false)
-	{
-		return FCoreStyle::GetDefaultFontStyle(bBold ? "Bold" : "Regular", Size);
-	}
-
-	UTextBlock* MakeText(UWidgetTree* Tree, const FString& Str, int32 Size,
-		const FLinearColor& Color, bool bBold = false)
-	{
-		UTextBlock* T = Tree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
-		T->SetText(FText::FromString(Str));
-		T->SetFont(Font(Size, bBold));
-		T->SetColorAndOpacity(FSlateColor(Color));
-		return T;
-	}
 
 	void Place(UCanvasPanel* Canvas, UWidget* W, const FVector2D& Anchor, const FVector2D& Align,
 		const FVector2D& Pos)
@@ -79,25 +65,26 @@ void UStudyHUDWidget::BuildLayout()
 	UCanvasPanel* Root = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass());
 	WidgetTree->RootWidget = Root;
 
-	const FLinearColor Gold(1.f, 0.84f, 0.30f, 1.f);
-	const FLinearColor Dim(0.68f, 0.72f, 0.78f, 1.f);
+	const FStudyUIStyle& Theme = StudyUI::Theme();
+	const FLinearColor Gold = Theme.Accent;
+	const FLinearColor Dim = Theme.Muted;
 
 	// ---------------- 左上角：天数 + 时间 ----------------
 	ClockBorder = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	ClockBorder->SetBrushColor(FLinearColor(0.f, 0.f, 0.f, 0.45f));
+	StudyUI::Panel(ClockBorder, Theme.HUDOpacity);
 	ClockBorder->SetPadding(FMargin(16.f, 8.f));
 	{
 		UVerticalBox* Box = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-		ClockText = MakeText(WidgetTree, TEXT("第 1 天   08:00"), 24, FLinearColor(1.f, 0.95f, 0.82f, 1.f), true);
+		ClockText = StudyUI::Text(WidgetTree, TEXT("第 1 天   08:00"), 24, Theme.Text, true);
 		Box->AddChildToVerticalBox(ClockText);
 
-		MineTimeText = MakeText(WidgetTree, TEXT(""), 18, FLinearColor(1.f, 0.62f, 0.28f, 1.f));
+		MineTimeText = StudyUI::Text(WidgetTree, TEXT(""), 18, Theme.Warning);
 		if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(Box->AddChildToVerticalBox(MineTimeText)))
 		{
 			S->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
 		}
 
-		M2StatusText = MakeText(WidgetTree, TEXT(""), 17, FLinearColor(0.86f, 0.80f, 0.62f, 1.f));
+		M2StatusText = StudyUI::Text(WidgetTree, TEXT(""), 17, Theme.Muted);
 		M2StatusText->SetVisibility(ESlateVisibility::Collapsed);
 		if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(Box->AddChildToVerticalBox(M2StatusText)))
 		{
@@ -110,17 +97,17 @@ void UStudyHUDWidget::BuildLayout()
 
 	// ---------------- 左下角：背包 / 金重 / 现金 ----------------
 	UBorder* Panel = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	Panel->SetBrushColor(FLinearColor(0.f, 0.f, 0.f, 0.45f));
+	StudyUI::Panel(Panel, Theme.HUDOpacity);
 	Panel->SetPadding(FMargin(18.f, 14.f));
 	{
 		UVerticalBox* Box = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 
-		Box->AddChildToVerticalBox(MakeText(WidgetTree, TEXT("背包"), 16, Dim));
+		Box->AddChildToVerticalBox(StudyUI::Text(WidgetTree, TEXT("背包"), 16, Dim));
 
 		// 重量 + 百分比
 		UHorizontalBox* WRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-		WeightText = MakeText(WidgetTree, TEXT("0.0 / 50.0 kg"), 26, FLinearColor::White, true);
-		PctText = MakeText(WidgetTree, TEXT("0%"), 26, FLinearColor(0.4f, 0.9f, 0.5f, 1.f), true);
+		WeightText = StudyUI::Text(WidgetTree, TEXT("0.0 / 50.0 kg"), 26, Theme.Text, true);
+		PctText = StudyUI::Text(WidgetTree, TEXT("0%"), 26, Theme.Success, true);
 		WRow->AddChildToHorizontalBox(WeightText);
 		if (UHorizontalBoxSlot* S = Cast<UHorizontalBoxSlot>(WRow->AddChildToHorizontalBox(PctText)))
 		{
@@ -131,7 +118,7 @@ void UStudyHUDWidget::BuildLayout()
 		// 载重条
 		LoadBar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass());
 		LoadBar->SetPercent(0.f);
-		LoadBar->SetFillColorAndOpacity(FLinearColor(0.4f, 0.9f, 0.5f, 1.f));
+		StudyUI::Progress(LoadBar, Theme.Success);
 		if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(Box->AddChildToVerticalBox(LoadBar)))
 		{
 			S->SetPadding(FMargin(0.f, 6.f, 0.f, 10.f));
@@ -140,8 +127,8 @@ void UStudyHUDWidget::BuildLayout()
 
 		// 仓库黄金（累计已交回的，只在回营地时变）
 		UHorizontalBox* GoldRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-		GoldRow->AddChildToHorizontalBox(MakeText(WidgetTree, TEXT("仓库黄金"), 16, Dim));
-		GoldText = MakeText(WidgetTree, TEXT("0.0 g"), 24, Gold, true);
+		GoldRow->AddChildToHorizontalBox(StudyUI::Text(WidgetTree, TEXT("仓库黄金"), 16, Dim));
+		GoldText = StudyUI::Text(WidgetTree, TEXT("0.0 g"), 24, Gold, true);
 		if (UHorizontalBoxSlot* S = Cast<UHorizontalBoxSlot>(GoldRow->AddChildToHorizontalBox(GoldText)))
 		{
 			S->SetPadding(FMargin(16.f, 0.f, 0.f, 0.f));
@@ -150,8 +137,8 @@ void UStudyHUDWidget::BuildLayout()
 
 		// 现金
 		UHorizontalBox* CashRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-		CashRow->AddChildToHorizontalBox(MakeText(WidgetTree, TEXT("现金"), 16, Dim));
-		CashText = MakeText(WidgetTree, TEXT("0"), 24, Gold, true);
+		CashRow->AddChildToHorizontalBox(StudyUI::Text(WidgetTree, TEXT("现金"), 16, Dim));
+		CashText = StudyUI::Text(WidgetTree, TEXT("0"), 24, Gold, true);
 		if (UHorizontalBoxSlot* S = Cast<UHorizontalBoxSlot>(CashRow->AddChildToHorizontalBox(CashText)))
 		{
 			S->SetPadding(FMargin(16.f, 0.f, 0.f, 0.f));
@@ -163,7 +150,7 @@ void UStudyHUDWidget::BuildLayout()
 	Place(Root, Panel, FVector2D(0.f, 1.f), FVector2D(0.f, 1.f), FVector2D(36.f, -36.f));
 
 	// ---------------- 准星 ----------------
-	UTextBlock* Cross = MakeText(WidgetTree, TEXT("+"), 22, FLinearColor(1.f, 1.f, 1.f, 0.75f));
+	UTextBlock* Cross = StudyUI::Text(WidgetTree, TEXT("+"), 22, FLinearColor(1.f, 1.f, 1.f, 0.75f));
 	Place(Root, Cross, FVector2D(0.5f, 0.5f), FVector2D(0.5f, 0.5f), FVector2D(0.f, 0.f));
 
 	// ---------------- 准星下方的提示 ----------------
@@ -171,49 +158,49 @@ void UStudyHUDWidget::BuildLayout()
 	// 原来用淡黄 (1, 0.9, 0.5)：和头灯照亮的黄褐色岩石**亮度几乎一样**，
 	// 两者都"很亮"，人眼只能靠色相区分，一晃眼就看不见了。
 	// 白字靠的是"高亮 + 周围一圈黑边"，在任何背景上都能读。
-	HintText = MakeText(WidgetTree, TEXT(""), 20, FLinearColor(1.f, 1.f, 1.f, 1.f), true);
+	HintText = StudyUI::Text(WidgetTree, TEXT(""), 20, FLinearColor(1.f, 1.f, 1.f, 1.f), true);
 	HintText->SetShadowOffset(FVector2D(2.f, 2.f));
 	HintText->SetShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, 0.95f));
 	HintText->SetJustification(ETextJustify::Center);
 	Place(Root, HintText, FVector2D(0.5f, 0.5f), FVector2D(0.5f, 0.f), FVector2D(0.f, 40.f));
 
 	// ---------------- 一次性提示（本趟带回） ----------------
-	NoticeText = MakeText(WidgetTree, TEXT(""), 26, Gold, true);
+	NoticeText = StudyUI::Text(WidgetTree, TEXT(""), 26, Gold, true);
 	Place(Root, NoticeText, FVector2D(0.5f, 0.32f), FVector2D(0.5f, 0.5f), FVector2D(0.f, 0.f));
 
 	// ---------------- 结算面板 ----------------
 	SettlementBorder = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	SettlementBorder->SetBrushColor(FLinearColor(0.02f, 0.02f, 0.03f, 0.92f));
+	StudyUI::Panel(SettlementBorder, 0.98f);
 	SettlementBorder->SetPadding(FMargin(40.f, 28.f));
 	SettlementBorder->SetVisibility(ESlateVisibility::Collapsed);
 	{
 		UVerticalBox* Box = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 
-		Box->AddChildToVerticalBox(MakeText(WidgetTree, TEXT("本 局 结 束"), 34, FLinearColor(1.f, 0.95f, 0.85f, 1.f), true));
+		Box->AddChildToVerticalBox(StudyUI::Text(WidgetTree, TEXT("本 局 结 束"), 34, Theme.Text, true));
 
 		// 称号（按这局的风格挑一个）
-		SettlementTitleText = MakeText(WidgetTree, TEXT(""), 26, FLinearColor(1.f, 0.85f, 0.4f, 1.f), true);
+		SettlementTitleText = StudyUI::Text(WidgetTree, TEXT(""), 26, Gold, true);
 		if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(Box->AddChildToVerticalBox(SettlementTitleText)))
 		{
 			S->SetPadding(FMargin(0.f, 2.f, 0.f, 12.f));
 		}
 
-		Box->AddChildToVerticalBox(MakeText(WidgetTree, TEXT("最终现金"), 18, Dim));
+		Box->AddChildToVerticalBox(StudyUI::Text(WidgetTree, TEXT("最终现金"), 18, Dim));
 
-		SettlementCashText = MakeText(WidgetTree, TEXT("0"), 44, Gold, true);
+		SettlementCashText = StudyUI::Text(WidgetTree, TEXT("0"), 44, Gold, true);
 		Box->AddChildToVerticalBox(SettlementCashText);
 
-		SettlementInfoText = MakeText(WidgetTree, TEXT(""), 18, Dim);
+		SettlementInfoText = StudyUI::Text(WidgetTree, TEXT(""), 18, Dim);
 		if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(Box->AddChildToVerticalBox(SettlementInfoText)))
 		{
 			S->SetPadding(FMargin(0.f, 10.f, 0.f, 0.f));
 		}
 
 		// 四行名次：自己 + 三个对手
-		Box->AddChildToVerticalBox(MakeText(WidgetTree, TEXT("资 产 排 行"), 18, Dim));
+		Box->AddChildToVerticalBox(StudyUI::Text(WidgetTree, TEXT("资 产 排 行"), 18, Dim));
 		for (int32 i = 0; i < 4; ++i)
 		{
-			UTextBlock* Line = MakeText(WidgetTree, TEXT(""), 20, FLinearColor(0.9f, 0.9f, 0.95f, 1.f));
+			UTextBlock* Line = StudyUI::Text(WidgetTree, TEXT(""), 20, Theme.Text);
 			if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(Box->AddChildToVerticalBox(Line)))
 			{
 				S->SetPadding(FMargin(0.f, 1.f, 0.f, 1.f));
@@ -221,7 +208,7 @@ void UStudyHUDWidget::BuildLayout()
 			SettlementRankTexts.Add(Line);
 		}
 
-		UTextBlock* RestartHint = MakeText(WidgetTree, TEXT("按  R  再来一局"), 22, FLinearColor(1.f, 0.85f, 0.4f, 1.f), true);
+		UTextBlock* RestartHint = StudyUI::Text(WidgetTree, TEXT("按  R  再来一局"), 22, Gold, true);
 		if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(Box->AddChildToVerticalBox(RestartHint)))
 		{
 			S->SetPadding(FMargin(0.f, 14.f, 0.f, 0.f));
@@ -233,16 +220,16 @@ void UStudyHUDWidget::BuildLayout()
 
 	// ---------------- 对话框 ----------------
 	DialogBorder = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	DialogBorder->SetBrushColor(FLinearColor(0.02f, 0.02f, 0.03f, 0.94f));
+	StudyUI::Panel(DialogBorder, 0.98f);
 	DialogBorder->SetPadding(FMargin(30.f, 22.f));
 	DialogBorder->SetVisibility(ESlateVisibility::Collapsed);
 	{
 		UVerticalBox* Box = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 
-		DialogTitleText = MakeText(WidgetTree, TEXT("商人"), 28, Gold, true);
+		DialogTitleText = StudyUI::Text(WidgetTree, TEXT("商人"), 28, Gold, true);
 		Box->AddChildToVerticalBox(DialogTitleText);
 
-		DialogBodyText = MakeText(WidgetTree, TEXT(""), 18, FLinearColor(0.80f, 0.82f, 0.88f, 1.f));
+		DialogBodyText = StudyUI::Text(WidgetTree, TEXT(""), 18, Theme.Text);
 		if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(Box->AddChildToVerticalBox(DialogBodyText)))
 		{
 			S->SetPadding(FMargin(0.f, 8.f, 0.f, 14.f));
@@ -256,7 +243,7 @@ void UStudyHUDWidget::BuildLayout()
 		DialogBodyScroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass());
 		DialogBodyScroll->SetScrollBarVisibility(ESlateVisibility::Visible);
 
-		DialogBodyScrollText = MakeText(WidgetTree, TEXT(""), 18, FLinearColor(0.80f, 0.82f, 0.88f, 1.f));
+		DialogBodyScrollText = StudyUI::Text(WidgetTree, TEXT(""), 18, Theme.Text);
 		DialogBodyScroll->AddChild(DialogBodyScrollText);
 
 		BodyScrollSize->SetContent(DialogBodyScroll);
@@ -272,9 +259,7 @@ void UStudyHUDWidget::BuildLayout()
 		// 6 = 5 件货 + 1 个「算了/离开」；货再多就翻页（↑↓ / 滚轮）。
 		for (int32 i = 0; i < 6; ++i)
 		{
-			UButton* Btn = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass());
-			UTextBlock* Label = MakeText(WidgetTree, TEXT(""), 20, FLinearColor(0.06f, 0.06f, 0.06f, 1.f), true);
-			Btn->AddChild(Label);
+			UButton* Btn = StudyUI::Button(WidgetTree, TEXT(""), EStudyButtonStyle::Secondary, 20);
 
 			switch (i)
 			{
@@ -298,7 +283,7 @@ void UStudyHUDWidget::BuildLayout()
 		// 行内数字输入：卖 [____] g  [确认]
 		NumberRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 
-		NumberLabelText = MakeText(WidgetTree, TEXT("卖"), 20, FLinearColor(0.85f, 0.87f, 0.92f, 1.f), true);
+		NumberLabelText = StudyUI::Text(WidgetTree, TEXT("卖"), 20, Theme.Text, true);
 		NumberRow->AddChildToHorizontalBox(NumberLabelText);
 
 		NumberBox = WidgetTree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass());
@@ -314,12 +299,10 @@ void UStudyHUDWidget::BuildLayout()
 			}
 		}
 
-		NumberUnitText = MakeText(WidgetTree, TEXT("g"), 20, FLinearColor(0.85f, 0.87f, 0.92f, 1.f), true);
+		NumberUnitText = StudyUI::Text(WidgetTree, TEXT("g"), 20, Theme.Text, true);
 		NumberRow->AddChildToHorizontalBox(NumberUnitText);
 
-		NumberSubmitButton = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass());
-		NumberSubmitButton->AddChild(
-			MakeText(WidgetTree, TEXT("确 认"), 18, FLinearColor(0.06f, 0.06f, 0.06f, 1.f), true));
+		NumberSubmitButton = StudyUI::Button(WidgetTree, TEXT("确 认"), EStudyButtonStyle::Primary, 18);
 		NumberSubmitButton->OnClicked.AddDynamic(this, &UStudyHUDWidget::OnNumberSubmit);
 		if (UHorizontalBoxSlot* S = Cast<UHorizontalBoxSlot>(NumberRow->AddChildToHorizontalBox(NumberSubmitButton)))
 		{
@@ -336,7 +319,7 @@ void UStudyHUDWidget::BuildLayout()
 		NumberRow2 = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 
 		NumberRow2->AddChildToHorizontalBox(
-			MakeText(WidgetTree, TEXT("掺"), 20, FLinearColor(0.85f, 0.87f, 0.92f, 1.f), true));
+			StudyUI::Text(WidgetTree, TEXT("掺"), 20, Theme.Text, true));
 
 		NumberBox2 = WidgetTree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass());
 		NumberBox2->SetHintText(FText::FromString(TEXT("黄铜克数")));
@@ -352,11 +335,9 @@ void UStudyHUDWidget::BuildLayout()
 		}
 
 		NumberRow2->AddChildToHorizontalBox(
-			MakeText(WidgetTree, TEXT("g"), 20, FLinearColor(0.85f, 0.87f, 0.92f, 1.f), true));
+			StudyUI::Text(WidgetTree, TEXT("g"), 20, Theme.Text, true));
 
-		NumberSubmitButton2 = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass());
-		NumberSubmitButton2->AddChild(
-			MakeText(WidgetTree, TEXT("确认掺入"), 18, FLinearColor(0.06f, 0.06f, 0.06f, 1.f), true));
+		NumberSubmitButton2 = StudyUI::Button(WidgetTree, TEXT("确认掺入"), EStudyButtonStyle::Primary, 18);
 		NumberSubmitButton2->OnClicked.AddDynamic(this, &UStudyHUDWidget::OnNumberSubmit2);
 		if (UHorizontalBoxSlot* S = Cast<UHorizontalBoxSlot>(NumberRow2->AddChildToHorizontalBox(NumberSubmitButton2)))
 		{
@@ -369,36 +350,13 @@ void UStudyHUDWidget::BuildLayout()
 			S->SetPadding(FMargin(0.f, 0.f, 0.f, 10.f));
 		}
 
-		// 输入框要一眼看得见：默认样式的灰底灰字在这个面板上几乎消失。
-		// 改成金色底 + 近黑字 + 更大字号（背景色是 FEditableTextBoxStyle 里的 BackgroundColor）。
-		auto StyleUpTextBox = [](UEditableTextBox* InputBox)
-		{
-			if (!InputBox)
-			{
-				return;
-			}
-
-			FEditableTextBoxStyle Style = InputBox->WidgetStyle;
-			Style.BackgroundColor = FLinearColor(0.96f, 0.80f, 0.32f, 1.f);
-			Style.ForegroundColor = FLinearColor(0.06f, 0.06f, 0.06f, 1.f);
-			Style.FocusedForegroundColor = FLinearColor(0.02f, 0.02f, 0.02f, 1.f);
-			Style.ReadOnlyForegroundColor = FLinearColor(0.12f, 0.12f, 0.12f, 1.f);
-			Style.TextStyle.ColorAndOpacity = FSlateColor(FLinearColor(0.06f, 0.06f, 0.06f, 1.f));
-			Style.TextStyle.Font = Font(22, true);
-			Style.Padding = FMargin(12.f, 6.f);
-			InputBox->WidgetStyle = Style;
-
-			InputBox->SetForegroundColor(FLinearColor(0.06f, 0.06f, 0.06f, 1.f));
-			InputBox->SetJustification(ETextJustify::Center);
-		};
-
-		StyleUpTextBox(NumberBox);
-		StyleUpTextBox(NumberBox2);
+		StudyUI::Input(NumberBox, 22, true);
+		StudyUI::Input(NumberBox2, 22, true);
 
 		// 不放开「关闭」按钮：商人自己都有"算了 / 不买了"，
 		// 想直接走开就按 E（或 Esc）
 		Box->AddChildToVerticalBox(
-			MakeText(WidgetTree, TEXT("按  E  或  Esc  关闭"), 15, FLinearColor(0.5f, 0.53f, 0.6f, 1.f)));
+			StudyUI::Text(WidgetTree, TEXT("按  E  或  Esc  关闭"), 15, Theme.Muted));
 
 		DialogBorder->SetContent(Box);
 	}
@@ -412,8 +370,8 @@ void UStudyHUDWidget::BuildLayout()
 	{
 		UVerticalBox* Box = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 
-		LoadingText = MakeText(WidgetTree, TEXT("正在开挖矿洞……"), 30,
-			FLinearColor(0.92f, 0.90f, 0.85f, 1.f), true);
+		LoadingText = StudyUI::Text(WidgetTree, TEXT("正在开挖矿洞……"), 30,
+			Theme.Text, true);
 		Box->AddChildToVerticalBox(LoadingText);
 
 		USizeBox* BarBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
@@ -422,7 +380,7 @@ void UStudyHUDWidget::BuildLayout()
 
 		LoadingBar = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass());
 		LoadingBar->SetPercent(0.f);
-		LoadingBar->SetFillColorAndOpacity(FLinearColor(0.95f, 0.72f, 0.25f, 1.f));
+		StudyUI::Progress(LoadingBar, Theme.Accent);
 		BarBox->AddChild(LoadingBar);
 
 		if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(Box->AddChildToVerticalBox(BarBox)))
@@ -572,9 +530,8 @@ void UStudyHUDWidget::Refresh()
 	}
 
 	// 载重颜色：绿 → 黄 → 红
-	const FLinearColor LoadColor = (Ratio < 0.6f)
-		? FLinearColor(0.4f, 0.9f, 0.5f, 1.f)
-		: (Ratio < 0.9f ? FLinearColor(1.f, 0.8f, 0.25f, 1.f) : FLinearColor(1.f, 0.35f, 0.3f, 1.f));
+	const FStudyUIStyle& Theme = StudyUI::Theme();
+	const FLinearColor LoadColor = (Ratio < 0.6f) ? Theme.Success : (Ratio < 0.9f ? Theme.Warning : Theme.Danger);
 
 	if (LoadBar)
 	{
@@ -667,7 +624,7 @@ void UStudyHUDWidget::Refresh()
 		if (bShow)
 		{
 			NoticeText->SetText(FText::FromString(Msg));
-			NoticeText->SetColorAndOpacity(FSlateColor(FLinearColor(1.f, 0.84f, 0.30f,
+			NoticeText->SetColorAndOpacity(FSlateColor(StudyUI::WithOpacity(Theme.Accent,
 				FMath::Clamp(GS->GetNoticeTimeLeft() / 1.5f, 0.f, 1.f))));
 		}
 
@@ -854,8 +811,8 @@ void UStudyHUDWidget::Refresh()
 						TEXT("%d.  %-6s  %d   「%s」"), i + 1, *E.Name, E.Asset, *E.Title)));
 
 					Line->SetColorAndOpacity(FSlateColor(E.bMe
-						? FLinearColor(1.f, 0.85f, 0.4f, 1.f)
-						: FLinearColor(0.85f, 0.85f, 0.9f, 1.f)));
+						? Theme.Accent
+						: Theme.Text));
 				}
 			}
 		}
