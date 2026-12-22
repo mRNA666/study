@@ -83,9 +83,10 @@ void AstudyGameMode::BeginPlay()
 
 	// 从多人游戏页点“加入房间”后 ClientTravel 失败，引擎会回到默认 Camp + 单人 GameMode。
 	// 这不是玩家想要的开局：保留主菜单并展示连接失败原因，不运行单人 AI/昼夜经济。
-	if (GI->bWaitingForHostJoin)
+	if (GI->bWaitingForHostJoin || GI->bRoomTravelPending)
 	{
 		GI->bWaitingForHostJoin = false;
+		GI->bRoomTravelPending = false;
 		GI->bJoinFailedFallback = true;
 		GI->LastJoinError = FString::Printf(
 			TEXT("连接失败：无法加入 %s。请确认主机已经创建房间并保持运行、地址和端口正确，然后再试一次。"),

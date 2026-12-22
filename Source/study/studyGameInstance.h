@@ -235,6 +235,8 @@ public:
 	/** 已发出 ClientTravel、还没成功进入 M2 主机；失败回到默认地图时用它识别这不是一次正常单人开局。 */
 	UPROPERTY(BlueprintReadOnly, Category = "UI")
 	bool bWaitingForHostJoin = false;
+	/** 本地主菜单已进入创建/加入黑屏，切图成功或失败时清除。 */
+	bool bRoomTravelPending = false;
 
 	/** ClientTravel 失败后暂留在营地/主菜单；不启动单人玩法，给出重试提示。 */
 	UPROPERTY(BlueprintReadOnly, Category = "UI")

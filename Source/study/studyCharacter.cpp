@@ -35,6 +35,85 @@
 
 DEFINE_LOG_CATEGORY(LogTemplateCharacter);
 
+namespace
+{
+	// Resolve only diggable surfaces analytically. All other blockers still use UE visibility
+	// collision; ladders, fixed walls, merchants and players cannot be dug through.
+	struct FStudyDigHit
+	{
+		ADigVolume* Primary = nullptr;
+		FVector Point = FVector::ZeroVector;
+		TArray<ADigVolume*> Volumes;
+	};
+
+	FStudyDigHit FindStudyDigHit(UWorld* World, AActor* Requester, const FVector& Start, const FVector& End)
+	{
+		FStudyDigHit Result;
+		if (!World) { return Result; }
+		const AstudyGameState* GS = World->GetGameState<AstudyGameState>();
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(DigOcclusion), false, Requester);
+		for (TActorIterator<ADigVolume> It(World); It; ++It)
+		{
+			ADigVolume* Volume = *It;
+			Params.AddIgnoredActor(Volume); // Old / pending Chaos body is never the digging source of truth.
+			if (Volume->MineRevision <= 0 || (GS && Volume->MineRevision == GS->M2MineRevision))
+			{
+				Result.Volumes.Add(Volume);
+			}
+		}
+		FHitResult Blocker;
+		const bool bBlocked = World->LineTraceSingleByChannel(Blocker, Start, End, ECC_Visibility, Params);
+		double Nearest = bBlocked ? Blocker.Distance : FVector::Distance(Start, End) + 0.01;
+		const FVector Direction = (End - Start).GetSafeNormal();
+		const FVector TraceEnd = Start + Direction * FMath::Min(Nearest, FVector::Distance(Start, End));
+		for (ADigVolume* Volume : Result.Volumes)
+		{
+			double Distance = 0.0;
+			if (Volume->TraceDigSurface(Start, TraceEnd, Distance) && Distance < Nearest)
+			{
+				Nearest = Distance;
+				Result.Primary = Volume;
+			}
+		}
+		if (Result.Primary) { Result.Point = Start + Direction * Nearest; }
+		return Result;
+	}
+
+	float CarveStudyDigHit(const FStudyDigHit& Hit, float Radius, int32& OutCarved)
+	{
+		OutCarved = 0;
+		if (!Hit.Primary) { return 0.f; }
+		float Total = 0.f;
+		ADigVolume* DropSource = nullptr;
+		auto Carve = [&](ADigVolume* Volume)
+		{
+			const float Removed = Volume->CarveAt(Hit.Point, Radius);
+			if (Removed > 0.f)
+			{
+				Total += Removed;
+				++OutCarved;
+				if (!DropSource) { DropSource = Volume; }
+			}
+		};
+		Carve(Hit.Primary);
+		for (ADigVolume* Volume : Hit.Volumes)
+		{
+			if (Volume != Hit.Primary && Volume->MayOverlapDigSphere(Hit.Point, Radius))
+			{
+				Carve(Volume);
+			}
+		}
+		if (DropSource && Total > 0.f)
+		{
+			const float SphereVolume = static_cast<float>(4.0 / 3.0 * PI * FMath::Pow(static_cast<double>(Radius), 3.0));
+			DropSource->SpawnDropForRemovedVolume(Total, SphereVolume, Hit.Point);
+		}
+		return Total;
+	}
+}
+
+
+
 AstudyCharacter::AstudyCharacter()
 {
 	// ---- M1 联机骨架 ----
@@ -1107,102 +1186,25 @@ void AstudyCharacter::StopDigRepeat()
 void AstudyCharacter::PerformDig()
 {
 	UCameraComponent* Cam = GetFirstPersonCameraComponent();
-	if (!Cam || !GetWorld())
-	{
-		return;
-	}
-
-	// 挖掘射程由成员变量 DigReachCm 决定（默认 230cm，可在角色蓝图里调）
+	UWorld* World = GetWorld();
+	if (!Cam || !World) { return; }
 
 	const FVector Start = Cam->GetComponentLocation();
-	const FVector End   = Start + Cam->GetForwardVector() * DigReachCm;
-
-	FHitResult Hit;
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(DigTrace), false, this);
-
-	const bool bHit = GetWorld()->LineTraceSingleByChannel(
-		Hit, Start, End, ECC_Visibility, Params);
-
-	// M2：这里只做本地瞄准；不修改任何 DigVolume、不生成掉落。
-	// 服务器会从自己的角色视角沿同一方向重新射线/Overlap，用服务器命中点改洞、扣冷却、生成掉落。
+	const FVector End = Start + Cam->GetForwardVector() * DigReachCm;
 	if (GetPlayerState<AstudyMultiplayerPlayerState>())
 	{
-		if (IsLocallyControlled())
-		{
-			RequestDigAtAimPoint(bHit ? Hit.ImpactPoint : End);
-		}
+		// No local old-collision hit is required; server resolves the authoritative direction and hit.
+		if (IsLocallyControlled()) { RequestDigAtAimPoint(End); }
 		return;
 	}
-
-	UE_LOG(LogTemplateCharacter, Warning,
-		TEXT("[Dig] hit=%d actor=%s loc=%s"),
-		bHit ? 1 : 0,
-		*GetNameSafe(Hit.GetActor()),
-		*Hit.ImpactPoint.ToString());
-
-	if (bHit)
+	const FStudyDigHit Hit = FindStudyDigHit(World, this, Start, End);
+	if (!Hit.Primary) { return; }
+	UGameplayStatics::SpawnSound2D(this, StudySounds::Dig(),
+		0.85f, FMath::FRandRange(0.88f, 1.12f), DigSoundStartTime);
+	int32 Carved = 0;
+	if (CarveStudyDigHit(Hit, DigRadiusCm, Carved) > 0.f)
 	{
-		// 一次挖掘是一个半径 DigRadiusCm 的球，它会同时切到相邻的好几块。
-		// 如果只挖射线打中的那一块，洞的边缘就会被邻居的实体挡住 ——
-		// 玩家看到的现像就是"挖了但挖不穿 / 挖开又合上"。
-		//
-		// 做法：把球碰到的所有 DigVolume 都挖一遍，
-		// **把各块挖掉的体积加起来**，最后只生成【一块】掉落物。
-		ADigVolume* Primary = Cast<ADigVolume>(Hit.GetActor());
-
-		// 先出声，再干活：
-		// 挖一次要重建网格（2~3ms）再生成掉落物，等这些做完才播声音，
-		// 耳朵能听出"敲了但没响"的延迟。所以一确认打到石头就立刻播。
-		//
-		// StartTime：这些素材开头带一点静音，用 SpawnSoundAtLocation 的 StartTime
-		// 直接跳过它（不用去改资产）。可在角色蓝图的 Feel 分类里调。
-		if (Primary)
-		{
-			// 用 2D：第一人称下音源就在耳朵边，不需要衰减定位。
-			// （打包版里带衰减的 3D 音效会在 FAudioDevice::CreateComponent 里崩）
-			UGameplayStatics::SpawnSound2D(this, StudySounds::Dig(),
-				0.85f, FMath::FRandRange(0.88f, 1.12f), DigSoundStartTime);
-		}
-
-		TArray<FOverlapResult> Overlaps;
-		const FCollisionShape DigSphere = FCollisionShape::MakeSphere(DigRadiusCm);
-		GetWorld()->OverlapMultiByChannel(
-			Overlaps, Hit.ImpactPoint, FQuat::Identity, ECC_Visibility, DigSphere, Params);
-
-		float TotalRemovedCm3 = 0.f;
-		ADigVolume* AnyDugVolume = nullptr;
-
-		for (const FOverlapResult& Overlap : Overlaps)
-		{
-			if (ADigVolume* Vol = Cast<ADigVolume>(Overlap.GetActor()))
-			{
-				const float Removed = Vol->CarveAt(Hit.ImpactPoint, DigRadiusCm);
-				TotalRemovedCm3 += Removed;
-				if (Removed > 0.f && !AnyDugVolume)
-				{
-					AnyDugVolume = Vol;
-				}
-			}
-		}
-
-		// 兜底：范围查询没碰到（碰撞体和网格可能有偏差），至少挖掉射线打到的那块
-		if (!AnyDugVolume && Primary)
-		{
-			TotalRemovedCm3 += Primary->CarveAt(Hit.ImpactPoint, DigRadiusCm);
-			AnyDugVolume = Primary;
-		}
-
-		if (TotalRemovedCm3 > 0.f && AnyDugVolume)
-		{
-			// 挖掘球的体积，用来算"这一下挖到的实心比例"
-			const float SphereVolumeCm3 = static_cast<float>(
-				4.0 / 3.0 * PI * FMath::Pow(static_cast<double>(DigRadiusCm), 3.0));
-
-			AnyDugVolume->SpawnDropForRemovedVolume(TotalRemovedCm3, SphereVolumeCm3, Hit.ImpactPoint);
-
-			// 真挖到东西了才震（打空气不震）
-			TriggerDigShake();
-		}
+		TriggerDigShake();
 	}
 }
 
@@ -1252,61 +1254,17 @@ void AstudyCharacter::ServerRequestDig_Implementation(FVector_NetQuantize Impact
 
 	// 服务器从自己的角色位置沿客户端报告的方向重新射线，不使用客户端上报的命中 Actor/坐标。
 	const FVector End = Start + Dir * (DigReachCm + 25.f);
-	FHitResult Hit;
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(M2ServerDigTrace), false, this);
-	const bool bHit = World->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params);
-	ADigVolume* Primary = bHit ? Cast<ADigVolume>(Hit.GetActor()) : nullptr;
+	const FStudyDigHit Hit = FindStudyDigHit(World, this, Start, End);
+	ADigVolume* Primary = Hit.Primary;
 	if (!Primary)
 	{
-		UE_LOG(LogTemp, Log, TEXT("[M2Dig] 拒绝挖掘：%s 服务器射线没有命中可挖矿块（hit=%s）"),
-			*GetNameSafe(this), bHit ? *GetNameSafe(Hit.GetActor()) : TEXT("None"));
+		UE_LOG(LogTemp, Log, TEXT("[M2Dig] rejected: no SDF diggable surface before blocker."));
 		return;
 	}
-
 	LastServerDigTime = Now;
-	const FVector ServerImpact = Hit.ImpactPoint;
-
-	TArray<FOverlapResult> Overlaps;
-	const FCollisionShape DigSphere = FCollisionShape::MakeSphere(DigRadiusCm);
-	World->OverlapMultiByChannel(Overlaps, ServerImpact, FQuat::Identity, ECC_Visibility, DigSphere, Params);
-
-	float TotalRemovedCm3 = 0.f;
+	const FVector ServerImpact = Hit.Point;
 	int32 CarvedVolumes = 0;
-	ADigVolume* AnyDugVolume = nullptr;
-	for (const FOverlapResult& Overlap : Overlaps)
-	{
-		if (ADigVolume* Vol = Cast<ADigVolume>(Overlap.GetActor()))
-		{
-			const float Removed = Vol->CarveAt(ServerImpact, DigRadiusCm);
-			if (Removed > 0.f)
-			{
-				TotalRemovedCm3 += Removed;
-				CarvedVolumes++;
-				if (!AnyDugVolume)
-				{
-					AnyDugVolume = Vol;
-				}
-			}
-		}
-	}
-
-	// 范围查询可能和复杂碰撞体有偏差：至少把射线命中的那一块挖一次。
-	if (!AnyDugVolume)
-	{
-		const float Removed = Primary->CarveAt(ServerImpact, DigRadiusCm);
-		if (Removed > 0.f)
-		{
-			TotalRemovedCm3 += Removed;
-			CarvedVolumes = 1;
-			AnyDugVolume = Primary;
-		}
-	}
-
-	if (TotalRemovedCm3 > 0.f && AnyDugVolume)
-	{
-		const float SphereVolumeCm3 = static_cast<float>(4.0 / 3.0 * PI * FMath::Pow(static_cast<double>(DigRadiusCm), 3.0));
-		AnyDugVolume->SpawnDropForRemovedVolume(TotalRemovedCm3, SphereVolumeCm3, ServerImpact);
-	}
+	const float TotalRemovedCm3 = CarveStudyDigHit(Hit, DigRadiusCm, CarvedVolumes);
 
 	UE_LOG(LogTemp, Log,
 		TEXT("[M2Dig] ServerDig OK：%s slot=%d 命中=%s impact=%s removed=%.0fcm3 挖到%d块 掉落=%d"),

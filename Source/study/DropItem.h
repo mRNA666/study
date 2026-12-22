@@ -83,6 +83,9 @@ public:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 protected:
+	virtual void BeginPlay() override;
+	void ApplyDropCollisionPolicy();
+
 	UFUNCTION()
 	void OnRep_DropVisual();
 

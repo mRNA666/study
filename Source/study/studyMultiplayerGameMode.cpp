@@ -6,6 +6,8 @@
 #include "DigVolume.h"
 #include "DropItem.h"
 #include "MineGenerator.h"
+#include "StudyMineLevel.h"
+#include "Engine/Level.h"
 #include "Merchant.h"
 #include "UnloadZone.h"
 #include "BagHUD.h"
@@ -239,12 +241,19 @@ void AstudyMultiplayerGameMode::Tick(float DeltaSeconds)
 		}
 	}
 
+	TickMinePreparation();
 	// M2：共享时钟只在服务器推进，客户端靠 ClockMinutes 复制看到同一时间。
 	TickSharedClock(DeltaSeconds);
 	TickPendingMineEntries();
 	TickMiningSessions(DeltaSeconds);
 
 	const float Now = GetWorld()->GetTimeSeconds();
+	// Only the lobby harness can act while waiting; gameplay harnesses must wait for the real preparation gate.
+	if (const AstudyGameState* State = GetGameState<AstudyGameState>())
+	{
+		if (State->GetPhase() == EGamePhase::PreparingNextDay) { return; }
+		if (State->GetPhase() == EGamePhase::WaitingToStart && !FParse::Param(FCommandLine::Get(), TEXT("M2LobbySmoke"))) { return; }
+	}
 
 	// 开发用 M1 冒烟测试：只有命令行带 -M1NetSmoke 才动作。
 	// 四名玩家到齐后，服务器直接给每个角色加向外走的移动输入；客户端上的角色位置由复制更新。
@@ -437,7 +446,7 @@ bool AstudyMultiplayerGameMode::HandleReadyRequest(APlayerController* Requester,
 		return false;
 	}
 
-	if (GS->GetPhase() == EGamePhase::Finished)
+	if (GS->GetPhase() == EGamePhase::Finished || GS->GetPhase() == EGamePhase::PreparingNextDay)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[M2] ReadyRequest 拒绝：%s 对局已结算锁定（Phase=%d）"),
 			*PS->GetPlayerName(), static_cast<int32>(GS->GetPhase()));
@@ -522,7 +531,7 @@ void AstudyMultiplayerGameMode::StartMatchFromWaitingRoom()
 	AstudyGameState* GS = GetGameState<AstudyGameState>();
 	if (!HasAuthority() || !GS || GS->GetPhase() != EGamePhase::WaitingToStart
 		|| !HasFourValidPlayers() || GetNumPlayers() != MaxStudyPlayers
-		|| GS->RefreshReadyPlayerCount() != MaxStudyPlayers)
+		|| GS->RefreshReadyPlayerCount() != MaxStudyPlayers || !AreConnectedPlayersMineReady())
 	{
 		return;
 	}
@@ -563,6 +572,33 @@ void AstudyMultiplayerGameMode::AutoStartWaitingRoomForLegacySmoke()
 	StartMatchFromWaitingRoom();
 }
 
+AActor* AstudyMultiplayerGameMode::ChoosePlayerStart_Implementation(AController* Player)
+{
+	// Mine1 has its own single-player PlayerStart. Never select it when logging into Camp.
+	UWorld* World = GetWorld();
+	if (!World) { return nullptr; }
+	APawn* PawnToFit = GetDefaultPawnClassForController(Player) ?
+		GetDefaultPawnClassForController(Player)->GetDefaultObject<APawn>() : nullptr;
+	TArray<APlayerStart*> FreeStarts;
+	TArray<APlayerStart*> OtherStarts;
+	for (TActorIterator<APlayerStart> It(World); It; ++It)
+	{
+		APlayerStart* Start = *It;
+		if (Start->GetLevel() != World->PersistentLevel) { continue; }
+		if (!World->EncroachingBlockingGeometry(PawnToFit, Start->GetActorLocation(), Start->GetActorRotation()))
+		{
+			FreeStarts.Add(Start);
+		}
+		else
+		{
+			OtherStarts.Add(Start);
+		}
+	}
+	if (!FreeStarts.IsEmpty()) { return FreeStarts[FMath::RandRange(0, FreeStarts.Num() - 1)]; }
+	if (!OtherStarts.IsEmpty()) { return OtherStarts[FMath::RandRange(0, OtherStarts.Num() - 1)]; }
+	return nullptr;
+}
+
 FTransform AstudyMultiplayerGameMode::FindM2SpawnTransform(EStudyPlayerZone Zone, int32 Slot) const
 {
 	UWorld* World = GetWorld();
@@ -580,7 +616,7 @@ FTransform AstudyMultiplayerGameMode::FindM2SpawnTransform(EStudyPlayerZone Zone
 		// 矿洞里的站位用 TargetPoint（不是 PlayerStart，避免新玩家出生时被引擎随机选到矿洞）。
 		for (TActorIterator<ATargetPoint> It(World); It; ++It)
 		{
-			if (It->ActorHasTag(SpawnTag))
+			if (IsValid(SharedMineGenerator) && It->GetLevel() == SharedMineGenerator->GetLevel() && It->ActorHasTag(SpawnTag))
 			{
 				return It->GetActorTransform();
 			}
@@ -588,12 +624,12 @@ FTransform AstudyMultiplayerGameMode::FindM2SpawnTransform(EStudyPlayerZone Zone
 
 		// 地图没打标记时的坐标兜底：共享矿洞以 (0, 6500) 为中心。
 		return FTransform(FRotator::ZeroRotator,
-			FVector(-120.f + 240.f * (SafeSlot % 2), 6380.f + 240.f * (SafeSlot / 2), 130.f));
+			StudyMineLevel::SandstoneOrigin() + FVector(-120.f + 240.f * (SafeSlot % 2), -120.f + 240.f * (SafeSlot / 2), 130.f));
 	}
 
 	for (TActorIterator<APlayerStart> It(World); It; ++It)
 	{
-		if (It->ActorHasTag(SpawnTag))
+		if (It->GetLevel() == World->PersistentLevel && It->ActorHasTag(SpawnTag))
 		{
 			return It->GetActorTransform();
 		}
@@ -601,9 +637,10 @@ FTransform AstudyMultiplayerGameMode::FindM2SpawnTransform(EStudyPlayerZone Zone
 
 	// 没打 M2CampSpawn 标签时退回现存 PlayerStart 的自然顺序。
 	int32 Index = 0;
-	for (TActorIterator<APlayerStart> It(World); It; ++It, ++Index)
+	for (TActorIterator<APlayerStart> It(World); It; ++It)
 	{
-		if (Index == SafeSlot)
+		if (It->GetLevel() != World->PersistentLevel) { continue; }
+		if (Index++ == SafeSlot)
 		{
 			return It->GetActorTransform();
 		}
@@ -740,7 +777,7 @@ bool AstudyMultiplayerGameMode::HandleMineActionRequest(APlayerController* Reque
 		return false;
 	}
 
-	// 只有真正获准下矿时才按需生成当天的共享矿洞。生成/本端网格未就绪时先排队，
+	// 正常情况下矿洞已在房间或换日时准备好；异常未就绪时仍安全排队，
 	// 不提前扣费、不改 Zone、不传送；客户端矿块和碰撞都建好后再由 TickPendingMineEntries 完成。
 	AMineGenerator* Mine = EnsureSharedMineForToday();
 	if (!Mine)
@@ -750,11 +787,6 @@ bool AstudyMultiplayerGameMode::HandleMineActionRequest(APlayerController* Reque
 	}
 
 	AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(Requester);
-	if (StudyPC)
-	{
-		// 只让真正请求下矿的这名玩家开始处理动态挖洞网格；其余仍在营地的客户端不参与这轮重建。
-		StudyPC->ClientM2PrepareMine(GS->M2MineRevision);
-	}
 	if (Mine->IsBuildFinished() && StudyPC && StudyPC->HasM2MineMeshReadyForRevision(GS->M2MineRevision))
 	{
 		return CompleteMineEntry(Requester);
@@ -879,64 +911,85 @@ AMineGenerator* AstudyMultiplayerGameMode::EnsureSharedMineForToday()
 		return SharedMineGenerator.Get();
 	}
 
-	// 当前版本只有一种矿洞（砂岩）。以后接入多种矿洞时，这里按类型分别保存
-	// “当天该类型的生成器”，并让同类型的玩家共用它；类型未定之前不伪造额外类型。
-	for (TActorIterator<AMineGenerator> It(World); It; ++It)
-	{
-		if (FVector::Dist2D(It->GetActorLocation(), FVector(0.f, 6500.f, 0.f)) < 300.f)
-		{
-			SharedMineGenerator = *It;
-			AstudyGameState* GS = GetGameState<AstudyGameState>();
-			if (GS && GS->M2MineExpectedVolumes != SharedMineGenerator->GetTotalBlocks())
-			{
-				++GS->M2MineRevision;
-				GS->M2MineExpectedVolumes = SharedMineGenerator->GetTotalBlocks();
-				GS->ForceNetUpdate();
-			}
-			return SharedMineGenerator.Get();
-		}
-	}
+	AstudyGameState* GS = GetGameState<AstudyGameState>();
+	if (!GS) { return nullptr; }
 
-	const FTransform MineTransform(FRotator::ZeroRotator, FVector(0.f, 6500.f, 0.f));
-	AMineGenerator* Mine = World->SpawnActorDeferred<AMineGenerator>(
-		AMineGenerator::StaticClass(), MineTransform, nullptr, nullptr,
-		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	// The existing Mine1 map is a streamed child of the persistent Camp world.
+	ULevel* MineLevel = StudyMineLevel::EnsureSandstoneLoaded(World);
+	if (!MineLevel) { return nullptr; } // Asynchronous streaming; TickMinePreparation retries.
+	const FTransform MineTransform(FRotator::ZeroRotator, StudyMineLevel::SandstoneOrigin());
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.OverrideLevel = MineLevel;
+	SpawnParams.bDeferConstruction = true;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	AMineGenerator* Mine = World->SpawnActor<AMineGenerator>(AMineGenerator::StaticClass(), MineTransform, SpawnParams);
 	if (!Mine)
 	{
 		return nullptr;
 	}
 
 	// 与单人 Mine1 共用同一套 8 米 / 223 块矿洞规格和同一份预烘焙模板。
-	// 多人不生成单人向导/上层暂存服务（改走入口红框），但矿洞几何完全一致。
-	Mine->RoomSizeCm = 800.f;
-	Mine->BlockSizeCm = 200.f;
-	Mine->BlockOverlapCm = 10.f;
-	Mine->WallLayers = 2;
-	Mine->WallThicknessBlocks = 2;
-	Mine->bAddCeiling = true;
-	Mine->bHasStashArea = true;
-	Mine->bSpawnStashServices = false;
-	Mine->BlockSampleStepCm = 10.f;
-	// 每块 SDF 重建 + 物理烘焙都很重：每帧 2 块，避免房主首帧一次生成 4 块的长卡顿。
-	Mine->BlocksPerFrame = 2;
+	// 多人和单人共用上层暂存服务、平台、梯子与外围岩壁。
+	// 规格继承 AMineGenerator 的同一套默认值，而不是在联机 GameMode 复制一份。
+	Mine->MineRevision = ++GS->M2MineRevision;
 	Mine->FinishSpawning(MineTransform);
 	SharedMineGenerator = Mine;
 
-	AstudyGameState* GS = GetGameState<AstudyGameState>();
 	const int32 TotalBlocks = Mine->GetTotalBlocks();
 	if (GS)
 	{
 		// 先让所有客户端知道这一版本需要等多少块，再开始收它们的就绪 ACK。
-		++GS->M2MineRevision;
 		GS->M2MineExpectedVolumes = TotalBlocks;
 		GS->ForceNetUpdate();
 	}
 
 	UE_LOG(LogTemp, Log,
-		TEXT("[M2Mine] 按需生成：第 %d 天第一次有人下矿，在 Camp (0,6500,0) 开始生成共享矿洞：%d 块，每帧 %d 块，版本=%d"),
+		TEXT("[M2Mine] 预加载：第 %d 天，在 Mine1 流送子关卡 (0,6500,0) 开始生成共享矿洞：%d 块，每帧 %d 块，版本=%d"),
 		GetGameState<AstudyGameState>() ? GetGameState<AstudyGameState>()->GetDayIndex() : -1,
 		TotalBlocks, Mine->BlocksPerFrame, GS ? GS->M2MineRevision : -1);
 	return Mine;
+}
+
+bool AstudyMultiplayerGameMode::AreConnectedPlayersMineReady() const
+{
+	const AstudyGameState* GS = GetGameState<AstudyGameState>();
+	if (!GS || !IsValid(SharedMineGenerator) || !SharedMineGenerator->IsBuildFinished() || GS->M2MineExpectedVolumes <= 0)
+	{
+		return false;
+	}
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		const AstudyPlayerController* PC = Cast<AstudyPlayerController>(It->Get());
+		if (PC && PC->GetPlayerState<AstudyMultiplayerPlayerState>() && !PC->HasM2MineMeshReadyForRevision(GS->M2MineRevision))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+void AstudyMultiplayerGameMode::TickMinePreparation()
+{
+	AstudyGameState* GS = GetGameState<AstudyGameState>();
+	if (!GS || (GS->GetPhase() != EGamePhase::WaitingToStart && GS->GetPhase() != EGamePhase::PreparingNextDay)) { return; }
+	if (GS->GetPhase() == EGamePhase::PreparingNextDay && NextDayMineResetAt >= 0.0)
+	{
+		// Give the black transition time to reach and render on host/clients before destroying the old mine.
+		if (GetWorld()->GetTimeSeconds() < NextDayMineResetAt) { return; }
+		NextDayMineResetAt = -1.0;
+		ResetSharedMineForNewDay();
+	}
+	if (!IsValid(SharedMineGenerator)) { EnsureSharedMineForToday(); }
+	if (!AreConnectedPlayersMineReady()) { return; }
+	if (GS->GetPhase() == EGamePhase::PreparingNextDay)
+	{
+		GS->SetPhase(EGamePhase::InProgress);
+		GS->ForceNetUpdate();
+	}
+	else if (GS->GetReadyPlayerCount() == MaxStudyPlayers)
+	{
+		StartMatchFromWaitingRoom();
+	}
 }
 
 void AstudyMultiplayerGameMode::ResetSharedMineForNewDay()
@@ -984,14 +1037,14 @@ void AstudyMultiplayerGameMode::ResetSharedMineForNewDay()
 
 	if (GS)
 	{
-		// 0 表示“今天还没人下矿，矿洞未生成”；版本号同时作废所有上一天的客户端 ACK。
+		// 清理旧实例并作废上一天的客户端 ACK；新实例将发布新的版本和预期数量。
 		GS->M2MineExpectedVolumes = 0;
 		++GS->M2MineRevision;
 		GS->ForceNetUpdate();
 	}
 
 	UE_LOG(LogTemp, Log,
-		TEXT("[M2Mine] 换日清理：旧矿洞已清空（矿块 %d、洞 %d、掉落 %d、取消等待下矿 %d）| 新一天第 %d 天暂不生成，等首次下矿按需重建 | 版本=%d"),
+		TEXT("[M2Mine] 换日清理：旧矿洞已清空（矿块 %d、洞 %d、掉落 %d、取消等待下矿 %d）| 新一天第 %d 天立即准备矿洞 | 版本=%d"),
 		VolumesBefore, HolesBefore, DropsBefore, CancelledRequests,
 		GS ? GS->GetDayIndex() : -1, GS ? GS->M2MineRevision : -1);
 }
@@ -1562,8 +1615,10 @@ bool AstudyMultiplayerGameMode::TryAdvanceDay()
 	}
 
 	GS->BeginNewDay();
-	// 新的一天所有矿洞重置为满矿状态；这里只清理旧实例，等当天第一次有人下矿再按需生成。
-	ResetSharedMineForNewDay();
+	// 四人睡觉后，冻结时钟和玩法直到新矿洞以及所有在线客户端的碰撞就绪。
+	GS->SetPhase(EGamePhase::PreparingNextDay);
+	GS->ForceNetUpdate();
+	NextDayMineResetAt = GetWorld()->GetTimeSeconds() + 0.25;
 	bFinalDayReadyLogged = false;
 
 	UE_LOG(LogTemp, Log, TEXT("[M2] 换天：第 %d 天 -> 第 %d 天 %02d:%02d | ReadyCount=%d/%d"),
@@ -4079,7 +4134,7 @@ void AstudyMultiplayerGameMode::TickM2LobbySmoke(double Now)
 	{
 		if (GS->GetPhase() != EGamePhase::WaitingToStart || GS->GetReadyPlayerCount() != 0
 			|| GS->GetDayIndex() != 1 || !FMath::IsNearlyEqual(GS->GetClockMinutes(), 480.f, 0.001f)
-			|| GS->M2MineExpectedVolumes != 0)
+			|| GS->M2MineExpectedVolumes != 223)
 		{
 			FailSmoke(TEXT("创建房间/四人等待时不是 WaitingToStart 或时钟已经被推进"));
 			return;
@@ -4167,7 +4222,7 @@ void AstudyMultiplayerGameMode::TickM2MineDailySmoke(double Now)
 	{
 		bM2MineDailySmokeStarted = true;
 		M2MineDailySmokeStep = static_cast<int32>(EM2MineDailySmokeStep::WaitPlayers);
-		UE_LOG(LogTemp, Log, TEXT("[M2MineSmoke] 启用：验证营地开局不生成矿洞、首次下矿按需生成、同一天共同挖同一座、换日清空后再次按需重建"));
+		UE_LOG(LogTemp, Log, TEXT("[M2MineSmoke] 启用：验证加入房间预加载矿洞、同一天共用、换日重新预加载"));
 	}
 
 	AstudyGameState* GS = GetGameState<AstudyGameState>();
@@ -4236,14 +4291,14 @@ void AstudyMultiplayerGameMode::TickM2MineDailySmoke(double Now)
 		{
 			return;
 		}
-		if (GS->GetDayIndex() != 1 || GS->M2MineExpectedVolumes != 0
-			|| Generators != 0 || Volumes != 0 || Holes != 0 || Drops != 0)
+		if (GS->GetDayIndex() != 1 || GS->M2MineExpectedVolumes != 223
+			|| Generators != 1 || Volumes != 223 || Holes != 0 || Drops != 0)
 		{
-			FailSmoke(FString::Printf(TEXT("四人在营地等待时矿洞被提前生成：Generators=%d Volumes=%d Holes=%d Drops=%d Expected=%d"),
+			FailSmoke(FString::Printf(TEXT("四人在营地等待时矿洞未正确预加载：Generators=%d Volumes=%d Holes=%d Drops=%d Expected=%d"),
 				Generators, Volumes, Holes, Drops, GS->M2MineExpectedVolumes));
 			return;
 		}
-		UE_LOG(LogTemp, Log, TEXT("[M2MineSmoke] 初始 OK：四人都已连入营地，但没有矿洞生成器/矿块/掉落（Expected=0）"));
+		UE_LOG(LogTemp, Log, TEXT("[M2MineSmoke] 初始 OK：四人都已连入营地，矿洞预加载完成（223 块、无洞、无掉落）"));
 
 		AstudyMultiplayerPlayerState* S0 = FindPlayerStateBySlot(0);
 		AstudyMultiplayerPlayerState* S1 = FindPlayerStateBySlot(1);
@@ -4278,7 +4333,7 @@ void AstudyMultiplayerGameMode::TickM2MineDailySmoke(double Now)
 		M2MineDailySmokeFirstRevision = GS->M2MineRevision;
 		M2MineDailySmokeFirstGenerator = SharedMineGenerator;
 		UE_LOG(LogTemp, Log,
-			TEXT("[M2MineSmoke] 按需生成/同日共享 OK：slot0 与 slot1 都进入同一座矿洞（唯一生成器，223 块满矿，版本=%d），此前营地等待时 0 块"),
+			TEXT("[M2MineSmoke] 按需生成/同日共享 OK：slot0 与 slot1 都进入同一座矿洞（唯一生成器，223 块满矿，版本=%d），此前营地等待时已预加载"),
 			M2MineDailySmokeFirstRevision);
 
 		// 和采矿冒烟相同：站到新 8 米矿洞的左侧墙前再挖，230cm 射程才够得着。
@@ -4335,13 +4390,13 @@ void AstudyMultiplayerGameMode::TickM2MineDailySmoke(double Now)
 		{
 			return;
 		}
-		if (Generators != 0 || Volumes != 0 || Holes != 0 || Drops != 0 || GS->M2MineExpectedVolumes != 0)
+		if (Generators != 1 || Volumes != 223 || Holes != 0 || Drops != 0 || GS->M2MineExpectedVolumes != 223 || GS->M2MineRevision <= M2MineDailySmokeFirstRevision || M2MineDailySmokeFirstGenerator.Get() == SharedMineGenerator.Get())
 		{
 			FailSmoke(FString::Printf(TEXT("第 2 天重置不干净：Gen=%d Vol=%d Holes=%d Drops=%d Expected=%d"),
 				Generators, Volumes, Holes, Drops, GS->M2MineExpectedVolumes));
 			return;
 		}
-		UE_LOG(LogTemp, Log, TEXT("[M2MineSmoke] 每日重置 OK：进入第 2 天后旧矿洞的 223 块、洞、掉落全部销毁，且尚未提前重建（Expected=0）"));
+		UE_LOG(LogTemp, Log, TEXT("[M2MineSmoke] 每日重置 OK：进入第 2 天后旧矿洞已销毁且新满矿预加载完成（Expected=223）"));
 
 		AstudyMultiplayerPlayerState* S2 = FindPlayerStateBySlot(2);
 		if (!S2 || S2->Cash < AstudyGameState::MineRightPrice)
@@ -4382,7 +4437,7 @@ void AstudyMultiplayerGameMode::TickM2MineDailySmoke(double Now)
 			return;
 		}
 		UE_LOG(LogTemp, Log,
-			TEXT("[M2MineSmoke] PASS：第 2 天首次有人下矿时按需重建了全新的 223 块满矿（洞 0、掉落 0，新生成器/新版本=%d）；每日共享矿洞状态刷新通过"),
+			TEXT("[M2MineSmoke] PASS：第 2 天换日时已预加载全新的 223 块满矿（洞 0、掉落 0，新生成器/新版本=%d）；每日共享矿洞状态刷新通过"),
 			GS->M2MineRevision);
 		M2MineDailySmokeStep = static_cast<int32>(EM2MineDailySmokeStep::Done);
 		M2MineDailySmokeDeadline = 0.0;
@@ -4441,34 +4496,7 @@ void AstudyMultiplayerGameMode::BeginPlay()
 		GI->Rivals.Reset();
 	}
 
-	// 不再使用 SharedWorld 关卡，矿洞仍和营地共处 Camp 一张地图；但当天第一次有人下矿前
-	// 这里不生成任何矿体，等 HandleMineActionRequest → EnsureSharedMineForToday() 按需生成。
-	// 这样玩家只是连进营地时不会提前实例化矿洞。
-	if (UWorld* World = GetWorld())
-	{
-		// 卸货区属于矿洞，不在营地：旧地图如果仍把 M2_UnloadZone 放在营地中部，
-		// 这里在 M2 启动时归位到共享矿洞入口内侧 (0,6380,100)，并改成“矿洞暂存”语义。
-		// （下一次保存 Camp 地图后它就是静态摆在那里的 M2_MineUnloadZone，本段成为幂等修正。）
-		for (TActorIterator<AUnloadZone> It(World); It; ++It)
-		{
-			AUnloadZone* Zone = *It;
-			if (Zone && Zone->GetActorLocation().Y < 1500.f)
-			{
-				Zone->SetActorLocation(FVector(0.f, 6380.f, 100.f), false, nullptr, ETeleportType::TeleportPhysics);
-				Zone->bStashOnly = true;
-				if (Zone->Trigger)
-				{
-					Zone->Trigger->SetBoxExtent(FVector(70.f, 70.f, 100.f), false);
-				}
-				if (Zone->Marker)
-				{
-					Zone->Marker->SetRelativeLocation(FVector(0.f, 0.f, -94.f));
-					Zone->Marker->SetRelativeScale3D(FVector(1.2f, 1.2f, 0.12f));
-				}
-				UE_LOG(LogTemp, Log, TEXT("[M2Camp] 卸货区归位：Camp 中部 -> 矿洞入口内侧 (0,6380,100)，140x140cm 触发范围，改为矿洞暂存"));
-			}
-		}
-	}
+	// TickMinePreparation streams Mine1 and prepares its daily mine. Camp remains the persistent level.
 
 	// GameMode 只在服务器存在。Listen Server 时 NetMode 是 NM_ListenServer；
 	// 独立专用服务器是 NM_DedicatedServer。

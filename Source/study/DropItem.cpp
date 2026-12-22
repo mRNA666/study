@@ -17,22 +17,33 @@ ADropItem::ADropItem()
 	MeshComp = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("MeshComp"));
 	SetRootComponent(MeshComp);
 
-	// 掉落物要能被物理推着走、能掉在地上
-	MeshComp->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
-	MeshComp->SetCollisionObjectType(ECC_PhysicsBody);
-	MeshComp->SetCollisionResponseToAllChannels(ECR_Block);
-	MeshComp->SetGenerateOverlapEvents(true);
-
-	// 关键：不要挡住玩家。
-	// 否则小石头会把角色顶起来（视角乱飞）、或者被角色一脚踢飞。
-	// Overlap 表示"玩家穿过去，但仍然能被检测到"（以后做拾取用）。
-	MeshComp->SetCollisionResponseToChannel(ECC_Pawn, ECR_Overlap);
+	ApplyDropCollisionPolicy();
 
 	MeshComp->SetSimulatePhysics(true);
 
 	// 阻尼：让石头滚两下就停，不会一直转个不停
 	MeshComp->SetLinearDamping(0.8f);
 	MeshComp->SetAngularDamping(4.0f);
+}
+
+void ADropItem::ApplyDropCollisionPolicy()
+{
+	// Ignore players completely; keep terrain physics and visibility-trace pickup.
+	MeshComp->bUseDefaultCollision = false;
+	MeshComp->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	MeshComp->SetCollisionObjectType(ECC_PhysicsBody);
+	MeshComp->SetCollisionResponseToAllChannels(ECR_Block);
+	MeshComp->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+	MeshComp->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+	MeshComp->SetGenerateOverlapEvents(false);
+	MeshComp->CanCharacterStepUpOn = ECB_No;
+}
+
+void ADropItem::BeginPlay()
+{
+	Super::BeginPlay();
+	// Blueprint defaults can override the native constructor on either peer.
+	ApplyDropCollisionPolicy();
 }
 
 void ADropItem::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -66,6 +77,7 @@ void ADropItem::OnRep_DropVisual()
 
 void ADropItem::ApplyDropVisual()
 {
+	MeshComp->bUseDefaultCollision = false;
 	if (VisualMesh)
 	{
 		MeshComp->SetStaticMesh(VisualMesh);
@@ -78,6 +90,7 @@ void ADropItem::ApplyDropVisual()
 	{
 		MeshComp->SetWorldScale3D(VisualScale);
 	}
+	ApplyDropCollisionPolicy();
 }
 
 void ADropItem::InitDrop(float InWeightKg, float InGoldContent, float TargetSizeCm,
@@ -93,11 +106,6 @@ void ADropItem::InitDrop(float InWeightKg, float InGoldContent, float TargetSize
 	{
 		SetLifeSpan(RubbleLifeSpan);
 	}
-
-	// 运行时再强制设一次"不挡玩家"。
-	// 原因：BP_DropItem 是把类保存进蓝图的，蓝图里的碰撞预设会覆盖构造函数里设的值，
-	// 所以只在构造函数里设不保险，必须每次生成时再压一遍。
-	MeshComp->SetCollisionResponseToChannel(ECC_Pawn, ECR_Overlap);
 
 	// 随机挑一个碎石模型（目标端通过 VisualMesh/VisualMaterial/VisualScale 复制一致外观）
 	if (RockMeshes.Num() > 0)

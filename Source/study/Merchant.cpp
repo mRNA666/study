@@ -8,6 +8,7 @@
 #include "studyGameState.h"
 #include "studyGameMode.h"
 #include "StudySounds.h"
+#include "StudyMerchantDialog.h"
 #include "BagHUD.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/SceneComponent.h"
@@ -242,9 +243,8 @@ void AMerchant::BuildDialog(AstudyCharacter* Character)
 
 		if (GI->HandicraftBag.Num() == 0)
 		{
-			Character->OpenOptionDialog(DisplayName,
-				TEXT("你去买点好玩意儿回来再找我。"),
-				{ TEXT("离开") });
+			AppraiseCandidates.Reset();
+			Character->OpenOptionDialog(DisplayName, StudyMerchantDialog::EmptyAppraiser(), StudyMerchantDialog::Leave());
 			return;
 		}
 
@@ -456,8 +456,7 @@ void AMerchant::BuildDialog(AstudyCharacter* Character)
 			MineRightPrice, GI->Cash, Short_);
 	}
 
-	BuyBody += FString::Printf(TEXT("现金：%d 币\n今天已买 %d / %d 次\n一次能挖 3 分钟，到点自动送回营地"),
-		GI->Cash, GI->RightsBoughtToday, UstudyGameInstance::MaxMineRightsPerDay);
+	BuyBody += StudyMerchantDialog::MineBody(GI->Cash, GI->RightsBoughtToday, UstudyGameInstance::MaxMineRightsPerDay, MineRightPrice);
 
 	Character->OpenOptionDialog(DisplayName, BuyBody, Options);
 }
@@ -533,7 +532,7 @@ void AMerchant::OnDialogOption(AstudyCharacter* Character, int32 Index)
 		// 点的是当前这一页的第 Index 件 → 换成它在"没鉴定列表"里的绝对位置
 		const int32 Slot = ListScroll + Index;
 
-		if (Index < 0 || !AppraiseCandidates.IsValidIndex(Slot))
+		if (Index < 0 || Index >= GCraftListMax || !AppraiseCandidates.IsValidIndex(Slot) || !GI->HandicraftBag.IsValidIndex(AppraiseCandidates[Slot]) || GI->HandicraftBag[AppraiseCandidates[Slot]].bAppraised)
 		{
 			Character->CloseDialog();
 			return;
@@ -1610,28 +1609,9 @@ void AMerchant::BuildBankDialog(AstudyCharacter* Character)
 			BankWarning.Reset();
 		}
 
-		Body += FString::Printf(TEXT("「手头紧？我这儿放数。日息 %d%%，利滚利。」\n\n"), Rate);
-		Body += FString::Printf(TEXT("现金：%d 币\n欠款：%d 币"), GI->Cash, GI->GetLoanOwed());
-
-		if (GI->HasLoan())
-		{
-			Body += FString::Printf(TEXT("（每天 ×%s，明天会 +%d）"), *Mult, GI->GetLoanDailyInterest());
-		}
-
-		Body += FString::Printf(
-			TEXT("\n\n额度 %d 币，还能借 %d 币。\n"
-				 "十二天到期还不清，结算的时候我直接从你的钱里扣。"),
-			UstudyGameInstance::LoanLimit, GI->GetLoanRoom());
-
-		TArray<FString> Options;
-		Options.Add(TEXT("贷款"));
-		if (GI->HasLoan())
-		{
-			Options.Add(TEXT("还款"));
-		}
-		Options.Add(TEXT("离开"));
-
-		Character->OpenOptionDialog(DisplayName, Body, Options);
+		Body += StudyMerchantDialog::BankBody(GI->Cash, GI->GetLoanOwed(), UstudyGameInstance::LoanLimit, GI->GetLoanRoom(), UstudyGameInstance::LoanDailyRate, GI->GetLoanDailyInterest());
+		Body += TEXT("\n十二天到期还不清，结算的时候我直接从你的钱里扣。");
+		Character->OpenOptionDialog(DisplayName, Body, StudyMerchantDialog::BankOptions(GI->HasLoan()));
 		return;
 	}
 

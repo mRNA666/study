@@ -188,6 +188,11 @@ void UStudyMenuWidget::BuildLayout()
 		MenuUIRow(ModePage, MakeButton(WidgetTree, TEXT("多人游戏"), 360.f, 66.f, Btn));
 		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnMultiplayerClicked); }
 	}
+	{
+		UButton* Btn = nullptr;
+		MenuUIRow(ModePage, MakeButton(WidgetTree, TEXT("返回"), 240.f, 52.f, Btn, 22), 14.f);
+		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnBackClicked); }
+	}
 
 	// ---------------- 游戏说明 ----------------
 	HelpPage = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
@@ -696,6 +701,7 @@ void UStudyMenuWidget::OnSinglePlayerClicked()
 		GI->bMainMenuDone = true;
 		GI->bMultiplayerMode = false;
 		GI->bWaitingForHostJoin = false;
+		GI->bRoomTravelPending = false;
 		GI->bJoinFailedFallback = false;
 		GI->LastJoinError.Reset();
 	}
@@ -747,12 +753,18 @@ void UStudyMenuWidget::StartHost()
 		GI->bMainMenuDone = true;
 		GI->bMultiplayerMode = true;
 		GI->bWaitingForHostJoin = false;
+		GI->bRoomTravelPending = true;
 		GI->bJoinFailedFallback = false;
 		GI->LastJoinError.Reset();
 	}
 	UE_LOG(LogTemp, Log, TEXT("[Menu] 创建多人房间：ServerTravel Camp Listen，GameMode=studyMultiplayerGameMode"));
 	CloseMenu();
-	World->ServerTravel(TEXT("/Game/Maps/Camp?listen?game=/Script/study.studyMultiplayerGameMode"));
+	// 先让现有 HUD 的全屏黑幕绘制出来，再发起可能阻塞的切图。
+	FTimerHandle TravelTimer;
+	World->GetTimerManager().SetTimer(TravelTimer, FTimerDelegate::CreateWeakLambda(World, [World]()
+	{
+		World->ServerTravel(TEXT("/Game/Maps/Camp?listen?game=/Script/study.studyMultiplayerGameMode"));
+	}), 0.15f, false);
 }
 
 void UStudyMenuWidget::StartJoin()
@@ -776,13 +788,18 @@ void UStudyMenuWidget::StartJoin()
 		GI->bMultiplayerMode = true;
 		GI->M2JoinAddress = Address;
 		GI->bWaitingForHostJoin = true;
+		GI->bRoomTravelPending = true;
 		GI->bJoinFailedFallback = false;
 		GI->LastJoinError.Reset();
 	}
 	UE_LOG(LogTemp, Log, TEXT("[Menu] 加入多人房间：%s"), *Address);
-	// 保留多人页显示“正在连接”；连接成功会换到 M2 世界并自动收起菜单，失败则保留重试提示。
-	ShowPage(EStudyMenuPage::Multiplayer);
-	PC->ClientTravel(Address, TRAVEL_Absolute);
+	// 复用 HUD 的矿洞黑屏；失败回退仍由 GameMode/BagHUD 恢复多人页。
+	CloseMenu();
+	FTimerHandle TravelTimer;
+	PC->GetWorldTimerManager().SetTimer(TravelTimer, FTimerDelegate::CreateWeakLambda(PC, [PC, Address]()
+	{
+		PC->ClientTravel(Address, TRAVEL_Absolute);
+	}), 0.15f, false);
 }
 
 void UStudyMenuWidget::OnResumeClicked()

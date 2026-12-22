@@ -21,7 +21,8 @@ enum class EGamePhase : uint8
 {
 	WaitingToStart	UMETA(DisplayName = "准备中"),
 	InProgress		UMETA(DisplayName = "进行中"),
-	Finished		UMETA(DisplayName = "已结束")
+	Finished		UMETA(DisplayName = "已结束"),
+	PreparingNextDay UMETA(DisplayName = "正在准备下一天")
 };
 
 class AstudyMultiplayerPlayerState;
@@ -82,7 +83,7 @@ public:
 	// ---------------- M2 每日共享矿洞 ----------------
 
 	/**
-	 * 当前这一天共享矿洞已经生成了多少矿块；0 = 今天还没有人下矿、矿洞尚未生成。
+	 * 当前版本预期的矿块总数；0 = 矿洞尚未开始准备。
 	 * 客户端用它与本端已建好网格/碰撞的 ADigVolume 数量对照，全部就绪后才通知服务器可以传送。
 	 */
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Mine")

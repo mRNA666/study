@@ -45,8 +45,9 @@ public:
 	/** 服务器端查询：这名玩家是否已确认“当前版本”的矿洞网格/碰撞全部就绪。 */
 	bool HasM2MineMeshReadyForRevision(int32 Revision) const
 	{
-		return M2MineReadyRevision == Revision;
+		return Revision > 0 && M2MineReadyRevision == Revision;
 	}
+	bool IsLocalMineReady(int32 Revision) const { return Revision > 0 && M2MineSeenRevision == Revision && bM2MineReadyReported; }
 
 	// ---------------- M2：客户端请求入口（服务器权威） ----------------
 
@@ -111,10 +112,6 @@ public:
 	 */
 	UFUNCTION(Client, Reliable)
 	void ClientM2TeleportPawn(FVector Location, FRotator Rotation);
-
-	/** 服务器 -> 请求下矿的客户端：允许开始重建当前版本的每日矿洞网格（未下矿的营地客户端不触发）。 */
-	UFUNCTION(Client, Reliable)
-	void ClientM2PrepareMine(int32 Revision);
 
 	/** 控制台：StudyReady / StudyUnready / StudyState，便于无 UI 时调试状态复制。 */
 	UFUNCTION(Exec)

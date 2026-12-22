@@ -39,9 +39,11 @@ int32 UStudyMineTemplateBakeCommandlet::Main(const FString& Params)
 	IFileManager::Get().MakeDirectory(*ContentDirectory, true);
 
 	TArray<AMineGenerator::FBlockSpec> Specs;
+	const AMineGenerator* Defaults = GetDefault<AMineGenerator>();
 	// 与运行时矿洞共用同一个布局函数，避免克隆一份分块算法后悄悄走样。
 	AMineGenerator::BuildBlockLayout(
-		FVector::ZeroVector, 800.f, 200.f, 2, 2, true, true, Specs, nullptr);
+		FVector::ZeroVector, Defaults->RoomSizeCm, Defaults->BlockSizeCm, Defaults->WallLayers,
+		Defaults->WallThicknessBlocks, Defaults->bAddCeiling, Defaults->bHasStashArea, Specs, nullptr);
 	UE_LOG(LogTemp, Display, TEXT("[MineBake] 开始烘焙 %d 块矿洞模板 -> %s"), Specs.Num(), *TemplateDir);
 	if (Specs.Num() != 223)
 	{
@@ -63,14 +65,14 @@ int32 UStudyMineTemplateBakeCommandlet::Main(const FString& Params)
 	FString TemplatePackageName = TEXT("/Game/MineTemplates/Sandstone/MineTemplate");
 	UPackage* TemplatePackage = CreatePackage(*TemplatePackageName);
 	UMineTemplate* Template = NewObject<UMineTemplate>(TemplatePackage, TEXT("MineTemplate"), RF_Public | RF_Standalone);
-	Template->Version = 1;
+	Template->Version = 2;
 	Template->TemplateId = TEXT("Sandstone");
-	Template->RoomSizeCm = 800.f;
-	Template->BlockSizeCm = 200.f;
-	Template->BlockOverlapCm = 10.f;
-	Template->WallLayers = 2;
-	Template->WallThicknessBlocks = 2;
-	Template->BlockSampleStepCm = 10.f;
+	Template->RoomSizeCm = Defaults->RoomSizeCm;
+	Template->BlockSizeCm = Defaults->BlockSizeCm;
+	Template->BlockOverlapCm = Defaults->BlockOverlapCm;
+	Template->WallLayers = Defaults->WallLayers;
+	Template->WallThicknessBlocks = Defaults->WallThicknessBlocks;
+	Template->BlockSampleStepCm = Defaults->BlockSampleStepCm;
 
 	bool bAllOk = true;
 	for (int32 Index = 0; Index < Specs.Num(); ++Index)
@@ -85,8 +87,8 @@ int32 UStudyMineTemplateBakeCommandlet::Main(const FString& Params)
 			break;
 		}
 
-		Vol->SizeCm = 210.f;
-		Vol->SampleStepCm = 10.f;
+		Vol->SizeCm = Defaults->BlockSizeCm + Defaults->BlockOverlapCm;
+		Vol->SampleStepCm = Defaults->BlockSampleStepCm;
 		Vol->bDirectionalNoise = true;
 		Vol->NoiseDirection = Spec.ExposedDir;
 		Vol->GeneratorOrigin = FVector::ZeroVector;
@@ -96,7 +98,7 @@ int32 UStudyMineTemplateBakeCommandlet::Main(const FString& Params)
 		const FString AssetPath = FString::Printf(TEXT("%s/%s"), *TemplateDir, *AssetName);
 		FGeometryScriptCreateNewStaticMeshAssetOptions Options;
 		Options.bEnableRecomputeNormals = false;
-		Options.bEnableRecomputeTangents = false;
+		Options.bEnableRecomputeTangents = true;
 		Options.bEnableNanite = false;
 		Options.bEnableCollision = true;
 		Options.CollisionMode = ECollisionTraceFlag::CTF_UseComplexAsSimple;

@@ -20,8 +20,11 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "TimerManager.h"
 #include "DigVolume.h"
+#include "MineGenerator.h"
+#include "StudyMineLevel.h"
 #include "DropItem.h"
 #include "Merchant.h"
+#include "StudyMerchantDialog.h"
 #include "RouletteTable.h"
 
 namespace
@@ -69,11 +72,6 @@ void AstudyPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
 
-	if (IsLocalController())
-	{
-		// 每次本端控制器开始运行都从“未获准建矿洞网格”开始，避免同进程重连/换局沿用旧版本号。
-		ADigVolume::SetClientMineBuildAllowedRevision(0);
-	}
 	
 	// only spawn touch controls on local player controllers
 	if (ShouldUseTouchControls() && IsLocalPlayerController())
@@ -112,6 +110,10 @@ void AstudyPlayerController::Tick(float DeltaSeconds)
 		return;
 	}
 
+	// Independently stream the same named Mine1 instance on each peer before reporting readiness.
+	ULevel* MineLevel = StudyMineLevel::EnsureSandstoneLoaded(GetWorld());
+	if (!MineLevel) { return; }
+
 	const int32 Revision = GS->M2MineRevision;
 	if (M2MineSeenRevision != Revision)
 	{
@@ -125,10 +127,22 @@ void AstudyPlayerController::Tick(float DeltaSeconds)
 		return;
 	}
 
+	bool bFixturesReady = false;
+	for (TActorIterator<AMineGenerator> It(GetWorld()); It; ++It)
+	{
+		if (It->GetLevel() == MineLevel && It->MineRevision == Revision && It->AreFixturesReady())
+		{
+			bFixturesReady = true;
+			break;
+		}
+	}
+	if (!bFixturesReady) { return; }
+
 	int32 Total = 0;
 	int32 Ready = 0;
 	for (TActorIterator<ADigVolume> It(GetWorld()); It; ++It)
 	{
+		if (It->GetLevel() != MineLevel || It->MineRevision != Revision) { continue; }
 		++Total;
 		if (It->IsMeshReadyForMineEntry())
 		{
@@ -363,20 +377,6 @@ void AstudyPlayerController::ServerM2MineMeshesReady_Implementation(int32 Revisi
 	const AstudyMultiplayerPlayerState* StudyPS = GetPlayerState<AstudyMultiplayerPlayerState>();
 	UE_LOG(LogTemp, Log, TEXT("[M2Mine] 服务器收到客户端矿洞就绪：%s slot=%d 版本=%d 矿块=%d"),
 		*GetNameSafe(this), StudyPS ? StudyPS->GetSlotIndex() : -1, Revision, GS->M2MineExpectedVolumes);
-}
-
-void AstudyPlayerController::ClientM2PrepareMine_Implementation(int32 Revision)
-{
-	if (!IsLocalController())
-	{
-		return;
-	}
-
-	// 只需更新本进程共享的允许版本；各 ADigVolume 的 Tick 会在本帧之后开始按节流队列重建。
-	ADigVolume::SetClientMineBuildAllowedRevision(Revision);
-	const AstudyMultiplayerPlayerState* StudyPS = GetPlayerState<AstudyMultiplayerPlayerState>();
-	UE_LOG(LogTemp, Log, TEXT("[M2Mine] 客户端收到开始准备矿洞：版本=%d slot=%d（只重建本人要进入的矿洞）"),
-		Revision, StudyPS ? StudyPS->GetSlotIndex() : -1);
 }
 
 void AstudyPlayerController::StudyReady()
@@ -659,11 +659,20 @@ void AstudyPlayerController::OpenM2MerchantPage(EStudyM2DialogPage Page, const F
 
 	switch (Merchant->Kind)
 	{
+	case EMerchantKind::MineGuide:
+		if (PS->IsInMine())
+		{
+			OpenOptions(FString::Printf(TEXT("要提前上去吗？还是再挖一会儿。\n\n这里已经存放：%.1f g 黄金\n回到营地会自动结算。"), PS->StashedGoldGrams),
+				{ TEXT("我要提前返回营地"), TEXT("继续挖矿") });
+		}
+		else
+		{
+			OpenOptions(TEXT("你现在不在矿洞里。"), { TEXT("知道了") });
+		}
+		return;
 	case EMerchantKind::BuyMineRight:
 	{
-		FString Body = FString::Printf(
-			TEXT("一次开采 4,000 币，持续 180 秒。\n今日已买开采权 %d/%d 次 · 手头现金 %d 币。\n\n"),
-			PS->RightsBoughtToday, AstudyGameState::MaxMineRightsPerDay, PS->Cash);
+		FString Body = StudyMerchantDialog::MineBody(PS->Cash, PS->RightsBoughtToday, AstudyGameState::MaxMineRightsPerDay, AstudyGameState::MineRightPrice) + TEXT("\n\n");
 		if (M2CanUseMineManager(GS, PS))
 		{
 			Body += TEXT("要现在买开采权下矿吗？");
@@ -776,20 +785,18 @@ void AstudyPlayerController::OpenM2MerchantPage(EStudyM2DialogPage Page, const F
 	}
 	case EMerchantKind::Appraiser:
 	{
-		OpenOptions(Warning.IsEmpty() ? FString() : (Warning + TEXT("\n\n")) + FString(
-			TEXT("听泉鉴宝：花 500 币鉴定一件工艺品的真实含金量。\n\n联机版的工艺品货架与鉴定系统还没有迁移；这一轮先保留 NPC 与交互入口，暂不收费，也不提供鉴定。")),
-			{ TEXT("知道了") });
+		FString Body = PS->HandicraftBag.IsEmpty() ? StudyMerchantDialog::EmptyAppraiser() : TEXT("现在暂时无法鉴定工艺品，改天再来吧。");
+		AppendWarning(Body);
+		OpenOptions(Body, StudyMerchantDialog::Leave());
 		return;
 	}
 	case EMerchantKind::Banker:
 	{
 		const int32 Owed = FMath::CeilToInt(PS->LoanBalance);
 		const int32 Room = FMath::Max(0, AstudyGameState::LoanLimit - FMath::RoundToInt(PS->LoanBalance));
-		FString Body = FString::Printf(
-			TEXT("当前欠款 %d 币，手头现金 %d 币，还可借 %d 币。\n日息 10%%，利滚利，每天早上滚一次；欠款上限 20,000 币。"),
-			Owed, PS->Cash, Room);
+		FString Body = StudyMerchantDialog::BankBody(PS->Cash, Owed, AstudyGameState::LoanLimit, Room, AstudyGameState::LoanDailyRate, FMath::RoundToInt(PS->LoanBalance * AstudyGameState::LoanDailyRate));
 		AppendWarning(Body);
-		OpenOptions(Body, { TEXT("借钱"), TEXT("还钱"), TEXT("离开") });
+		OpenOptions(Body, StudyMerchantDialog::BankOptions(Owed > 0));
 		return;
 	}
 	case EMerchantKind::Roulette:
@@ -851,6 +858,10 @@ bool AstudyPlayerController::HandleM2DialogOption(AMerchant* Merchant, int32 Ind
 
 	switch (Merchant->Kind)
 	{
+	case EMerchantKind::MineGuide:
+		CloseM2MerchantState();
+		if (Index == 0 && PS->IsInMine()) { RequestMineAction(false); }
+		return true;
 	case EMerchantKind::BuyMineRight:
 		if (Index == 0 && M2CanUseMineManager(GS, PS))
 		{
@@ -911,13 +922,9 @@ bool AstudyPlayerController::HandleM2DialogOption(AMerchant* Merchant, int32 Ind
 				OpenM2MerchantPage(EStudyM2DialogPage::BankerBorrowAmount);
 			}
 		}
-		else if (Index == 1)
+		else if (Index == 1 && FMath::CeilToInt(PS->LoanBalance) > 0)
 		{
-			if (FMath::CeilToInt(PS->LoanBalance) <= 0)
-			{
-				ShowM2Message(Merchant->DisplayName, TEXT("你在我这里没有欠款。"));
-			}
-			else if (PS->Cash <= 0)
+			if (PS->Cash <= 0)
 			{
 				ShowM2Message(Merchant->DisplayName, TEXT("你手头没有现金，拿什么还？"));
 			}

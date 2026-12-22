@@ -11,6 +11,7 @@
 #include "studyCharacter.h"
 #include "DropItem.h"
 #include "studyGameState.h"
+#include "studyPlayerController.h"
 #include "UnloadZone.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -46,6 +47,7 @@ void ABagHUD::BeginPlay()
 			GI->bMultiplayerMode = true;
 			// 真正连上了 M2 主机：结束“正在加入”状态，先前失败提示作废。
 			GI->bWaitingForHostJoin = false;
+			GI->bRoomTravelPending = false;
 			GI->bJoinFailedFallback = false;
 			GI->LastJoinError.Reset();
 		}
@@ -139,6 +141,11 @@ void ABagHUD::ShowMainMenuIfNeeded()
 
 void ABagHUD::TogglePauseMenu()
 {
+	const UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
+	const AstudyGameState* GS = GetWorld() ? GetWorld()->GetGameState<AstudyGameState>() : nullptr;
+	const AstudyPlayerController* PC = Cast<AstudyPlayerController>(PlayerOwner);
+	if ((GI && GI->bRoomTravelPending) || (GetWorld() && GetWorld()->GetNetMode() != NM_Standalone
+		&& (!GS || !PC || GS->GetPhase() == EGamePhase::PreparingNextDay || !PC->IsLocalMineReady(GS->M2MineRevision)))) { return; }
 	if (MenuWidget)
 	{
 		MenuWidget->TogglePauseMenu();
@@ -644,7 +651,7 @@ void ABagHUD::DrawUnloadZones()
 	for (const TWeakObjectPtr<AActor>& WeakZone : CachedZones)
 	{
 		const AActor* Zone = WeakZone.Get();
-		if (!Zone)
+		if (!Zone || Zone->IsHidden())
 		{
 			continue;
 		}

@@ -14,25 +14,61 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/SceneComponent.h"
+#include "Net/UnrealNetwork.h"
+#include "EngineUtils.h"
+#include "Engine/Level.h"
+
+namespace
+{
+	// Every generated actor lives in the same level as its generator, in both standalone Mine1 and streamed Mine1.
+	template<class T>
+	T* SpawnMineActorDeferred(AMineGenerator* Generator, const FTransform& Transform)
+	{
+		FActorSpawnParameters Params;
+		Params.OverrideLevel = Generator->GetLevel();
+		Params.bDeferConstruction = true;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		return Generator->GetWorld()->SpawnActor<T>(T::StaticClass(), Transform, Params);
+	}
+}
 
 AMineGenerator::AMineGenerator()
 {
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.bStartWithTickEnabled = true;
+	bReplicates = true;
+	bAlwaysRelevant = true;
 
 	// 以前矿洞生成器只放在原点，可以没有根组件；现在它要和营地共处一张地图并摆在远处，
 	// 没有根组件的话 Actor 的摆放位置不会保存/生效。Root 不影响原有几何生成。
 	SceneRoot = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
 	SetRootComponent(SceneRoot);
 
-	// 内部空间 8 米见方（4 个 2 米的块）× 4 米高（2 层）；
-	// 墙厚 2 圈 = 4 米。想更大就调 RoomSizeCm，但块数会按平方涨。
-	RoomSizeCm = 800.f;
-	BlockSizeCm = 200.f;
-	WallLayers = 2;          // 两层石头高 = 4 米活动空间
-	bAddCeiling = true;
-	BlockSampleStepCm = 10.f;
-	BlocksPerFrame = 2;
+}
+
+void AMineGenerator::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME_CONDITION(AMineGenerator, MineRevision, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(AMineGenerator, RoomSizeCm, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(AMineGenerator, BlockSizeCm, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(AMineGenerator, WallLayers, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(AMineGenerator, WallThicknessBlocks, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(AMineGenerator, bAddCeiling, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(AMineGenerator, bHasStashArea, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(AMineGenerator, bSpawnStashServices, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(AMineGenerator, StashPlatformSizeCm, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(AMineGenerator, StashAlcoveHeightCm, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(AMineGenerator, RockMaterial, COND_InitialOnly);
+}
+
+void AMineGenerator::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (EndPlayReason == EEndPlayReason::Destroyed)
+	{
+		DestroyGeneratedActors();
+	}
+	Super::EndPlay(EndPlayReason);
 }
 
 void AMineGenerator::BeginPlay()
@@ -109,10 +145,27 @@ void AMineGenerator::BeginPlay()
 	else
 	{
 		// 客户端不生成矿块，避免各端各挖各的。外围薄板仍在本端按同一坐标生成（纯背景/边界）。
+		BuildBlockList(); // Compute the authoritative ladder hole center on clients too.
+		PendingBlocks.Reset();
 		bBuildFinished = true;
+	}
+	// Retire the legacy M2 entrance/camp zone on each peer; single-player stays unchanged.
+	if (MineRevision > 0)
+	{
+		for (TActorIterator<AUnloadZone> It(GetWorld()); It; ++It)
+		{
+			AUnloadZone* Zone = *It;
+			const FVector Offset = Zone->GetActorLocation() - GetActorLocation();
+			if (Zone->GetActorLocation().Y < 1500.f || (FMath::Abs(Offset.Z) < 250.f && Offset.SizeSquared2D() < FMath::Square(1000.f)))
+			{
+				Zone->SetActorEnableCollision(false);
+				Zone->SetActorHiddenInGame(true);
+			}
+		}
 	}
 	BuildStashArea();
 	BuildOuterShell();
+	bFixturesReady = true;
 
 	UE_LOG(LogTemp, Log, TEXT("[Mine] 准备生成 %d 块（房间 %.0fcm / 块 %.0fcm / 步长 %.0fcm）"),
 		PendingBlocks.Num(), RoomSizeCm, BlockSizeCm, BlockSampleStepCm);
@@ -277,9 +330,7 @@ void AMineGenerator::SpawnBlock(const FBlockSpec& Spec)
 
 	// 必须用 SpawnActorDeferred：DigVolume 在 OnConstruction 里就建网格，
 	// 如果先 Spawn 再改参数，网格已经按默认值建好了。
-	ADigVolume* Vol = World->SpawnActorDeferred<ADigVolume>(
-		ADigVolume::StaticClass(), Xf, nullptr, nullptr,
-		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	ADigVolume* Vol = SpawnMineActorDeferred<ADigVolume>(this, Xf);
 	if (!Vol)
 	{
 		return;
@@ -298,6 +349,8 @@ void AMineGenerator::SpawnBlock(const FBlockSpec& Spec)
 	Vol->RubbleMaterial = RubbleMaterial;
 	Vol->BaselineMesh = Spec.TemplateMesh;
 	Vol->GeneratorOrigin = GetActorLocation();
+	Vol->MineRevision = MineRevision;
+	Vol->bAlwaysRelevant = MineRevision > 0;
 
 	Vol->FinishSpawning(Xf);
 	GeneratedActors.Add(Vol);
@@ -357,9 +410,7 @@ void AMineGenerator::BuildOuterShell()
 	{
 		const FTransform Xf(FRotator::ZeroRotator, Base + Spec.Offset, Spec.SizeCm / 100.f);
 
-		AStaticMeshActor* Slab = World->SpawnActorDeferred<AStaticMeshActor>(
-			AStaticMeshActor::StaticClass(), Xf, nullptr, nullptr,
-			ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+		AStaticMeshActor* Slab = SpawnMineActorDeferred<AStaticMeshActor>(this, Xf);
 		if (!Slab)
 		{
 			continue;
@@ -406,9 +457,7 @@ void AMineGenerator::SpawnRockSlab(const FVector& WorldOffset, const FVector& Si
 	// 立方体原始边长 100cm → 缩放 = 目标尺寸 / 100
 	const FTransform Xf(FRotator::ZeroRotator, GetActorLocation() + WorldOffset, SizeCm / 100.f);
 
-	AStaticMeshActor* Slab = World->SpawnActorDeferred<AStaticMeshActor>(
-		AStaticMeshActor::StaticClass(), Xf, nullptr, nullptr,
-		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	AStaticMeshActor* Slab = SpawnMineActorDeferred<AStaticMeshActor>(this, Xf);
 	if (!Slab)
 	{
 		return;
@@ -506,9 +555,7 @@ void AMineGenerator::BuildStashArea()
 		const FTransform LadderXf(FRotator::ZeroRotator,
 			GetActorLocation() + FVector(Local.X + LadderForwardCm, Local.Y, -15.f));
 
-		ALadderActor* Ladder = World->SpawnActorDeferred<ALadderActor>(
-			ALadderActor::StaticClass(), LadderXf, nullptr, nullptr,
-			ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+		ALadderActor* Ladder = SpawnMineActorDeferred<ALadderActor>(this, LadderXf);
 		if (Ladder)
 		{
 			Ladder->Height = PlatformTopZ + 15.f;
@@ -530,9 +577,7 @@ void AMineGenerator::BuildStashArea()
 		const FTransform StashXf(FRotator::ZeroRotator,
 			GetActorLocation() + FVector(PlatCenterX + PlatDepth * 0.5f - 100.f, PlatCenterY, PlatformTopZ + 10.f));
 
-		AUnloadZone* Stash = World->SpawnActorDeferred<AUnloadZone>(
-			AUnloadZone::StaticClass(), StashXf, nullptr, nullptr,
-			ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+		AUnloadZone* Stash = SpawnMineActorDeferred<AUnloadZone>(this, StashXf);
 		if (Stash)
 		{
 			Stash->bStashOnly = true;
@@ -556,9 +601,7 @@ void AMineGenerator::BuildStashArea()
 		const FTransform GuideXf(FRotator(0.f, 0.f, 0.f),
 			GetActorLocation() + FVector(Local.X + 150.f, Local.Y - 80.f, PlatformTopZ));
 
-		AMerchant* Guide = World->SpawnActorDeferred<AMerchant>(
-			AMerchant::StaticClass(), GuideXf, nullptr, nullptr,
-			ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+		AMerchant* Guide = SpawnMineActorDeferred<AMerchant>(this, GuideXf);
 		if (Guide)
 		{
 			Guide->Kind = EMerchantKind::MineGuide;

@@ -6,6 +6,7 @@
 #include "studyGameState.h"
 #include "studyGameInstance.h"
 #include "studyMultiplayerPlayerState.h"
+#include "studyPlayerController.h"
 #include "Merchant.h"
 #include "MineGenerator.h"
 #include "DropItem.h"
@@ -488,6 +489,13 @@ void UStudyHUDWidget::Refresh()
 	AstudyGameState* GS = GetStudyState();
 	if (!Character)
 	{
+		if (GetWorld() && GetWorld()->GetNetMode() != NM_Standalone)
+		{
+			if (LoadingText) { LoadingText->SetText(FText::FromString(TEXT("正在加入游戏……"))); }
+			if (LoadingBar) { LoadingBar->SetVisibility(ESlateVisibility::Collapsed); }
+			SetLoadingState(true);
+			bWasLoading = true;
+		}
 		return;
 	}
 	const AstudyMultiplayerPlayerState* M2PS = Character->GetPlayerState<AstudyMultiplayerPlayerState>();
@@ -862,7 +870,18 @@ void UStudyHUDWidget::Refresh()
 		bool bLoading = false;
 		bool bShowBar = false;
 
-		if (Character->IsTransitioning())
+		const UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
+		const AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(GetOwningPlayer());
+		const bool bM2World = GetWorld() && GetWorld()->GetNetMode() != NM_Standalone;
+		const bool bNextDay = bM2World && GS && GS->GetPhase() == EGamePhase::PreparingNextDay;
+		const bool bJoining = (GI && GI->bRoomTravelPending) || (bM2World && (!GS || !M2PS || !StudyPC || !StudyPC->IsLocalMineReady(GS->M2MineRevision)));
+		if (bNextDay || bJoining)
+		{
+			if (Character->IsDialogOpen()) { Character->CloseDialog(); }
+			bLoading = true;
+			if (LoadingText) { LoadingText->SetText(FText::FromString(bNextDay ? TEXT("睡觉中…… 正在重置矿洞") : TEXT("正在加入游戏……"))); }
+		}
+		else if (Character->IsTransitioning())
 		{
 			bLoading = true;
 			if (LoadingText)

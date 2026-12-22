@@ -4,7 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
-#include "Generators/MarchingCubes.h"
+#include "Engine/EngineTypes.h"
 #include "DigVolume.generated.h"
 
 DECLARE_LOG_CATEGORY_EXTERN(LogDig, Log, All);
@@ -15,6 +15,7 @@ class UStaticMesh;
 class USceneComponent;
 class UMaterialInterface;
 class ADropItem;
+struct FStudyDigMeshResult;
 
 USTRUCT(BlueprintType)
 struct FDigHole
@@ -28,15 +29,27 @@ struct FDigHole
 	float RadiusCm = 20.f;
 };
 
+// Server publishes the surviving connected component only when pruning or depletion matters.
+// Clients may coalesce different intermediate hole revisions, so their previous center can differ.
+USTRUCT()
+struct FDigPruneState
+{
+	GENERATED_BODY()
+	UPROPERTY() int32 HoleCount = -1;
+	UPROPERTY() FVector Center = FVector::ZeroVector;
+	UPROPERTY() bool bDepleted = false;
+};
+
 UCLASS()
 class STUDY_API ADigVolume : public AActor
 {
 	GENERATED_BODY()
-	
+
 public:	
 	ADigVolume();
 	virtual void PostNetInit() override;
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	/**
 	 * M2 每日共享矿洞的入场门槛：本端矿块网格已按复制参数建好，且物理烘焙完成
@@ -44,18 +57,17 @@ public:
 	 */
 	bool IsMeshReadyForMineEntry() const
 	{
-		return (bUsingBakedBaseline && IsValid(BaselineMesh))
-			|| (bClientMeshBuilt && bClientPhysicsReady && !bPendingClientMeshRebuild);
+		return !bMeshJobRunning && !bCollisionCookInFlight && MeshAppliedVersion == MeshRequestedVersion && ((bUsingBakedBaseline && IsValid(BaselineMesh) && DigHoles.IsEmpty() && !bPendingClientMeshRebuild)
+			|| (bClientMeshBuilt && bClientPhysicsReady && !bPendingClientMeshRebuild));
 	}
 
-	/**
-	 * 服务器通过 ClientM2PrepareMine 只通知“准备下矿的人”开始建本端的每日矿洞网格。
-	 * 版本号对应的那次准备只在本进程生效；未请求下矿、仍留在营地的客户端不会重建被挖过的网格。
-	 */
-	static void SetClientMineBuildAllowedRevision(int32 Revision);
-	
-	/** 只有第一次被挖到时才创建的动态网格组件；没被挖过的预烘焙矿块不创建它。 */
-	UPROPERTY(Transient, BlueprintReadOnly, Category = "Dig")
+	UPROPERTY(Replicated)
+	int32 MineRevision = 0;
+
+
+
+	/** 网络可寻址的原生组件；未被挖过的预烘焙块不注册它。 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Dig")
 	TObjectPtr<UDynamicMeshComponent> MeshComp;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Dig")
@@ -209,10 +221,31 @@ protected :
 	 */
 	FTransform CachedToWorld;
 	virtual void OnConstruction(const FTransform& Transform) override;
-	double EvalFBM(const FVector3d& P, double Scale) const;
+
 	double EvalSDF(const FVector3d& P) const;
 
-	void RebuildMesh();
+	void RebuildMesh(); // Synchronous construction/editor/baker only.
+	void RequestMeshRebuild();
+	void StartMeshJob();
+	void ApplyMeshResult(FStudyDigMeshResult&& Result, uint64 Version, bool bAsync);
+	void OnCollisionCookFinished(bool bSuccess);
+	void MarkCollisionReady(uint64 Version);
+	uint64 MeshRequestedVersion = 0;
+	uint64 MeshAppliedVersion = 0;
+	uint64 CollisionCookingVersion = 0;
+	double CollisionCookStarted = 0.0;
+	bool bMeshJobRunning = false;
+	bool bCollisionCookInFlight = false;
+	bool bEndingPlay = false;
+	bool bCollisionCookFailed = false;
+	FBox KeptBounds = FBox(ForceInit);
+	bool bPrunedFragments = false;
+	UPROPERTY(ReplicatedUsing = OnRep_ServerPruneState)
+	FDigPruneState ServerPruneState;
+	int32 LastConsumedPruneCount = -1;
+	UFUNCTION()
+	void OnRep_ServerPruneState();
+	void PublishPruneState(bool bEmpty);
 
 	/**
 	 * 标记为"已挖空"：清空网格 + 关碰撞，后续挖掘直接忽略。
@@ -233,7 +266,7 @@ protected :
 	/** 这一块第一次被挖时：关闭静态基础外观，之后由 MeshComp 显示动态网格。 */
 	void UseDynamicMeshForDig();
 
-	/** 第一次需要动态网格时再 NewObject + Register，避免 223 块未挖矿块承担组件初始化成本。 */
+	/** 第一次需要动态网格时才注册组件，避免未挖块的渲染/物理注册成本。 */
 	void EnsureDynamicMeshComponent();
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
@@ -265,8 +298,6 @@ protected :
 	/** 延迟物理烘焙的计时器，每挖一次就重置 */
 	FTimerHandle PhysicsTimerHandle;
 
-	/** 复用的 MC 生成器：每次 Reset() 只清空不释放，内部数组容量得以保留，省掉反复分配 */
-	UE::Geometry::FMarchingCubes MarchingCubes;
 
 public:
 	/** 掉落物档位（由这一下挖掉的体积决定） */
@@ -285,6 +316,10 @@ public:
 	 * 最后统一调一次 SpawnDropForRemovedVolume —— 这样一刀只掉一块石头。
 	 */
 	float CarveAt(const FVector& WorldLocation, float RadiusCm);
+
+	// Independent of stale Chaos collision. OutDistance is measured in world cm.
+	bool TraceDigSurface(const FVector& Start, const FVector& End, double& OutDistance) const;
+	bool MayOverlapDigSphere(const FVector& WorldCenter, float RadiusCm) const;
 
 	/**
 	 * 按"这一次总共挖掉了多少体积"生成一个掉落物。

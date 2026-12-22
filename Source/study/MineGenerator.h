@@ -33,6 +33,11 @@ class STUDY_API AMineGenerator : public AActor
 
 public:
 	AMineGenerator();
+	// 0 = 单人；多人每次实例化时由服务器设置，避免换日时把旧矿块误计为新矿块。
+	UPROPERTY(Replicated)
+	int32 MineRevision = 0;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	bool AreFixturesReady() const { return bFixturesReady; }
 
 	virtual void Tick(float DeltaSeconds) override;
 
@@ -42,12 +47,12 @@ public:
 
 	// ---------------- 尺寸 ----------------
 
-	/** 矿洞内部边长（cm）。1600 = 16 米见方 */
-	UPROPERTY(EditAnywhere, Category = "Mine")
-	float RoomSizeCm = 1600.f;
+	/** 矿洞内部边长（cm）。800 = 8 米见方 */
+	UPROPERTY(EditAnywhere, Replicated, Category = "Mine")
+	float RoomSizeCm = 800.f;
 
 	/** 可挖块的边长（cm） */
-	UPROPERTY(EditAnywhere, Category = "Mine")
+	UPROPERTY(EditAnywhere, Replicated, Category = "Mine")
 	float BlockSizeCm = 200.f;
 
 	/**
@@ -59,7 +64,7 @@ public:
 	float BlockOverlapCm = 10.f;
 
 	/** 墙的【垂直】层数（每层 2 米）。2 = 4 米高的活动空间 */
-	UPROPERTY(EditAnywhere, Category = "Mine")
+	UPROPERTY(EditAnywhere, Replicated, Category = "Mine")
 	int32 WallLayers = 2;
 
 	/**
@@ -68,32 +73,32 @@ public:
 	 * 2 = 两圈（4 米厚，约 90 下）
 	 * 注意：加厚会把整个房间撑大，块数涨得很快 —— 多一圈，四周都要多一圈块。
 	 */
-	UPROPERTY(EditAnywhere, Category = "Mine", meta = (ClampMin = "1"))
+	UPROPERTY(EditAnywhere, Replicated, Category = "Mine", meta = (ClampMin = "1"))
 	int32 WallThicknessBlocks = 2;
 
 	/** 是否加顶（关掉就是露天矿坑） */
-	UPROPERTY(EditAnywhere, Category = "Mine")
+	UPROPERTY(EditAnywhere, Replicated, Category = "Mine")
 	bool bAddCeiling = true;
 
 	// ---------------- 头顶暂存平台 ----------------
 
 	/** 天花板开一个洞，加梯子 + 平台 + 岩壁 + 矿石暂存点 */
-	UPROPERTY(EditAnywhere, Category = "Mine")
+	UPROPERTY(EditAnywhere, Replicated, Category = "Mine")
 	bool bHasStashArea = true;
 
 	/**
 	 * 是否在上层平台生成玩法服务（暂存卸货区 + 矿洞向导）。
-	 * M2 保留同一个矿洞几何/平台/梯子，但卸货仍走入口红框、不使用单人向导，所以设 false。
+	 * 单人和 M2 默认都在同一平台生成这些服务。
 	 */
-	UPROPERTY(EditAnywhere, Category = "Mine")
+	UPROPERTY(EditAnywhere, Replicated, Category = "Mine")
 	bool bSpawnStashServices = true;
 
 	/** 暂存平台的边长（cm） */
-	UPROPERTY(EditAnywhere, Category = "Mine")
+	UPROPERTY(EditAnywhere, Replicated, Category = "Mine")
 	float StashPlatformSizeCm = 700.f;
 
 	/** 暂存平台上方的净空高度（cm） */
-	UPROPERTY(EditAnywhere, Category = "Mine")
+	UPROPERTY(EditAnywhere, Replicated, Category = "Mine")
 	float StashAlcoveHeightCm = 300.f;
 
 	// ---------------- 性能 ----------------
@@ -113,7 +118,7 @@ public:
 	TSubclassOf<ADropItem> DropItemClass;
 
 	/** 墙体材质（三平面岩石） */
-	UPROPERTY(EditAnywhere, Category = "Mine")
+	UPROPERTY(EditAnywhere, Replicated, Category = "Mine")
 	TObjectPtr<UMaterialInterface> RockMaterial;
 
 	/** 掉落物：矿石 / 废石 */
@@ -166,6 +171,7 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
 	/** 所有待生成的块 */
@@ -183,6 +189,7 @@ private:
 
 	/** 全部块生成完毕（含"本来就没块"的情况） */
 	bool bBuildFinished = false;
+	bool bFixturesReady = false;
 
 	/** 把房间拆成一堆块 */
 	void BuildBlockList();

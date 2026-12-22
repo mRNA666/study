@@ -15,6 +15,7 @@ namespace
 		case EGamePhase::WaitingToStart:	return TEXT("准备中");
 		case EGamePhase::InProgress:		return TEXT("进行中");
 		case EGamePhase::Finished:			return TEXT("已结束");
+		case EGamePhase::PreparingNextDay: return TEXT("正在准备下一天");
 		default:							return TEXT("未知");
 		}
 	}

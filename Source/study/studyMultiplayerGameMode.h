@@ -20,7 +20,7 @@ class AMineGenerator;
  *   - 四名真人完成每日强制注并全部准备 -> 服务器清当日状态并换到下一天 08:00。
  *
  * M2 共享世界阶段再增加：
- *   - 使用原始 Camp 关卡，运行时在远处布置共享矿洞，进出矿只传送单个玩家；
+ *   - 使用 Camp 持久关卡和 Mine1 流送子关卡，进出矿只传送单个玩家；
  *   - 服务器按 PlayerState 维护每人独立的 180 秒开采会话、次数/扣费与回营地。
  *
  * 单机版仍走原来的 BP_FirstPersonGameMode / studyGameMode，不走本类。
@@ -36,6 +36,7 @@ public:
 	AstudyMultiplayerGameMode();
 
 	virtual void Tick(float DeltaSeconds) override;
+	virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
 	virtual void PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage) override;
 	virtual void PostLogin(APlayerController* NewPlayer) override;
 	virtual void Logout(AController* Exiting) override;
@@ -112,12 +113,15 @@ private:
 
 	/**
 	 * 每日共享矿洞（当前只实现一种矿洞，类型由后续版本接入）：
-	 * - 当天第一次有人获准下矿时才生成，营地启动时不再预生成；
+	 * - 新建房间时提前实例化，等本端矿块和碰撞准备好再进入玩法；
 	 * - 同一天所有人进的是同一座矿洞，挖洞/掉落共享；
-	 * - 换日时清理旧矿洞，下一天首次进入再重新生成。
+	 * - 全员睡觉换日时黑屏清除旧矿洞并重新实例化。
 	 */
 	AMineGenerator* EnsureSharedMineForToday();
 	void TickPendingMineEntries();
+	bool AreConnectedPlayersMineReady() const;
+	void TickMinePreparation();
+	double NextDayMineResetAt = -1.0;
 	bool CompleteMineEntry(APlayerController* Requester);
 	bool RemovePendingMineEntry(APlayerController* Requester);
 	void ResetSharedMineForNewDay();
