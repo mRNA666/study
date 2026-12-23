@@ -15,6 +15,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "MineGenerator.h"
+#include "StudyMineLevel.h"
 #include "Merchant.h"
 #include "GameFramework/PlayerStart.h"
 #include "EngineUtils.h"
@@ -60,7 +61,7 @@ AstudyGameMode::AstudyGameMode()
 void AstudyGameMode::InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage)
 {
 	Super::InitGame(MapName, Options, ErrorMessage);
-	if (!GetWorld() || !MapName.Contains(TEXT("newMine1"), ESearchCase::IgnoreCase)) { return; }
+	if (!StudyMineLevel::IsSandstoneWorld(GetWorld())) { return; }
 	for (TActorIterator<APlayerStart> It(GetWorld()); It; ++It) { return; }
 	// A newly created empty level has no PlayerStart. Provide a safe prototype
 	// start without writing anything into the user's level asset.
@@ -362,9 +363,9 @@ void AstudyGameMode::EnsureWorldBasics()
 	}
 
 	const FString MapName = World->GetMapName();
-	if (MapName.Contains(TEXT("newMine1"), ESearchCase::IgnoreCase))
+	if (StudyMineLevel::IsSandstoneWorld(World))
 	{
-		// New prototype is opt-in by map name; do not alter Mine1 or Camp travel.
+		// The official sandstone mine uses the continuous procedural generator.
 		FVector Origin = FVector::ZeroVector;
 		for (TActorIterator<APlayerStart> It(World); It; ++It)
 		{
@@ -444,7 +445,7 @@ void AstudyGameMode::Tick(float DeltaSeconds)
 	{
 		return;
 	}
-	if (GetWorld() && GetWorld()->GetMapName().Contains(TEXT("newMine1"), ESearchCase::IgnoreCase))
+	if (StudyMineLevel::IsSandstoneWorld(GetWorld()))
 	{
 		for (TActorIterator<AMineGenerator> It(GetWorld()); It; ++It)
 		{

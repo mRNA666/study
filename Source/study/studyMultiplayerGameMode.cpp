@@ -456,7 +456,7 @@ void AstudyMultiplayerGameMode::StartMatchFromWaitingRoom()
 
 AActor* AstudyMultiplayerGameMode::ChoosePlayerStart_Implementation(AController* Player)
 {
-	// Mine1 has its own single-player PlayerStart. Never select it when logging into Camp.
+	// Never select a streamed mine PlayerStart when logging into Camp.
 	UWorld* World = GetWorld();
 	if (!World) { return nullptr; }
 	APawn* PawnToFit = GetDefaultPawnClassForController(Player) ?
@@ -504,9 +504,10 @@ FTransform AstudyMultiplayerGameMode::FindM2SpawnTransform(EStudyPlayerZone Zone
 			}
 		}
 
-		// 地图没打标记时的坐标兜底：共享矿洞以 (0, 6500) 为中心。
+		// The procedural entry has guide/stash on the negative X side.
+		// Four separated spawn positions on the open side avoid both fixtures.
 		return FTransform(FRotator::ZeroRotator,
-			StudyMineLevel::SandstoneOrigin() + FVector(-120.f + 240.f * (SafeSlot % 2), -120.f + 240.f * (SafeSlot / 2), 130.f));
+			StudyMineLevel::SandstoneOrigin() + FVector(120.f * (SafeSlot % 2), -65.f + 130.f * (SafeSlot / 2), 130.f));
 	}
 
 	for (TActorIterator<APlayerStart> It(World); It; ++It)
@@ -796,7 +797,7 @@ AMineGenerator* AstudyMultiplayerGameMode::EnsureSharedMineForToday()
 	AstudyGameState* GS = GetGameState<AstudyGameState>();
 	if (!GS) { return nullptr; }
 
-	// The existing Mine1 map is a streamed child of the persistent Camp world.
+	// Stream the same procedural sandstone level used by standalone play.
 	ULevel* MineLevel = StudyMineLevel::EnsureSandstoneLoaded(World);
 	if (!MineLevel) { return nullptr; } // Asynchronous streaming; TickMinePreparation retries.
 	const FTransform MineTransform(FRotator::ZeroRotator, StudyMineLevel::SandstoneOrigin());
@@ -810,25 +811,20 @@ AMineGenerator* AstudyMultiplayerGameMode::EnsureSharedMineForToday()
 		return nullptr;
 	}
 
-	// 与单人 Mine1 共用同一套 8 米 / 223 块矿洞规格和同一份预烘焙模板。
-	// 多人和单人共用上层暂存服务、平台、梯子与外围岩壁。
-	// 规格继承 AMineGenerator 的同一套默认值，而不是在联机 GameMode 复制一份。
+	// The same procedural generator, seed, chunks, materials and fixtures as standalone.
+	Mine->bContinuousMine = true;
 	Mine->MineRevision = ++GS->M2MineRevision;
+	GS->M2MineExpectedVolumes = 0;
 	Mine->FinishSpawning(MineTransform);
 	SharedMineGenerator = Mine;
-
-	const int32 TotalBlocks = Mine->GetTotalBlocks();
-	if (GS)
-	{
-		// 先让所有客户端知道这一版本需要等多少块，再开始收它们的就绪 ACK。
-		GS->M2MineExpectedVolumes = TotalBlocks;
-		GS->ForceNetUpdate();
-	}
+	// The async planner has not published its chunk count yet. TickMinePreparation
+	// publishes the expected count when the plan is ready, never a stale zero.
+	GS->ForceNetUpdate();
 
 	UE_LOG(LogTemp, Log,
-		TEXT("[M2Mine] 预加载：第 %d 天，在 Mine1 流送子关卡 (0,6500,0) 开始生成共享矿洞：%d 块，每帧 %d 块，版本=%d"),
+		TEXT("[M2Mine] Planning shared procedural sandstone mine for day %d, version=%d"),
 		GetGameState<AstudyGameState>() ? GetGameState<AstudyGameState>()->GetDayIndex() : -1,
-		TotalBlocks, Mine->BlocksPerFrame, GS ? GS->M2MineRevision : -1);
+		GS->M2MineRevision);
 	return Mine;
 }
 
@@ -853,7 +849,19 @@ bool AstudyMultiplayerGameMode::AreConnectedPlayersMineReady() const
 void AstudyMultiplayerGameMode::TickMinePreparation()
 {
 	AstudyGameState* GS = GetGameState<AstudyGameState>();
-	if (!GS || (GS->GetPhase() != EGamePhase::WaitingToStart && GS->GetPhase() != EGamePhase::PreparingNextDay)) { return; }
+	if (!GS) { return; }
+	// Also update during gameplay: lazily allocated chunks must be counted for
+	// a player who joins after other players have excavated deeper rock.
+	if (IsValid(SharedMineGenerator))
+	{
+		const int32 Expected = SharedMineGenerator->GetExpectedVolumeCount();
+		if (GS->M2MineExpectedVolumes != Expected)
+		{
+			GS->M2MineExpectedVolumes = Expected;
+			GS->ForceNetUpdate();
+		}
+	}
+	if (GS->GetPhase() != EGamePhase::WaitingToStart && GS->GetPhase() != EGamePhase::PreparingNextDay) { return; }
 	if (GS->GetPhase() == EGamePhase::PreparingNextDay && NextDayMineResetAt >= 0.0)
 	{
 		// Give the black transition time to reach and render on host/clients before destroying the old mine.
@@ -1593,7 +1601,7 @@ void AstudyMultiplayerGameMode::BeginPlay()
 		GI->Rivals.Reset();
 	}
 
-	// TickMinePreparation streams Mine1 and prepares its daily mine. Camp remains the persistent level.
+	// TickMinePreparation streams the procedural sandstone mine. Camp remains persistent.
 
 	// GameMode 只在服务器存在。Listen Server 时 NetMode 是 NM_ListenServer；
 	// 独立专用服务器是 NM_DedicatedServer。

@@ -9,6 +9,7 @@
 #include "studyGameMode.h"
 #include "StudySounds.h"
 #include "StudyMerchantDialog.h"
+#include "StudyMineLevel.h"
 #include "BagHUD.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/SceneComponent.h"
@@ -1545,7 +1546,7 @@ void AMerchant::EnterMine()
 		GI->ClockMinutes + UstudyGameInstance::MineDurationSeconds * GameMinutesPerSecond,
 		UstudyGameInstance::DayEndMinutes);
 
-	UGameplayStatics::OpenLevel(this, FName(TEXT("Mine1")));
+	UGameplayStatics::OpenLevel(this, FName(StudyMineLevel::SandstoneMapPackage));
 }
 
 bool AMerchant::GoMineOnLoan(AstudyCharacter* Character)

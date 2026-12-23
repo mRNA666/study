@@ -34,7 +34,7 @@ class STUDY_API AMineGenerator : public AActor
 
 public:
 	AMineGenerator();
-	// Opt-in only for the independent newMine1 prototype.
+	// Continuous generator selected by the sandstone mine entry points.
 	UPROPERTY(EditAnywhere, Replicated, Category = "Mine")
 	bool bContinuousMine = false;
 	UPROPERTY(Replicated)
@@ -150,6 +150,7 @@ public:
 
 	/** 本矿洞按参数一共会生成多少块矿体（M2 生成前把它复制给客户端用于就绪校验）。 */
 	int32 GetTotalBlocks() const { return PendingBlocks.Num(); }
+	int32 GetExpectedVolumeCount() const { return bContinuousMine ? FMath::Max(PendingBlocks.Num(), ContinuousChunks.Num()) : PendingBlocks.Num(); }
 
 	/** 一块的摆放信息：相对/世界位置 + 哪一面朝空腔 + 可选预烘焙网格。 */
 	struct FBlockSpec

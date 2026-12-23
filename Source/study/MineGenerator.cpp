@@ -55,7 +55,8 @@ void AMineGenerator::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME_CONDITION(AMineGenerator, bContinuousMine, COND_InitialOnly);
 	DOREPLIFETIME_CONDITION(AMineGenerator, ProceduralSeed, COND_InitialOnly);
-	DOREPLIFETIME_CONDITION(AMineGenerator, ProceduralScale, COND_InitialOnly);
+	// The asynchronous planner determines the scale after the generator is spawned.
+	DOREPLIFETIME(AMineGenerator, ProceduralScale);
 	DOREPLIFETIME_CONDITION(AMineGenerator, MineRevision, COND_InitialOnly);
 	DOREPLIFETIME_CONDITION(AMineGenerator, RoomSizeCm, COND_InitialOnly);
 	DOREPLIFETIME_CONDITION(AMineGenerator, BlockSizeCm, COND_InitialOnly);
@@ -279,6 +280,7 @@ void AMineGenerator::BuildContinuousMine()
 			Mine->ProceduralScale = Scale;
 			Mine->PendingBlocks = MoveTemp(Blocks);
 			Mine->bPlanningContinuous = false;
+			Mine->ForceNetUpdate();
 			UE_LOG(LogTemp, Log, TEXT("[NewMine] plan %.0fms, %d required inner chunks, seed=%d scale=%.2f void=%.0fm3"), PlanMs,
 				Mine->PendingBlocks.Num(), Mine->ProceduralSeed, Scale, Volume);
 		});

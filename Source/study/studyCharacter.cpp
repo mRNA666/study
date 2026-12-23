@@ -17,6 +17,7 @@
 #include "GameFramework/PlayerController.h"
 #include "DigVolume.h"
 #include "StudyProceduralMine.h"
+#include "StudyMineLevel.h"
 #include "MineGenerator.h"
 #include "DropItem.h"
 #include "studyGameState.h"
@@ -56,7 +57,7 @@ namespace
 		if (!World) { return Result; }
 		const AstudyGameState* GS = World->GetGameState<AstudyGameState>();
 		FCollisionQueryParams Params(SCENE_QUERY_STAT(DigOcclusion), false, Requester);
-		if (World->GetMapName().Contains(TEXT("newMine1"), ESearchCase::IgnoreCase))
+		if (StudyMineLevel::IsSandstoneWorld(World) || (GS && GS->M2MineRevision > 0))
 		{
 			FBox TraceBounds(ForceInit); TraceBounds += Start; TraceBounds += End;
 			// Crystal geometry can protrude outside its anchor's chunk.

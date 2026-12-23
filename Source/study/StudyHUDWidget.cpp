@@ -11,6 +11,7 @@
 #include "Merchant.h"
 #include "MineGenerator.h"
 #include "StudyMineMinimap.h"
+#include "StudyMineLevel.h"
 #include "DropItem.h"
 #include "BagHUD.h"
 #include "StudySounds.h"
@@ -65,7 +66,8 @@ void UStudyHUDWidget::BuildLayout()
 {
 	UCanvasPanel* Root = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass());
 	WidgetTree->RootWidget = Root;
-	if (GetWorld() && GetWorld()->GetMapName().Contains(TEXT("newMine1"), ESearchCase::IgnoreCase))
+	// Camp remains the persistent world in multiplayer; create the widget here
+	// and only show it while the local player is actually inside the mine.
 	{
 		MineMinimap = WidgetTree->ConstructWidget<UStudyMineMinimap>();
 		MineMinimap->SetVisibility(ESlateVisibility::Collapsed);
@@ -430,7 +432,7 @@ void UStudyHUDWidget::NativeConstruct()
 	// 切关卡不会自动清掉 —— 上次对话/面板开着时切走，就会把 GameAndUI + 锁移动带过去。
 	bLastInputModal = false;
 	bWasDialogOpen = false;
-	bWasLoading = GetWorld() && GetWorld()->GetMapName().Contains(TEXT("newMine1"), ESearchCase::IgnoreCase);
+	bWasLoading = StudyMineLevel::IsSandstoneWorld(GetWorld());
 	SetLoadingState(bWasLoading);
 	SyncInputMode(bWasLoading);
 }
@@ -453,7 +455,7 @@ void UStudyHUDWidget::Refresh()
 {
 	AstudyCharacter* Character = GetStudyCharacter();
 	AstudyGameState* GS = GetStudyState();
-	const bool bProceduralMineWorld = GetWorld() && GetWorld()->GetMapName().Contains(TEXT("newMine1"), ESearchCase::IgnoreCase);
+	const bool bProceduralMineWorld = StudyMineLevel::IsSandstoneWorld(GetWorld());
 	if (!Character)
 	{
 		if (bProceduralMineWorld && GetWorld()->GetNetMode() == NM_Standalone)
@@ -473,13 +475,15 @@ void UStudyHUDWidget::Refresh()
 		}
 		return;
 	}
-	if (MineMinimap)
+	const AstudyMultiplayerPlayerState* M2PS = Character->GetPlayerState<AstudyMultiplayerPlayerState>();
+	const bool bViewingMine = M2PS ? M2PS->IsInMine() : bProceduralMineWorld;
+	if (MineMinimap && bViewingMine)
 	{
 		if (!CachedMineGen.IsValid())
 		{
 			for (TActorIterator<AMineGenerator> It(GetWorld()); It; ++It)
 			{
-				if (It->bContinuousMine) { CachedMineGen = *It; break; }
+				if (It->bContinuousMine && (!M2PS || (GS && It->MineRevision == GS->M2MineRevision))) { CachedMineGen = *It; break; }
 			}
 		}
 		const bool bReady = CachedMineGen.IsValid() && CachedMineGen->IsEntryReady();
@@ -489,7 +493,11 @@ void UStudyHUDWidget::Refresh()
 			MineMinimap->UpdateMap(*CachedMineGen.Get(), Character->GetActorLocation(), Character->GetControlRotation().Yaw);
 		}
 	}
-	const AstudyMultiplayerPlayerState* M2PS = Character->GetPlayerState<AstudyMultiplayerPlayerState>();
+	else if (MineMinimap)
+	{
+		MineMinimap->SetVisibility(ESlateVisibility::Collapsed);
+		if (M2PS) { CachedMineGen.Reset(); }
+	}
 
 	// ---- 时间 ----
 	if (GS && ClockText)
