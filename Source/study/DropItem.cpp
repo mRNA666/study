@@ -259,7 +259,7 @@ void ADropItem::InitDrop(float InWeightKg, float InGoldContent, float TargetSize
 	WeightKg = InWeightKg;
 	if (GoldMeshComp && InOreVolumeCm3 > 0.f)
 	{
-		constexpr float CubicCentimetersPerGoldGram = 500.f;
+		constexpr float CubicCentimetersPerGoldGram = 3200.f;
 		GoldVisual.Seed = FMath::RandRange(1, MAX_int32 - 1);
 		// Preserve the 1:2 visual volume ratio within practical pickup sizes.
 		GoldVisual.VolumeCm3 = FMath::Clamp(InOreVolumeCm3 * .5f, 125.f, 8000.f);
@@ -413,5 +413,5 @@ FString ADropItem::GoldGradeWord(float InGoldContent)
 
 FString ADropItem::GetPickupDescription() const
 {
-	return GoldMeshComp ? FString::Printf(TEXT("黄金 %.2f g"), GoldGrams) : GoldGradeWord(GoldContent);
+	return GoldMeshComp ? TEXT("黄金") : GoldGradeWord(GoldContent);
 }
