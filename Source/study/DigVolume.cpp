@@ -1,6 +1,7 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "DigVolume.h"
+#include "StudyProceduralMine.h"
 #include "StudyDigMeshComponent.h"
 #include "Async/Async.h"
 #include "UDynamicMesh.h"
@@ -14,9 +15,11 @@
 #include "Generators/MarchingCubes.h"
 #include "Selections/MeshConnectedComponents.h"
 #include "HAL/PlatformTime.h"
+#include "HAL/PlatformMisc.h"
 #include "TimerManager.h"
 #include "Engine/World.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "UObject/ConstructorHelpers.h"
 #include "DropItem.h"
 #include "StudySounds.h"
@@ -40,8 +43,60 @@ namespace
 	// Shared worker limit for every world in this process (including multi-PIE).
 	// Counter is acquired/released exclusively on the game thread.
 	int32 GActiveDigMeshJobs = 0;
-	constexpr int32 GMaxDigMeshJobs = 2;
+	int32 ContinuousMeshJobLimit(float DeltaSeconds)
+	{
+		const int32 Limit = FMath::Clamp(FPlatformMisc::NumberOfCoresIncludingHyperthreads() / 3, 2, 6);
+		return DeltaSeconds > .04f ? 2 : Limit;
+	}
+	using FContinuousChunkBuckets = TMap<FIntVector, TArray<TWeakObjectPtr<ADigVolume>>>;
+	TMap<TWeakObjectPtr<UWorld>, FContinuousChunkBuckets> GContinuousChunkIndex;
 
+	FIntVector ContinuousWorldCell(const FVector& P)
+	{
+		const double B = StudyProceduralMine::ChunkSize;
+		return FIntVector(FMath::FloorToInt(P.X / B), FMath::FloorToInt(P.Y / B), FMath::FloorToInt(P.Z / B));
+	}
+
+}
+
+void ADigVolume::RegisterContinuousChunk()
+{
+	if (!bContinuousMine || !GetWorld()) { return; }
+	GContinuousChunkIndex.FindOrAdd(GetWorld()).FindOrAdd(ContinuousWorldCell(GetActorLocation())).AddUnique(this);
+}
+
+void ADigVolume::UnregisterContinuousChunk()
+{
+	if (!bContinuousMine || !GetWorld()) { return; }
+	if (FContinuousChunkBuckets* Buckets = GContinuousChunkIndex.Find(GetWorld()))
+	{
+		const FIntVector Key = ContinuousWorldCell(GetActorLocation());
+		if (auto* Bucket = Buckets->Find(Key))
+		{
+			Bucket->RemoveAll([this](const TWeakObjectPtr<ADigVolume>& V) { return !V.IsValid() || V.Get() == this; });
+			if (Bucket->IsEmpty()) { Buckets->Remove(Key); }
+		}
+		if (Buckets->IsEmpty()) { GContinuousChunkIndex.Remove(GetWorld()); }
+	}
+}
+
+void ADigVolume::QueryContinuousChunks(UWorld* World, const FBox& Bounds, TArray<ADigVolume*>& Out)
+{
+	Out.Reset();
+	if (!World || !Bounds.IsValid) { return; }
+	const FContinuousChunkBuckets* Buckets = GContinuousChunkIndex.Find(World);
+	if (!Buckets) { return; }
+	const FBox Expanded = Bounds.ExpandBy(StudyProceduralMine::ChunkSize * .5 + 5.0);
+	const FIntVector Lo = ContinuousWorldCell(Expanded.Min), Hi = ContinuousWorldCell(Expanded.Max);
+	for (int32 Z = Lo.Z; Z <= Hi.Z; ++Z)
+	for (int32 Y = Lo.Y; Y <= Hi.Y; ++Y)
+	for (int32 X = Lo.X; X <= Hi.X; ++X)
+	{
+		if (const auto* Bucket = Buckets->Find(FIntVector(X, Y, Z)))
+		{
+			for (const auto& V : *Bucket) { if (ADigVolume* Volume = V.Get()) { Out.Add(Volume); } }
+		}
+	}
 }
 
 struct FDigFieldView
@@ -53,6 +108,9 @@ struct FDigFieldView
 	FTransform CachedToWorld;
 	FVector GeneratorOrigin;
 	TConstArrayView<FDigHole> DigHoles;
+	bool bContinuousMine;
+	TOptional<StudyProceduralMine::FLayout> Layout;
+	FVector MinePoint(const FVector& P) const { return CachedToWorld.TransformPosition(P) - GeneratorOrigin; }
 	double EvalFBM(const FVector3d& P, double Scale) const;
 	double EvalSDF(const FVector3d& P) const;
 };
@@ -60,7 +118,8 @@ struct FDigFieldView
 static FDigFieldView MakeFieldView(const ADigVolume& V)
 {
 	return { V.SizeCm, V.SampleStepCm, V.NoiseAmplitudeCm, V.NoiseScale, V.NoiseOctaves,
-		V.bDirectionalNoise, V.NoiseDirection, V.GetActorTransform(), V.GeneratorOrigin, V.DigHoles };
+		V.bDirectionalNoise, V.NoiseDirection, V.GetActorTransform(), V.GeneratorOrigin, V.DigHoles, V.bContinuousMine,
+		V.bContinuousMine ? TOptional<StudyProceduralMine::FLayout>(StudyProceduralMine::FLayout(V.ProceduralSeed, V.ProceduralScale)) : TOptional<StudyProceduralMine::FLayout>() };
 }
 
 double FDigFieldView::EvalFBM(const FVector3d& P, double Scale) const
@@ -80,6 +139,15 @@ double FDigFieldView::EvalFBM(const FVector3d& P, double Scale) const
 
 double FDigFieldView::EvalSDF(const FVector3d& P) const
 {
+	if (bContinuousMine)
+	{
+		double Result = Layout->RockDistance(MinePoint(P));
+		for (const FDigHole& Hole : DigHoles)
+		{
+			Result = FMath::Max(Result, Hole.RadiusCm - FVector::Distance(P, Hole.Center));
+		}
+		return Result;
+	}
 	const double H = SizeCm * 0.5;
 	const FVector3d Q(FMath::Abs(P.X) - H,FMath::Abs(P.Y) - H,FMath::Abs(P.Z) - H);
 	const FVector3d Outside(FMath::Max(Q.X, 0.0),FMath::Max(Q.Y, 0.0),FMath::Max(Q.Z, 0.0));
@@ -174,6 +242,7 @@ double FDigFieldView::EvalSDF(const FVector3d& P) const
 struct FStudyDigMeshResult
 {
 	UE::Geometry::FDynamicMesh3 Mesh;
+	UE::Geometry::FDynamicMesh3 GoldMesh;
 	FBox Bounds = FBox(ForceInit);
 	FVector KeptCenter = FVector::ZeroVector;
 	bool bHasKeptCenter = false;
@@ -201,8 +270,38 @@ static FStudyDigMeshResult BuildDigMesh(const FDigFieldView& Field, float Deplet
 	MC.Bounds = FAxisAlignedBox3d(FVector3d(-H - Pad, -H - Pad, -H - Pad),
 		FVector3d(H + Pad, H + Pad, H + Pad));
 	MC.CubeSize = SampleStepCm;
+	if (Field.bContinuousMine)
+	{
+		// FMarchingCubes creates floor(width / step) + 1 cells per axis.
+		// Stop at exactly H; no overlapping cells or artificial block faces.
+		MC.Bounds = FAxisAlignedBox3d(FVector3d(-H), FVector3d(H - SampleStepCm * 0.5));
+	}
 	MC.bParallelCompute = bParallel;
-	MC.bEnableValueCaching = false;
+	MC.bEnableValueCaching = Field.bContinuousMine;
+	// Reuse horizontal layout/terrace evaluations across all Z lattice samples.
+	// Root refinement and non-lattice points still evaluate the exact field.
+	TArray<StudyProceduralMine::FLayout::FColumn> Columns;
+	if (Field.bContinuousMine)
+	{
+		const int32 N = FMath::RoundToInt(SizeCm / SampleStepCm) + 1;
+		Columns.Reserve(N * N);
+		for (int32 Y = 0; Y < N; ++Y)
+		for (int32 X = 0; X < N; ++X)
+		{
+			const FVector P = Field.MinePoint(FVector(X * SampleStepCm - H, Y * SampleStepCm - H, 0));
+			Columns.Add(Field.Layout->MakeColumn(FVector2D(P.X,P.Y)));
+		}
+		MC.Implicit = [&Field, &Columns, N, H, SampleStepCm](const FVector3d& P)
+		{
+			const double X = (P.X + H) / SampleStepCm, Y = (P.Y + H) / SampleStepCm;
+			const int32 IX = FMath::RoundToInt(X), IY = FMath::RoundToInt(Y);
+			if (IX < 0 || IX >= N || IY < 0 || IY >= N || FMath::Abs(X - IX) > 1.e-6 || FMath::Abs(Y - IY) > 1.e-6)
+				return -Field.EvalSDF(P);
+			double D = Field.Layout->RockDistance(Field.MinePoint(P), Columns[IY * N + IX]);
+			for (const FDigHole& Hole : Field.DigHoles) { D = FMath::Max(D, Hole.RadiusCm - FVector::Distance(P, Hole.Center)); }
+			return -D;
+		};
+	}
 
 	MC.Generate();
 
@@ -223,6 +322,7 @@ static FStudyDigMeshResult BuildDigMesh(const FDigFieldView& Field, float Deplet
 	//   "凭空出现"——因为每帧都是从 MC 重新生成全量网格，删除本身不是持久的。
 	// 所以改成"离上一帧主体中心最近的那块"，让选择在时间上连续。
 	int32 RemovedChunks = 0;
+	if (!Field.bContinuousMine)
 	{
 		FMeshConnectedComponents Comp(&Mesh);
 		Comp.FindConnectedTriangles();
@@ -315,7 +415,97 @@ static FStudyDigMeshResult BuildDigMesh(const FDigFieldView& Field, float Deplet
 
 
 
+	// Keep the sandstone and its collision mesh intact. Larger mineral clusters
+	// live in a separate cosmetic mesh and retain the same recoverable mineral mask.
+	if (Field.bContinuousMine)
+	{
+		TMap<FIntVector, int32> OreFaces;
+		for (int32 Tid : Mesh.TriangleIndicesItr())
+		{
+			const FIndex3i T = Mesh.GetTriangle(Tid);
+			const FVector A = Mesh.GetVertex(T.A), B = Mesh.GetVertex(T.B), C = Mesh.GetVertex(T.C);
+			if (FVector::CrossProduct(B - A, C - A).Size() < 8.0) { continue; }
+			const FVector Center = (A + B + C) / 3.0;
+			const FVector P = Field.MinePoint(Center);
+			if (!Field.Layout->HasGold(P)) { continue; }
+			const FIntVector Key(FMath::FloorToInt(P.X / 20.0), FMath::FloorToInt(P.Y / 20.0), FMath::FloorToInt(P.Z / 20.0));
+			OreFaces.FindOrAdd(Key, Tid);
+		}
+		FDynamicMesh3& Gold = Result.GoldMesh;
+		for (const auto& Pair : OreFaces)
+		{
+			const int32 Tid = Pair.Value;
+			const FIndex3i T = Mesh.GetTriangle(Tid);
+			const FVector A = Mesh.GetVertex(T.A), B = Mesh.GetVertex(T.B), C = Mesh.GetVertex(T.C);
+			const FVector Center = (A + B + C) / 3.0;
+			FVector N = Mesh.GetTriNormal(Tid);
+			// Crystal tips must point toward the excavated air, not into the rock.
+			if (Field.EvalSDF(Center + N * 3.0) < Field.EvalSDF(Center - N * 3.0)) { N = -N; }
+			FRandomStream Random(static_cast<int32>(GetTypeHash(Pair.Key)));
+			const FVector Tangent = FVector::CrossProduct(FMath::Abs(N.Z) < .9 ? FVector::UpVector : FVector::RightVector, N).GetSafeNormal();
+			const FVector Bitangent = FVector::CrossProduct(N, Tangent).GetSafeNormal();
+			const int32 Count = Random.RandRange(2, 4);
+			for (int32 K = 0; K < Count; ++K)
+			{
+				const double Width = K == 0 ? Random.FRandRange(3.5f, 8.0f) : Random.FRandRange(1.2f, 3.7f);
+				const double Height = Width * Random.FRandRange(1.25f, 2.3f);
+				const FVector Anchor = Center + (Tangent * Random.FRandRange(-4.f,4.f) + Bitangent * Random.FRandRange(-4.f,4.f)) * (K != 0);
+				const FVector Lean = Tangent * Random.FRandRange(-.5f,.5f) * Width + Bitangent * Random.FRandRange(-.5f,.5f) * Width;
+				const double Rotation = Random.FRandRange(0.f, 2.f * PI);
+				constexpr int32 Sides = 5;
+				int32 Bottom[Sides], Shoulder[Sides];
+				for (int32 I = 0; I < Sides; ++I)
+				{
+					const double Angle = I * 2.0 * PI / Sides + Rotation;
+					const FVector Radial = (Tangent * FMath::Cos(Angle) + Bitangent * FMath::Sin(Angle)) * Width * Random.FRandRange(.75f,1.2f);
+					Bottom[I] = Gold.AppendVertex(Anchor + Radial - N * (Width * .55));
+					Shoulder[I] = Gold.AppendVertex(Anchor + Radial * .76 + N * Height * Random.FRandRange(.35f,.7f) + Lean * .5);
+				}
+				const int32 Tip = Gold.AppendVertex(Anchor + N * Height + Lean);
+				for (int32 I = 0; I < Sides; ++I)
+				{
+					const int32 J = (I + 1) % Sides;
+					Gold.AppendTriangle(Bottom[I], Bottom[J], Shoulder[J]);
+					Gold.AppendTriangle(Bottom[I], Shoulder[J], Shoulder[I]);
+					Gold.AppendTriangle(Shoulder[I], Shoulder[J], Tip);
+				}
+			}
+		}
+		if (Gold.TriangleCount() > 0)
+		{
+			Gold.EnableAttributes();
+			Gold.Attributes()->EnableMaterialID();
+			auto* Normals = Gold.Attributes()->PrimaryNormals();
+			auto* GoldUV = Gold.Attributes()->PrimaryUV();
+			for (int32 Tid : Gold.TriangleIndicesItr())
+			{
+				Gold.Attributes()->GetMaterialID()->SetValue(Tid, 0);
+				const FVector3f N(Gold.GetTriNormal(Tid));
+				FIndex3i E, U;
+				const FIndex3i Tri = Gold.GetTriangle(Tid);
+				for (int32 I = 0; I < 3; ++I)
+				{
+					E[I] = Normals->AppendElement(N);
+					const FVector P = Gold.GetVertex(Tri[I]) / 25.0;
+					U[I] = GoldUV->AppendElement(FVector2f(P.X + P.Z, P.Y + P.Z));
+				}
+				Normals->SetTriangle(Tid, E); GoldUV->SetTriangle(Tid, U);
+			}
+		}
+	}
 	FMeshNormals::QuickComputeVertexNormals(Mesh);
+	if (Field.bContinuousMine)
+	{
+		// Shared scalar-field gradient keeps normals continuous across chunk edges.
+		for (int32 Vid : Mesh.VertexIndicesItr())
+		{
+			const FVector P = Mesh.GetVertex(Vid);
+			const FVector N(Field.EvalSDF(P + FVector(1,0,0)) - Field.EvalSDF(P - FVector(1,0,0)),
+				Field.EvalSDF(P + FVector(0,1,0)) - Field.EvalSDF(P - FVector(0,1,0)),
+				Field.EvalSDF(P + FVector(0,0,1)) - Field.EvalSDF(P - FVector(0,0,1)));
+			Mesh.SetVertexNormal(Vid, FVector3f(N.GetSafeNormal()));
+		}
+	}
 	// Populate the actual attribute overlays consumed by both the dynamic renderer and the static baker.
 	// Project each triangle along its dominant normal axis; an XY-only projection collapses vertical faces.
 	Mesh.EnableAttributes();
@@ -381,6 +571,9 @@ ADigVolume::ADigVolume()
 	BakedMeshComp->SetupAttachment(SceneRoot);
 	BakedMeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	BakedMeshComp->SetVisibility(false);
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> GoldMaterialBase(
+		TEXT("/Game/LevelPrototyping/Materials/M_FlatCol.M_FlatCol"));
+	GoldCrystalMaterialParent = GoldMaterialBase.Object;
 
 	// 默认掉落物指向蓝图子类 BP_DropItem（它是 ADropItem 的子类，模型和外观都在蓝图里配）。
 	// 用 FClassFinder 而不是 StaticClass()：外观是内容，不该写死在 C++ 里。
@@ -408,12 +601,16 @@ void ADigVolume::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifeti
 	DOREPLIFETIME(ADigVolume, ServerPruneState);
 	DOREPLIFETIME(ADigVolume, BaselineMesh);
 	DOREPLIFETIME(ADigVolume, GeneratorOrigin);
+	DOREPLIFETIME(ADigVolume, bContinuousMine);
+	DOREPLIFETIME_CONDITION(ADigVolume, ProceduralSeed, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(ADigVolume, ProceduralScale, COND_InitialOnly);
 	DOREPLIFETIME(ADigVolume, MineRevision);
 }
 
 void ADigVolume::PostNetInit()
 {
 	Super::PostNetInit();
+	RegisterContinuousChunk();
 
 	if (!HasAuthority())
 	{
@@ -586,11 +783,13 @@ void ADigVolume::Tick(float DeltaSeconds)
 	if (!bPendingClientMeshRebuild || bMeshJobRunning || bEndingPlay) { return; }
 	const AstudyGameState* GS = GetWorld() ? GetWorld()->GetGameState<AstudyGameState>() : nullptr;
 	if (MineRevision > 0 && (!GS || MineRevision != GS->M2MineRevision)) { return; }
-	if (GActiveDigMeshJobs < GMaxDigMeshJobs) { StartMeshJob(); }
+	const int32 Limit = bContinuousMine ? ContinuousMeshJobLimit(DeltaSeconds) : 2;
+	if (GActiveDigMeshJobs < Limit) { StartMeshJob(); }
 }
 
 void ADigVolume::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	UnregisterContinuousChunk();
 	bEndingPlay = true;
 	++MeshRequestedVersion;
 	if (UWorld* World = GetWorld()) { World->GetTimerManager().ClearTimer(PhysicsTimerHandle); }
@@ -628,6 +827,7 @@ void ADigVolume::OnConstruction(const FTransform& Transform)
 	// 调试打印会用 EvalSDF，所以这里先垫一份变换（RebuildMesh 里还会再刷一次）
 	CachedToWorld = Transform;
 	Super::OnConstruction(Transform);
+	if (bContinuousMine && bDeferInitialMesh) { return; }
 	if (NoiseAmplitudeCm < 0.01f)
 	{
 		UE_LOG(LogDig, Warning, TEXT("[Dig] SDF center=%.2f face=%.2f out=%.2f corner=%.2f"),
@@ -719,14 +919,76 @@ void ADigVolume::StartMeshJob()
 void ADigVolume::ApplyMeshResult(FStudyDigMeshResult&& Result, uint64 Version, bool bAsync)
 {
 	const double Started = FPlatformTime::Seconds();
-	EnsureDynamicMeshComponent();
+	const bool bInitialContinuousBuild = bContinuousMine && !bClientMeshBuilt;
+	if (!bContinuousMine || Result.Mesh.TriangleCount() > 0 || MeshComp->IsRegistered()) { EnsureDynamicMeshComponent(); }
 	MeshAppliedVersion = Version;
 	bClientMeshBuilt = true;
 	bClientPhysicsReady = false;
 	bPendingClientMeshRebuild = false;
 	SetActorTickEnabled(false);
+	if (bContinuousMine)
+	{
+		if (Result.GoldMesh.TriangleCount() > 0)
+		{
+			if (!GoldMeshComp)
+			{
+				GoldMeshComp = NewObject<UDynamicMeshComponent>(this);
+				GoldMeshComp->SetupAttachment(SceneRoot);
+				GoldMeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+				GoldMeshComp->SetGenerateOverlapEvents(false);
+				GoldMeshComp->SetCanEverAffectNavigation(false);
+				GoldMeshComp->SetDeferredCollisionUpdatesEnabled(true, false);
+				GoldMeshComp->SetTangentsType(EDynamicMeshComponentTangentsMode::AutoCalculated);
+				GoldMeshComp->RegisterComponent();
+			}
+			// Shared parameterized gold surface, separate from sandstone and ore drops.
+			// Only one instance is needed for all continuous-mine crystal components.
+			static TWeakObjectPtr<UMaterialInstanceDynamic> SharedGoldMaterial;
+			UMaterialInstanceDynamic* CrystalMaterial = SharedGoldMaterial.Get();
+			if (!CrystalMaterial && GoldCrystalMaterialParent)
+			{
+				CrystalMaterial = UMaterialInstanceDynamic::Create(GoldCrystalMaterialParent, GetTransientPackage());
+				if (CrystalMaterial)
+				{
+					// Saturated yellow-gold with some diffuse response in dark tunnels;
+					// nonzero roughness spreads the specular highlight over each facet.
+					CrystalMaterial->SetVectorParameterValue(TEXT("Base Color"), FLinearColor(.95f, .42f, .012f, 1.f));
+					CrystalMaterial->SetScalarParameterValue(TEXT("Metallic"), .68f);
+					CrystalMaterial->SetScalarParameterValue(TEXT("Roughness"), .23f);
+					SharedGoldMaterial = CrystalMaterial;
+				}
+			}
+			GoldMeshComp->SetMesh(MoveTemp(Result.GoldMesh));
+			UMaterialInterface* DisplayMaterial = CrystalMaterial;
+			if (!DisplayMaterial)
+			{
+				UE_LOG(LogDig, Warning, TEXT("[NewMine] Gold PBR parent missing; falling back to ore material."));
+				DisplayMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Rock/Texture/M_Rock_Ore.M_Rock_Ore"));
+			}
+			GoldMeshComp->SetMaterial(0, DisplayMaterial);
+			GoldMeshComp->SetVisibility(true);
+		}
+		else if (GoldMeshComp)
+		{
+			GoldMeshComp->DestroyComponent();
+			GoldMeshComp = nullptr;
+		}
+	}
 	if (Result.Mesh.TriangleCount() == 0)
 	{
+		if (bContinuousMine)
+		{
+			// A solid interior chunk has NO isosurface yet, but may be mined later.
+			if (MeshComp->IsRegistered())
+			{
+				MeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+				MeshComp->SetMesh(MoveTemp(Result.Mesh));
+				MeshComp->SetVisibility(false);
+			}
+			bDepleted = false;
+			bClientPhysicsReady = true;
+			return;
+		}
 		MarkDepleted();
 		return;
 	}
@@ -754,7 +1016,7 @@ void ADigVolume::ApplyMeshResult(FStudyDigMeshResult&& Result, uint64 Version, b
 	{
 		if (UWorld* World = GetWorld())
 		{
-			World->GetTimerManager().SetTimer(PhysicsTimerHandle, this, &ADigVolume::FlushPhysics, 0.35f, false);
+			World->GetTimerManager().SetTimer(PhysicsTimerHandle, this, &ADigVolume::FlushPhysics, bInitialContinuousBuild ? 0.01f : 0.35f, false);
 		}
 	}
 	UE_LOG(LogDig, Log, TEXT("[DigAsync] mesh compute=%.2fms commit=%.2fms holes=%d version=%llu"),
@@ -794,8 +1056,9 @@ void ADigVolume::MarkDepleted()
 
 void ADigVolume::FlushPhysics()
 {
-	if (bUsingBakedBaseline || bDepleted || !MeshComp || bEndingPlay || bCollisionCookInFlight ||
+	if (bUsingBakedBaseline || bDepleted || !MeshComp || !MeshComp->IsRegistered() || bEndingPlay || bCollisionCookInFlight ||
 		MeshAppliedVersion != MeshRequestedVersion) { return; }
+	if (bContinuousMine && !MeshComp->IsVisible()) { return; }
 	// No second cook while one is outstanding; the newest mesh is cooked after completion.
 	const bool bAsync = HasActorBegunPlay() && GetWorld() && GetWorld()->IsGameWorld() && !bCollisionCookFailed;
 	MeshComp->bUseAsyncCooking = bAsync;
@@ -819,6 +1082,7 @@ void ADigVolume::FlushPhysics()
 void ADigVolume::MarkCollisionReady(uint64 Version)
 {
 	if (bEndingPlay || bDepleted || bUsingBakedBaseline || !MeshComp) { return; }
+	if (bContinuousMine && !MeshComp->IsVisible()) { return; }
 	MeshComp->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	if (BakedMeshComp) { BakedMeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision); }
 	bClientPhysicsReady = Version == MeshRequestedVersion && Version == MeshAppliedVersion;
@@ -828,6 +1092,13 @@ void ADigVolume::OnCollisionCookFinished(bool bSuccess)
 {
 	if (bEndingPlay || !bCollisionCookInFlight) { return; }
 	bCollisionCookInFlight = false;
+	// An older cook may finish after a continuous chunk lost its last surface.
+	// Do not re-enable that obsolete body on an empty chunk.
+	if (bContinuousMine && !MeshComp->IsVisible())
+	{
+		MeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		return;
+	}
 	UE_LOG(LogDig, Log, TEXT("[DigAsync] collision complete=%.2fms success=%d version=%llu"),
 		(FPlatformTime::Seconds() - CollisionCookStarted) * 1000.0, bSuccess ? 1 : 0,
 		static_cast<unsigned long long>(CollisionCookingVersion));
@@ -863,6 +1134,7 @@ double ADigVolume::EvalSDF(const FVector3d& P) const
 // Sample fixed small steps: FBM makes the field unsuitable for unrestricted sphere tracing.
 static FBox DigFieldBounds(const ADigVolume& Volume)
 {
+	if (Volume.bContinuousMine) { return FBox(FVector(-Volume.SizeCm * .5), FVector(Volume.SizeCm * .5)); }
 	const double Extent = Volume.SizeCm * 0.5 + FMath::Abs(Volume.NoiseAmplitudeCm) * 2.0 + Volume.SampleStepCm;
 	return FBox(FVector(-Extent), FVector(Extent));
 }
@@ -875,7 +1147,8 @@ bool ADigVolume::MayOverlapDigSphere(const FVector& WorldCenter, float RadiusCm)
 	const double MinScale = FMath::Max(Xf.GetScale3D().GetAbsMin(), 0.001);
 	const double R = RadiusCm / MinScale;
 	const FBox Bounds = KeptBounds.IsValid ? KeptBounds.ExpandBy(SampleStepCm) : DigFieldBounds(*this);
-	return Bounds.ComputeSquaredDistanceToPoint(LocalCenter) <= R * R;
+	const double ExpandedR = R + (bContinuousMine ? 3.0 : 0.0);
+	return Bounds.ComputeSquaredDistanceToPoint(LocalCenter) <= ExpandedR * ExpandedR;
 }
 
 bool ADigVolume::TraceDigSurface(const FVector& Start, const FVector& End, double& OutDistance) const
@@ -967,8 +1240,9 @@ bool ADigVolume::TraceDigSurface(const FVector& Start, const FVector& End, doubl
 	return false;
 }
 
-float ADigVolume::CarveAt(const FVector& WorldLocation, float RadiusCm)
+float ADigVolume::CarveAt(const FVector& WorldLocation, float RadiusCm, float* OutOreVolume)
 {
+	if (OutOreVolume) { *OutOreVolume = 0.f; }
 	if (!HasAuthority())
 	{
 		return 0.f;
@@ -983,6 +1257,40 @@ float ADigVolume::CarveAt(const FVector& WorldLocation, float RadiusCm)
 	// EvalSDF 里的 P 是"相对本 Actor 原点"的局部坐标，而射线给的是世界坐标。
 	// Actor 一旦移动或旋转，两种坐标就不一样了，所以必须先转换。
 	const FVector LocalPos = GetActorTransform().InverseTransformPosition(WorldLocation);
+	if (bContinuousMine)
+	{
+		if (!MayOverlapDigSphere(WorldLocation, RadiusCm)) { return 0.f; }
+		for (const FDigHole& Existing : DigHoles)
+		{
+			if (FVector::Distance(Existing.Center, LocalPos) + RadiusCm <= Existing.RadiusCm) { return 0.f; }
+		}
+		// Stable cell samples are owned by one chunk. A sample cannot yield twice,
+		// even when a new dig overlaps a preceding cut or a chunk boundary.
+		constexpr double Step = 6.25;
+		const double H = SizeCm * 0.5;
+		const FDigFieldView Field = MakeFieldView(*this);
+		int32 Solid = 0, Gold = 0;
+		const FVector Low = LocalPos - FVector(RadiusCm), High = LocalPos + FVector(RadiusCm);
+		const int32 Count = FMath::RoundToInt(SizeCm / Step);
+		const auto Cell = [H, Count](double X) { return FMath::Clamp(FMath::FloorToInt((X + H) / Step), 0, Count - 1); };
+		for (int32 Z = Cell(Low.Z); Z <= Cell(High.Z); ++Z)
+		for (int32 Y = Cell(Low.Y); Y <= Cell(High.Y); ++Y)
+		for (int32 X = Cell(Low.X); X <= Cell(High.X); ++X)
+		{
+			const FVector P = FVector(X + .5, Y + .5, Z + .5) * Step - FVector(H);
+			if (FVector::DistSquared(P, LocalPos) >= FMath::Square(RadiusCm) || Field.EvalSDF(P) >= 0.0) { continue; }
+			++Solid;
+			if (Field.Layout->HasGold(Field.MinePoint(P))) { ++Gold; }
+		}
+		// Keep the edit in neighbouring chunks too, even when it only touches
+		// the shared boundary/normal halo and has no owned volume samples.
+		FDigHole Hole; Hole.Center = LocalPos; Hole.RadiusCm = RadiusCm;
+		DigHoles.Add(Hole);
+		RequestMeshRebuild();
+		ForceNetUpdate();
+		if (OutOreVolume) { *OutOreVolume = Gold * Step * Step * Step; }
+		return Solid * Step * Step * Step;
+	}
 
 	// 先估算"这一下挖掉了多少体积"——必须在加洞之前算，否则量到的是挖完之后的状态
 	const double RemovedVolume = EstimateRemovedVolume(LocalPos, RadiusCm);
@@ -1002,19 +1310,148 @@ float ADigVolume::CarveAt(const FVector& WorldLocation, float RadiusCm)
 
 void ADigVolume::DigAt(const FVector& WorldLocation, float RadiusCm, bool bSpawnDrop)
 {
-	const float Removed = CarveAt(WorldLocation, RadiusCm);
+	// Direct (non-ray) callers still need a direction derived from the actual surface.
+	const FTransform Transform = GetActorTransform();
+	const FVector P = Transform.InverseTransformPosition(WorldLocation);
+	const FDigFieldView Field = MakeFieldView(*this);
+	const FVector LocalNormal(Field.EvalSDF(P + FVector(2,0,0)) - Field.EvalSDF(P - FVector(2,0,0)),
+		Field.EvalSDF(P + FVector(0,2,0)) - Field.EvalSDF(P - FVector(0,2,0)),
+		Field.EvalSDF(P + FVector(0,0,2)) - Field.EvalSDF(P - FVector(0,0,2)));
+	const FVector AirPoint = WorldLocation + Transform.TransformVectorNoScale(LocalNormal.GetSafeNormal()).GetSafeNormal() * 230.0;
+	float OreVolume = 0.f;
+	const float Removed = CarveAt(WorldLocation, RadiusCm, &OreVolume);
 	if (bSpawnDrop && Removed > 0.f)
 	{
 		SpawnDropForRemovedVolume(
 			Removed,
 			static_cast<float>(SphereVolumeCm3(static_cast<double>(RadiusCm))),
-			WorldLocation);
+			WorldLocation, bContinuousMine ? OreVolume : -1.f, AirPoint);
 	}
 }
 
-void ADigVolume::SpawnDropForRemovedVolume(float RemovedVolumeIn, float SphereVolumeIn, const FVector& WorldLocation)
+namespace
 {
-	if (!HasAuthority())
+	// Actual collision clearance, independent of whether a newer cook is pending.
+	bool IsMiningDropCollisionClear(const ADropItem& Drop, const FVector& Center, float Radius)
+	{
+		UWorld* World = Drop.GetWorld();
+		if (!World) { return false; }
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(MiningDropClearance), false, &Drop);
+		FCollisionResponseParams Response;
+		Response.CollisionResponse.SetResponse(ECC_Pawn, ECR_Ignore);
+		Response.CollisionResponse.SetResponse(ECC_Camera, ECR_Ignore);
+		return !World->OverlapBlockingTestByChannel(Center, FQuat::Identity, ECC_PhysicsBody,
+			FCollisionShape::MakeSphere(Radius), Params, Response);
+	}
+
+	void PlaceContinuousMiningDrop(const ADigVolume& Source, ADropItem& Drop, const FVector& Hit, const FVector& AirPoint)
+	{
+		Drop.MeshComp->UpdateBounds();
+		const float Radius = FMath::Max(4.f, float(Drop.MeshComp->Bounds.SphereRadius) + 2.f);
+		const FVector CenterOffset = Drop.MeshComp->Bounds.Origin - Drop.GetActorLocation();
+		FVector Dir = (AirPoint - Hit).GetSafeNormal();
+		if (Dir.IsNearlyZero()) { Dir = FVector::UpVector; }
+		const StudyProceduralMine::FLayout Layout(Source.ProceduralSeed, Source.ProceduralScale);
+		const double LocalReach = FMath::Max(75.0, double(Radius) + 35.0);
+		const double Reach = FMath::Max(LocalReach, FVector::Distance(Hit, AirPoint));
+		TArray<ADigVolume*> NearChunks;
+		TArray<FDigHole> WorldHoles;
+		FBox Search(Hit - FVector(LocalReach + Radius), Hit + FVector(LocalReach + Radius));
+		Search += AirPoint;
+		ADigVolume::QueryContinuousChunks(Source.GetWorld(), Search.ExpandBy(Radius), NearChunks);
+		for (const ADigVolume* V : NearChunks)
+		{
+			if (!V || V->ProceduralSeed != Source.ProceduralSeed || !V->GeneratorOrigin.Equals(Source.GeneratorOrigin)) { continue; }
+			for (const FDigHole& Hole : V->DigHoles)
+			{
+				const FVector Center = V->GetActorTransform().TransformPosition(Hole.Center);
+				if (Search.ExpandBy(Hole.RadiusCm).IsInsideOrOn(Center))
+				{
+					FDigHole WorldHole = Hole;
+					WorldHole.Center = Center;
+					WorldHoles.Add(WorldHole);
+				}
+			}
+		}
+		const auto InAir = [&](const FVector& P)
+		{
+			if (Layout.RockDistance(P - Source.GeneratorOrigin) > 0.0) { return true; }
+			for (const FDigHole& Hole : WorldHoles)
+				if (FVector::DistSquared(P,Hole.Center) < FMath::Square(Hole.RadiusCm)) { return true; }
+			return false;
+		};
+		TOptional<FVector> FirstAirCenter;
+		TOptional<FVector> FirstOpenCenter;
+		TOptional<FVector> ReadyCenter;
+		const auto TryCandidate = [&](const FVector& Center)
+		{
+			if (!InAir(Center)) { return false; }
+			if (!FirstOpenCenter.IsSet()) { FirstOpenCenter = Center; }
+			for (int32 Z = -1; Z <= 1; ++Z)
+			for (int32 Y = -1; Y <= 1; ++Y)
+			for (int32 X = -1; X <= 1; ++X)
+			{
+				const FVector D(X,Y,Z);
+				if (!D.IsNearlyZero() && !InAir(Center + D.GetSafeNormal() * Radius)) { return false; }
+			}
+			if (!FirstAirCenter.IsSet()) { FirstAirCenter = Center; }
+			if (!IsMiningDropCollisionClear(Drop, Center, Radius)) { return false; }
+			ReadyCenter = Center;
+			return true;
+		};
+		// Restore the hit-relative 12 cm starting offset. A small upward or oblique
+		// adjustment handles floor strikes and grazing angles without moving to the player.
+		const FVector P = Hit - Source.GeneratorOrigin;
+		const auto Field = [&](const FVector& Q) { return Layout.RockDistance(Q); };
+		const FVector Normal = FVector(Field(P+FVector(3,0,0))-Field(P-FVector(3,0,0)),
+			Field(P+FVector(0,3,0))-Field(P-FVector(0,3,0)),
+			Field(P+FVector(0,0,3))-Field(P-FVector(0,0,3))).GetSafeNormal();
+		const FVector Directions[] = { Dir, (Dir + FVector::UpVector).GetSafeNormal(), Normal,
+			(Normal + FVector::UpVector).GetSafeNormal(), FVector::UpVector };
+		for (double Distance = 12.0; Distance <= LocalReach && !ReadyCenter.IsSet(); Distance += 8.0)
+		{
+			for (const FVector& Direction : Directions)
+			{
+				if (!Direction.IsNearlyZero() && TryCandidate(Hit + Direction * Distance)) { break; }
+			}
+			// Prefer a nearby visible item over relocating it significantly just because
+			// the physics mesh still reflects the pre-dig surface.
+			if (FirstAirCenter.IsSet() && Distance > FVector::Distance(Hit, FirstAirCenter.GetValue()) + 16.0) { break; }
+		}
+		// Only investigate farther along the cleared mining ray if no local cavity
+		// could fit the rock at all. Never search around or behind the player.
+		if (!ReadyCenter.IsSet() && !FirstAirCenter.IsSet())
+		{
+			for (double Distance = LocalReach + 8.0; Distance <= Reach; Distance += 8.0)
+				if (TryCandidate(Hit + Dir * Distance) || FirstAirCenter.IsSet()) { break; }
+		}
+		const FVector Center = ReadyCenter.Get(FirstAirCenter.Get(FirstOpenCenter.Get(Hit + Dir * 12.0)));
+		Drop.SetActorLocation(Center - CenterOffset, false, nullptr, ETeleportType::TeleportPhysics);
+		if (ReadyCenter.IsSet())
+		{
+			Drop.ActivateDropPhysics(Dir);
+			return;
+		}
+		// Exceptional stale collision: show the rock immediately at its final spot,
+		// then enable physics there, without a second spawn or a teleport.
+		Drop.ShowPendingDrop();
+		const TWeakObjectPtr<ADropItem> Pending(&Drop);
+		Drop.RetryPlacementUntilReady([Pending, Radius, Dir]()
+		{
+			ADropItem* Item = Pending.Get();
+			if (!Item) { return true; }
+			Item->MeshComp->UpdateBounds();
+			if (!IsMiningDropCollisionClear(*Item, Item->MeshComp->Bounds.Origin, Radius)) { return false; }
+			Item->ActivateDropPhysics(Dir);
+			return true;
+		});
+	}
+}
+
+void ADigVolume::SpawnDropForRemovedVolume(float RemovedVolumeIn, float SphereVolumeIn, const FVector& WorldLocation, float OreVolumeCm3, TOptional<FVector> AirPoint)
+{
+	// Procedural rock only rewards actual newly removed gold-bearing material.
+	if (!HasAuthority() || (bContinuousMine && OreVolumeCm3 <= 0.f))
 	{
 		return;
 	}
@@ -1023,7 +1460,8 @@ void ADigVolume::SpawnDropForRemovedVolume(float RemovedVolumeIn, float SphereVo
 	const double SphereVolume = SphereVolumeIn;
 
 	// ② 体积比例 → 三档 → 每档固定的重量
-	const EDropSize Size = ClassifyDropSize(RemovedVolume, SphereVolume);
+	EDropSize Size = ClassifyDropSize(RemovedVolume, SphereVolume);
+	if (bContinuousMine && OreVolumeCm3 > 0.f && Size == EDropSize::None) { Size = EDropSize::Small; }
 	const double Ratio = (SphereVolume > 0.0) ? (RemovedVolume / SphereVolume) : 0.0;
 
 	const TCHAR* SizeName = TEXT("不掉（碎屑）");
@@ -1042,14 +1480,14 @@ void ADigVolume::SpawnDropForRemovedVolume(float RemovedVolumeIn, float SphereVo
 	bool bIsOre = false;
 	if (Size != EDropSize::None)
 	{
-		const float Roll = FMath::FRand();
-		bIsOre = (Roll < OreChance);
+		bIsOre = bContinuousMine ? OreVolumeCm3 > 0.f : FMath::FRand() < OreChance;
 		if (bIsOre)
 		{
 			// Grade = Min + (Max - Min) * V^Skew
 			// V^2 让低含金更常见：一半的矿石落在 Min ~ Min+25% 区间，十分之一是富矿
 			const float V = FMath::FRand();
-			Grade = MinGrade + (MaxGrade - MinGrade) * FMath::Pow(V, GradeSkew);
+			Grade = bContinuousMine ? FMath::Clamp(OreVolumeCm3 / RemovedVolumeIn * MaxGrade, 0.f, MaxGrade)
+				: MinGrade + (MaxGrade - MinGrade) * FMath::Pow(V, GradeSkew);
 		}
 	}
 
@@ -1067,7 +1505,8 @@ void ADigVolume::SpawnDropForRemovedVolume(float RemovedVolumeIn, float SphereVo
 		{
 			// 沿"从石头中心指向挖点"的方向往外挪一点，避免生成在岩石内部
 			const FVector Outward = (WorldLocation - GetActorLocation()).GetSafeNormal();
-			const FVector SpawnLoc = WorldLocation + Outward * 12.0f;
+			const FVector SafeSide = AirPoint.Get(WorldLocation + Outward * 230.0);
+			const FVector SpawnLoc = WorldLocation + (bContinuousMine ? (SafeSide - WorldLocation).GetSafeNormal() : Outward) * 12.0;
 
 			FActorSpawnParameters SpawnParams;
 			SpawnParams.OverrideLevel = GetLevel();
@@ -1086,9 +1525,14 @@ void ADigVolume::SpawnDropForRemovedVolume(float RemovedVolumeIn, float SphereVo
 
 				// 这块石头值多少黄金（DESIGN-dig §9.5）
 				//   黄金克数 = 重量(kg) × 含金系数 × 每公斤产金 × 岩层倍率
-				const float GoldGrams = static_cast<float>(WeightKg) * Grade * GramsPerKgOre * RockMultiplier;
+			// Fixed gold density: the same mineral volume yields the same gold mass,
+			// regardless of how many pickaxe swings were used to remove it.
+			const float GoldGrams = bContinuousMine
+				? FMath::Max(0.f, OreVolumeCm3) / static_cast<float>(SphereVolumeCm3(35.0)) * 2.5f * MaxGrade * GramsPerKgOre * RockMultiplier
+				: static_cast<float>(WeightKg) * Grade * GramsPerKgOre * RockMultiplier;
 
-				Drop->InitDrop(WeightKg, Grade, TargetSizeCm, DropMat, GoldGrams);
+				Drop->InitDrop(WeightKg, Grade, TargetSizeCm, DropMat, GoldGrams, bContinuousMine);
+				if (bContinuousMine) { PlaceContinuousMiningDrop(*this, *Drop, WorldLocation, SafeSide); }
 
 				// 石头落地音的"碎块"感（这个素材开头有 100ms 静音，跳过去）
 				if (UWorld* DropWorld = GetWorld())

@@ -69,6 +69,12 @@ public:
 	/** 网络可寻址的原生组件；未被挖过的预烘焙块不注册它。 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Dig")
 	TObjectPtr<UDynamicMeshComponent> MeshComp;
+	// Local procedural mineral decoration: never used by movement or digging collision.
+	UPROPERTY(Transient)
+	TObjectPtr<UDynamicMeshComponent> GoldMeshComp;
+	// Hard reference to the parameterized surface material so it is included in packaged builds.
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> GoldCrystalMaterialParent;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Dig")
 	TObjectPtr<USceneComponent> SceneRoot;
@@ -84,6 +90,20 @@ public:
 	/** 生成矿洞的世界原点；噪声按相对它的坐标计算，让同一模板可复用在不同位置。 */
 	UPROPERTY(EditAnywhere, Replicated, Category = "Dig")
 	FVector GeneratorOrigin = FVector::ZeroVector;
+
+	// Only the experimental continuous mine sets this. Legacy Mine1 stays unchanged.
+	UPROPERTY(Replicated)
+	bool bContinuousMine = false;
+	UPROPERTY(Replicated)
+	int32 ProceduralSeed = 0;
+	UPROPERTY(Replicated)
+	float ProceduralScale = 1.f;
+	// Authority-only: a new surface can be built by the existing worker queue.
+	bool bDeferInitialMesh = false;
+	void ScheduleInitialMeshBuild() { RequestMeshRebuild(); }
+	void RegisterContinuousChunk();
+	void UnregisterContinuousChunk();
+	static void QueryContinuousChunks(UWorld* World, const FBox& Bounds, TArray<ADigVolume*>& Out);
 
 	/**
 	 * 岩石材质。设了就会套到网格组件上；留空则显示引擎默认材质（灰格子）。
@@ -315,7 +335,7 @@ public:
 	 * 一次挥击的球会切到相邻好几块，调用方要把各块的返回值加起来，
 	 * 最后统一调一次 SpawnDropForRemovedVolume —— 这样一刀只掉一块石头。
 	 */
-	float CarveAt(const FVector& WorldLocation, float RadiusCm);
+	float CarveAt(const FVector& WorldLocation, float RadiusCm, float* OutOreVolume = nullptr);
 
 	// Independent of stale Chaos collision. OutDistance is measured in world cm.
 	bool TraceDigSurface(const FVector& Start, const FVector& End, double& OutDistance) const;
@@ -326,7 +346,8 @@ public:
 	 * @param RemovedVolumeCm3  本次挥击在所有块上挖掉的体积总和
 	 * @param SphereVolumeCm3   挖掘球的体积（用来算"实心比"）
 	 */
-	void SpawnDropForRemovedVolume(float RemovedVolumeCm3, float SphereVolumeCm3, const FVector& WorldLocation);
+	void SpawnDropForRemovedVolume(float RemovedVolumeCm3, float SphereVolumeCm3, const FVector& WorldLocation, float OreVolumeCm3 = -1.f,
+		TOptional<FVector> AirPoint = {});
 
 	/**
 	 * 挖掉一个球（自己挖自己掉，单块用法）。

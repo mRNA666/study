@@ -12,6 +12,7 @@ class UMaterialInterface;
 class USceneComponent;
 class UMineTemplate;
 class UStaticMesh;
+class UBoxComponent;
 
 /**
  * 程序生成矿洞。
@@ -33,6 +34,16 @@ class STUDY_API AMineGenerator : public AActor
 
 public:
 	AMineGenerator();
+	// Opt-in only for the independent newMine1 prototype.
+	UPROPERTY(EditAnywhere, Replicated, Category = "Mine")
+	bool bContinuousMine = false;
+	UPROPERTY(Replicated)
+	int32 ProceduralSeed = 0;
+	UPROPERTY(Replicated)
+	float ProceduralScale = 1.f;
+	static FVector ContinuousGuideOffset() { return FVector(-140, 120, 0); }
+	static FVector ContinuousStashOffset() { return FVector(-140, -120, 0); }
+	void EnsureContinuousChunksForBrush(const FVector& Center, float Radius);
 	// 0 = 单人；多人每次实例化时由服务器设置，避免换日时把旧矿块误计为新矿块。
 	UPROPERTY(Replicated)
 	int32 MineRevision = 0;
@@ -135,6 +146,7 @@ public:
 	/** 所有块都生成完了吗（HUD 的加载遮罩用它判断什么时候收起来） */
 	UFUNCTION(BlueprintPure, Category = "Mine")
 	bool IsBuildFinished() const { return bBuildFinished; }
+	bool IsEntryReady() const { return bContinuousMine ? bEntryReady : bBuildFinished; }
 
 	/** 本矿洞按参数一共会生成多少块矿体（M2 生成前把它复制给客户端用于就绪校验）。 */
 	int32 GetTotalBlocks() const { return PendingBlocks.Num(); }
@@ -176,6 +188,9 @@ protected:
 private:
 	/** 所有待生成的块 */
 	TArray<FBlockSpec> PendingBlocks;
+	TMap<FIntVector, TWeakObjectPtr<ADigVolume>> ContinuousChunks;
+	TSet<FIntVector> EmptyContinuousChunks;
+	TArray<TWeakObjectPtr<ADigVolume>> PendingContinuousBuilds;
 
 	/** 运行时由本生成器生出的矿块、外壳、平台等；换日清理时逐个销毁，避免残留旧洞。 */
 	UPROPERTY(Transient)
@@ -186,6 +201,14 @@ private:
 	TObjectPtr<UMineTemplate> LoadedTemplate;
 
 	int32 NextBlockIndex = 0;
+	int32 ReadyBlockIndex = 0, EntryBlockCount = 0, ReadyRing = -1;
+	uint32 ContinuousPlanVersion = 0;
+	double ContinuousStartedSeconds = 0.0;
+	bool bPlanningContinuous = false, bEntryReady = false;
+	UPROPERTY(Transient) TObjectPtr<UBoxComponent> EntrySupport;
+	UPROPERTY(Transient) TArray<TObjectPtr<UBoxComponent>> StreamingBarriers;
+	void UpdateStreamingBarriers(int32 Ring);
+	void ClearStreamingBarriers();
 
 	/** 全部块生成完毕（含"本来就没块"的情况） */
 	bool bBuildFinished = false;
@@ -193,6 +216,10 @@ private:
 
 	/** 把房间拆成一堆块 */
 	void BuildBlockList();
+	void BuildContinuousMine();
+	void BuildContinuousEntryServices();
+	void FinishContinuousEntry();
+	bool bContinuousServicesReady = false;
 
 	/**
 	 * 外围空气墙：6 块薄板把整个矿洞包起来，贴同一套岩石材质。
@@ -203,7 +230,7 @@ private:
 	void BuildOuterShell();
 
 	/** 生成一块 */
-	void SpawnBlock(const FBlockSpec& Spec);
+	ADigVolume* SpawnBlock(const FBlockSpec& Spec, bool bDeferInitialMesh = false);
 
 	/** 头顶暂存平台：平台板 + 四面岩壁 + 梯子 + 暂存点 */
 	void BuildStashArea();

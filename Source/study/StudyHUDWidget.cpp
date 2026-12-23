@@ -10,6 +10,7 @@
 #include "studyPlayerController.h"
 #include "Merchant.h"
 #include "MineGenerator.h"
+#include "StudyMineMinimap.h"
 #include "DropItem.h"
 #include "BagHUD.h"
 #include "StudySounds.h"
@@ -64,6 +65,13 @@ void UStudyHUDWidget::BuildLayout()
 {
 	UCanvasPanel* Root = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass());
 	WidgetTree->RootWidget = Root;
+	if (GetWorld() && GetWorld()->GetMapName().Contains(TEXT("newMine1"), ESearchCase::IgnoreCase))
+	{
+		MineMinimap = WidgetTree->ConstructWidget<UStudyMineMinimap>();
+		MineMinimap->SetVisibility(ESlateVisibility::Collapsed);
+		MineMinimap->SetClipping(EWidgetClipping::ClipToBounds);
+		Place(Root, MineMinimap, FVector2D(1, 0), FVector2D(1, 0), FVector2D(-24, 24));
+	}
 
 	const FStudyUIStyle& Theme = StudyUI::Theme();
 	const FLinearColor Gold = Theme.Accent;
@@ -455,6 +463,22 @@ void UStudyHUDWidget::Refresh()
 			bWasLoading = true;
 		}
 		return;
+	}
+	if (MineMinimap)
+	{
+		if (!CachedMineGen.IsValid())
+		{
+			for (TActorIterator<AMineGenerator> It(GetWorld()); It; ++It)
+			{
+				if (It->bContinuousMine) { CachedMineGen = *It; break; }
+			}
+		}
+		const bool bReady = CachedMineGen.IsValid() && CachedMineGen->IsEntryReady();
+		MineMinimap->SetVisibility(bReady ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		if (bReady)
+		{
+			MineMinimap->UpdateMap(*CachedMineGen.Get(), Character->GetActorLocation(), Character->GetControlRotation().Yaw);
+		}
 	}
 	const AstudyMultiplayerPlayerState* M2PS = Character->GetPlayerState<AstudyMultiplayerPlayerState>();
 
@@ -860,7 +884,7 @@ void UStudyHUDWidget::Refresh()
 				}
 			}
 
-			if (CachedMineGen.IsValid() && !CachedMineGen->IsBuildFinished())
+			if (CachedMineGen.IsValid() && !CachedMineGen->IsEntryReady())
 			{
 				bLoading = true;
 				bShowBar = true;

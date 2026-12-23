@@ -2,6 +2,7 @@
 
 
 #include "MineGenerator.h"
+#include "StudyProceduralMine.h"
 #include "MineTemplate.h"
 #include "DigVolume.h"
 #include "DropItem.h"
@@ -14,9 +15,12 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/SceneComponent.h"
+#include "Components/TextRenderComponent.h"
 #include "Net/UnrealNetwork.h"
 #include "EngineUtils.h"
 #include "Engine/Level.h"
+#include "Async/Async.h"
+#include "HAL/PlatformTime.h"
 
 namespace
 {
@@ -49,6 +53,9 @@ AMineGenerator::AMineGenerator()
 void AMineGenerator::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME_CONDITION(AMineGenerator, bContinuousMine, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(AMineGenerator, ProceduralSeed, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(AMineGenerator, ProceduralScale, COND_InitialOnly);
 	DOREPLIFETIME_CONDITION(AMineGenerator, MineRevision, COND_InitialOnly);
 	DOREPLIFETIME_CONDITION(AMineGenerator, RoomSizeCm, COND_InitialOnly);
 	DOREPLIFETIME_CONDITION(AMineGenerator, BlockSizeCm, COND_InitialOnly);
@@ -64,6 +71,8 @@ void AMineGenerator::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
 
 void AMineGenerator::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	++ContinuousPlanVersion;
+	bPlanningContinuous = false;
 	if (EndPlayReason == EEndPlayReason::Destroyed)
 	{
 		DestroyGeneratedActors();
@@ -110,6 +119,12 @@ void AMineGenerator::BeginPlay()
 			RockMaterial ? 1 : 0, OreMaterial ? 1 : 0, RubbleMaterial ? 1 : 0);
 	}
 
+	if (bContinuousMine)
+	{
+		if (HasAuthority()) { BuildContinuousMine(); }
+		else { FinishContinuousEntry(); bBuildFinished = true; SetActorTickEnabled(false); }
+		return;
+	}
 	LoadedTemplate = LoadObject<UMineTemplate>(nullptr, UMineTemplate::GetDefaultAssetPath());
 	if (LoadedTemplate && LoadedTemplate->Blocks.Num() > 0)
 	{
@@ -179,6 +194,153 @@ void AMineGenerator::BuildBlockList()
 	BuildBlockLayout(
 		GetActorLocation(), RoomSizeCm, BlockSizeCm, WallLayers, WallThicknessBlocks,
 		bAddCeiling, bHasStashArea, PendingBlocks, &HoleCenter);
+}
+
+namespace
+{
+	int32 MineRing(const FVector& P, const FVector& Origin)
+	{
+		const FVector D = P - Origin;
+		return FMath::RoundToInt(FMath::Max(FMath::Abs(D.X), FMath::Abs(D.Y)) / StudyProceduralMine::ChunkSize);
+	}
+}
+
+void AMineGenerator::ClearStreamingBarriers()
+{
+	for (UBoxComponent* Box : StreamingBarriers) { if (IsValid(Box)) { Box->DestroyComponent(); } }
+	StreamingBarriers.Reset();
+	if (IsValid(EntrySupport)) { EntrySupport->DestroyComponent(); }
+	EntrySupport = nullptr;
+}
+
+void AMineGenerator::UpdateStreamingBarriers(int32 Ring)
+{
+	if (GetNetMode() != NM_Standalone || bBuildFinished) { return; }
+	const double Edge = (Ring + .5) * StudyProceduralMine::ChunkSize - 45.0;
+	while (StreamingBarriers.Num() < 4)
+	{
+		UBoxComponent* Box = NewObject<UBoxComponent>(this);
+		Box->SetupAttachment(SceneRoot);
+		Box->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Box->SetCollisionResponseToAllChannels(ECR_Ignore);
+		Box->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
+		Box->SetGenerateOverlapEvents(false);
+		Box->SetCanEverAffectNavigation(false);
+		Box->RegisterComponent();
+		StreamingBarriers.Add(Box);
+	}
+	for (int32 I = 0; I < 4; ++I)
+	{
+		const bool bX = I < 2;
+		const double Sign = I % 2 ? -1.0 : 1.0;
+		UBoxComponent* Box = StreamingBarriers[I];
+		Box->SetBoxExtent(bX ? FVector(10, Edge + 10, 1600) : FVector(Edge + 10, 10, 1600));
+		Box->SetRelativeLocation(bX ? FVector(Sign * Edge, 0, 0) : FVector(0, Sign * Edge, 0));
+		Box->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	}
+}
+
+void AMineGenerator::BuildContinuousMine()
+{
+	using namespace StudyProceduralMine;
+	ProceduralSeed = static_cast<int32>(GetTypeHash(FGuid::NewGuid()));
+	ContinuousStartedSeconds = FPlatformTime::Seconds();
+	BlockSizeCm = ChunkSize;
+	BlockSampleStepCm = SampleSpacing;
+	BlockOverlapCm = 0.f;
+	PendingBlocks.Reset();
+	ContinuousChunks.Reset(); EmptyContinuousChunks.Reset(); PendingContinuousBuilds.Reset();
+	NextBlockIndex = ReadyBlockIndex = EntryBlockCount = 0;
+	ReadyRing = -1; bBuildFinished = bEntryReady = false; bPlanningContinuous = true;
+	ClearStreamingBarriers();
+	// Temporary pawn-only floor while the worker is planning the flat entry.
+	EntrySupport = NewObject<UBoxComponent>(this);
+	EntrySupport->SetupAttachment(SceneRoot);
+	EntrySupport->SetBoxExtent(FVector(150,150,10));
+	EntrySupport->SetRelativeLocation(FVector(0,0,-10));
+	EntrySupport->SetCollisionResponseToAllChannels(ECR_Ignore);
+	EntrySupport->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
+	EntrySupport->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	EntrySupport->SetGenerateOverlapEvents(false);
+	EntrySupport->SetCanEverAffectNavigation(false);
+	EntrySupport->RegisterComponent();
+	const uint32 Version = ++ContinuousPlanVersion;
+	const int32 Seed = ProceduralSeed;
+	const FVector Origin = GetActorLocation();
+	const TWeakObjectPtr<AMineGenerator> Weak(this);
+	SetActorTickEnabled(true);
+	Async(EAsyncExecution::ThreadPool, [Weak, Version, Seed, Origin]()
+	{
+		const double Start = FPlatformTime::Seconds();
+		const FLayout Base(Seed);
+		float Scale = static_cast<float>(FMath::Sqrt(TargetVoidVolumeCm3 / FMath::Max(1.0, Base.EstimateFootprintArea() * 300.0)));
+		const double Estimated = FLayout(Seed, Scale).EstimateVoidVolume();
+		if (Estimated > 0.0) { Scale *= static_cast<float>(FMath::Sqrt(TargetVoidVolumeCm3 / Estimated)); }
+		const FLayout Layout(Seed, Scale);
+		TArray<FBlockSpec> Blocks;
+		TArray<FLayout::FColumn> Columns;
+		const int32 MaxX = FMath::CeilToInt((Layout.Extent.X + 300) / ChunkSize);
+		const int32 MaxY = FMath::CeilToInt((Layout.Extent.Y + 300) / ChunkSize);
+		for (int32 Y = -MaxY; Y <= MaxY; ++Y)
+		for (int32 X = -MaxX; X <= MaxX; ++X)
+		{
+			const FVector2D XY(X * ChunkSize, Y * ChunkSize);
+			if (Layout.PlanarDistance(XY) > 210.0) { continue; }
+			Layout.MakeChunkColumns(XY, Columns);
+			for (int32 Z = -4; Z <= 5; ++Z)
+			{
+				const FVector P(XY.X, XY.Y, (Z + .5) * ChunkSize);
+				if (!Layout.ChunkHasInnerSurface(P, Columns)) { continue; }
+				FBlockSpec Spec; Spec.Location = Origin + P; Blocks.Add(Spec);
+			}
+		}
+		Blocks.Sort([Origin](const FBlockSpec& A, const FBlockSpec& B)
+		{
+			const int32 RA = MineRing(A.Location, Origin), RB = MineRing(B.Location, Origin);
+			return RA != RB ? RA < RB : FVector::DistSquared(A.Location, Origin) < FVector::DistSquared(B.Location, Origin);
+		});
+		const double Volume = Layout.EstimateVoidVolume() / 1000000.0;
+		const double PlanMs = (FPlatformTime::Seconds() - Start) * 1000.0;
+		AsyncTask(ENamedThreads::GameThread, [Weak, Version, Scale, Volume, PlanMs, Blocks = MoveTemp(Blocks)]() mutable
+		{
+			AMineGenerator* Mine = Weak.Get();
+			if (!Mine || Mine->ContinuousPlanVersion != Version || !Mine->bPlanningContinuous) { return; }
+			Mine->ProceduralScale = Scale;
+			Mine->PendingBlocks = MoveTemp(Blocks);
+			Mine->bPlanningContinuous = false;
+			const FVector Base = Mine->GetActorLocation();
+			for (const FBlockSpec& B : Mine->PendingBlocks)
+			{
+				if (MineRing(B.Location, Base) > 3) { break; }
+				++Mine->EntryBlockCount;
+			}
+			if (Mine->GetNetMode() != NM_Standalone) { Mine->EntryBlockCount = Mine->PendingBlocks.Num(); }
+			UE_LOG(LogTemp, Log, TEXT("[NewMine] plan %.0fms, %d inner chunks, entry %d, seed=%d scale=%.2f void=%.0fm3"), PlanMs,
+				Mine->PendingBlocks.Num(), Mine->EntryBlockCount, Mine->ProceduralSeed, Scale, Volume);
+		});
+	});
+}
+
+void AMineGenerator::EnsureContinuousChunksForBrush(const FVector& Center, float Radius)
+{
+	if (!HasAuthority() || !bContinuousMine || !bEntryReady) { return; }
+	using namespace StudyProceduralMine;
+	const FVector Base = GetActorLocation() + FVector(0, 0, ChunkSize * .5);
+	const FVector L = Center - Base;
+	const double Reach = Radius + ChunkSize * .5 + 3.0;
+	const FIntVector Lo(FMath::CeilToInt((L.X-Reach)/ChunkSize), FMath::CeilToInt((L.Y-Reach)/ChunkSize), FMath::CeilToInt((L.Z-Reach)/ChunkSize));
+	const FIntVector Hi(FMath::FloorToInt((L.X+Reach)/ChunkSize), FMath::FloorToInt((L.Y+Reach)/ChunkSize), FMath::FloorToInt((L.Z+Reach)/ChunkSize));
+	const FLayout Layout(ProceduralSeed, ProceduralScale);
+	for (int32 Z = Lo.Z; Z <= Hi.Z; ++Z)
+	for (int32 Y = Lo.Y; Y <= Hi.Y; ++Y)
+	for (int32 X = Lo.X; X <= Hi.X; ++X)
+	{
+		const FIntVector Key(X,Y,Z);
+		if (ContinuousChunks.Contains(Key) || EmptyContinuousChunks.Contains(Key)) { continue; }
+		FBlockSpec Spec; Spec.Location = Base + FVector(X,Y,Z) * ChunkSize;
+		if (!Layout.ChunkHasRock(Spec.Location - GetActorLocation())) { EmptyContinuousChunks.Add(Key); continue; }
+		SpawnBlock(Spec, true);
+	}
 }
 
 void AMineGenerator::BuildBlockLayout(
@@ -298,6 +460,57 @@ void AMineGenerator::Tick(float DeltaSeconds)
 		SetActorTickEnabled(false);
 		return;
 	}
+	if (bContinuousMine)
+	{
+		if (bPlanningContinuous) { return; }
+		PendingContinuousBuilds.RemoveAll([](const TWeakObjectPtr<ADigVolume>& V) { return !V.IsValid() || V->IsMeshReadyForMineEntry(); });
+		const FVector Origin = GetActorLocation();
+		const auto KeyFor = [Origin, this](const FBlockSpec& Spec)
+		{
+			const FVector Grid = (Spec.Location - Origin - FVector(0,0,BlockSizeCm * .5)) / BlockSizeCm;
+			return FIntVector(FMath::RoundToInt(Grid.X), FMath::RoundToInt(Grid.Y), FMath::RoundToInt(Grid.Z));
+		};
+		const double Start = FPlatformTime::Seconds();
+		const int32 Budget = DeltaSeconds > .033f ? 3 : 8;
+		for (int32 I = 0; I < Budget && PendingContinuousBuilds.Num() < 24 && NextBlockIndex < PendingBlocks.Num(); ++I)
+		{
+			const FBlockSpec& Spec = PendingBlocks[NextBlockIndex];
+			if (!ContinuousChunks.Contains(KeyFor(Spec)))
+			{
+				if (ADigVolume* Vol = SpawnBlock(Spec, true)) { PendingContinuousBuilds.Add(Vol); }
+				else { break; }
+			}
+			++NextBlockIndex;
+			if (FPlatformTime::Seconds() - Start > .0025) { break; }
+		}
+		// Once a ring is collision-ready it stays open during later mining edits.
+		while (ReadyBlockIndex < NextBlockIndex)
+		{
+			const auto* Found = ContinuousChunks.Find(KeyFor(PendingBlocks[ReadyBlockIndex]));
+			if (!Found || !Found->IsValid() || !Found->Get()->IsMeshReadyForMineEntry()) { break; }
+			++ReadyBlockIndex;
+		}
+		if (ReadyBlockIndex >= PendingBlocks.Num())
+		{
+			FinishContinuousEntry();
+			bBuildFinished = true;
+			ClearStreamingBarriers();
+			SetActorTickEnabled(false);
+			UE_LOG(LogTemp, Log, TEXT("[NewMine] Surface ready in %.2fs, %d active chunks"), FPlatformTime::Seconds() - ContinuousStartedSeconds, ContinuousChunks.Num());
+			return;
+		}
+		if (ReadyBlockIndex >= EntryBlockCount)
+		{
+			const int32 Ring = MineRing(PendingBlocks[ReadyBlockIndex].Location, Origin) - 1;
+			if (!bEntryReady)
+			{
+				FinishContinuousEntry();
+				UE_LOG(LogTemp, Log, TEXT("[NewMine] Entry ready in %.2fs, %d/%d chunks"), FPlatformTime::Seconds() - ContinuousStartedSeconds, ReadyBlockIndex, PendingBlocks.Num());
+			}
+			if (Ring > ReadyRing) { ReadyRing = Ring; UpdateStreamingBarriers(Ring); }
+		}
+		return;
+	}
 
 	if (NextBlockIndex >= PendingBlocks.Num())
 	{
@@ -318,12 +531,12 @@ void AMineGenerator::Tick(float DeltaSeconds)
 	}
 }
 
-void AMineGenerator::SpawnBlock(const FBlockSpec& Spec)
+ADigVolume* AMineGenerator::SpawnBlock(const FBlockSpec& Spec, bool bDeferInitialMesh)
 {
 	UWorld* World = GetWorld();
 	if (!World)
 	{
-		return;
+		return nullptr;
 	}
 
 	const FTransform Xf(FRotator::ZeroRotator, Spec.Location);
@@ -333,11 +546,20 @@ void AMineGenerator::SpawnBlock(const FBlockSpec& Spec)
 	ADigVolume* Vol = SpawnMineActorDeferred<ADigVolume>(this, Xf);
 	if (!Vol)
 	{
-		return;
+		return nullptr;
 	}
 
 	Vol->SizeCm = BlockSizeCm + BlockOverlapCm;
 	Vol->SampleStepCm = BlockSampleStepCm;
+	Vol->bContinuousMine = bContinuousMine;
+	Vol->ProceduralSeed = ProceduralSeed;
+	Vol->ProceduralScale = ProceduralScale;
+	Vol->bDeferInitialMesh = bDeferInitialMesh;
+	if (bContinuousMine)
+	{
+		Vol->RockMultiplier = 2.5f;
+		Vol->DepletedSizeCm = 0.f;
+	}
 
 	// 只让朝空腔的那一面起伏，其余五面平整 —— 这样相邻块能严丝合缝贴住
 	Vol->bDirectionalNoise = true;
@@ -350,10 +572,18 @@ void AMineGenerator::SpawnBlock(const FBlockSpec& Spec)
 	Vol->BaselineMesh = Spec.TemplateMesh;
 	Vol->GeneratorOrigin = GetActorLocation();
 	Vol->MineRevision = MineRevision;
-	Vol->bAlwaysRelevant = MineRevision > 0;
+	Vol->bAlwaysRelevant = MineRevision > 0 || bContinuousMine;
 
 	Vol->FinishSpawning(Xf);
 	GeneratedActors.Add(Vol);
+	if (bContinuousMine)
+	{
+		const FVector Grid = (Spec.Location - GetActorLocation() - FVector(0,0,BlockSizeCm * .5)) / BlockSizeCm;
+		ContinuousChunks.Add(FIntVector(FMath::RoundToInt(Grid.X), FMath::RoundToInt(Grid.Y), FMath::RoundToInt(Grid.Z)), Vol);
+		Vol->RegisterContinuousChunk();
+		if (bDeferInitialMesh) { Vol->ScheduleInitialMeshBuild(); }
+	}
+	return Vol;
 }
 
 void AMineGenerator::BuildOuterShell()
@@ -473,6 +703,56 @@ void AMineGenerator::SpawnRockSlab(const FVector& WorldOffset, const FVector& Si
 
 	Slab->FinishSpawning(Xf);
 	GeneratedActors.Add(Slab);
+}
+
+void AMineGenerator::FinishContinuousEntry()
+{
+	if (bEntryReady) { return; }
+	BuildContinuousEntryServices();
+	if (IsValid(EntrySupport)) { EntrySupport->DestroyComponent(); EntrySupport = nullptr; }
+	bEntryReady = true;
+	bFixturesReady = true;
+}
+
+void AMineGenerator::BuildContinuousEntryServices()
+{
+	if (bContinuousServicesReady) { return; }
+	bContinuousServicesReady = true;
+	const FVector Origin = GetActorLocation();
+	const FTransform GuideXf(FRotator(0, -30, 0), Origin + ContinuousGuideOffset());
+	if (AMerchant* Guide = SpawnMineActorDeferred<AMerchant>(this, GuideXf))
+	{
+		Guide->Kind = EMerchantKind::MineGuide;
+		Guide->DisplayName = TEXT("向导");
+		Guide->InteractRadiusCm = 130.f;
+		Guide->FinishSpawning(GuideXf);
+		GeneratedActors.Add(Guide);
+	}
+	const FTransform StashXf(FRotator::ZeroRotator, Origin + ContinuousStashOffset() + FVector(0, 0, 6));
+	if (AUnloadZone* Stash = SpawnMineActorDeferred<AUnloadZone>(this, StashXf))
+	{
+		Stash->bStashOnly = true;
+		Stash->Trigger->SetBoxExtent(FVector(65, 65, 100));
+		if (UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")))
+		{
+			Stash->Marker->SetStaticMesh(Mesh);
+			Stash->Marker->SetRelativeScale3D(FVector(1.28, 1.28, .06));
+			Stash->Marker->SetRelativeLocation(FVector(0, 0, 5));
+			if (OreMaterial) { Stash->Marker->SetMaterial(0, OreMaterial); }
+		}
+		Stash->FinishSpawning(StashXf);
+		UTextRenderComponent* Sign = NewObject<UTextRenderComponent>(Stash);
+		Stash->AddInstanceComponent(Sign);
+		Sign->SetupAttachment(Stash->GetRootComponent());
+		Sign->SetRelativeLocation(FVector(0, 0, 95));
+		Sign->SetRelativeRotation(FRotator(0, 45, 0));
+		Sign->SetHorizontalAlignment(EHTA_Center);
+		Sign->SetWorldSize(20.f);
+		Sign->SetTextRenderColor(FColor(255, 211, 100));
+		Sign->SetText(FText::FromString(TEXT("GOLD STASH")));
+		Sign->RegisterComponent();
+		GeneratedActors.Add(Stash);
+	}
 }
 
 void AMineGenerator::BuildStashArea()
@@ -619,15 +899,23 @@ void AMineGenerator::BuildStashArea()
 
 float AMineGenerator::GetBuildProgress() const
 {
+	if (bContinuousMine && !bEntryReady)
+	{
+		return bPlanningContinuous ? 0.f : FMath::Clamp(float(ReadyBlockIndex) / FMath::Max(1, EntryBlockCount), 0.f, 1.f);
+	}
 	if (PendingBlocks.Num() <= 0)
 	{
 		return 1.f;
 	}
-	return FMath::Clamp(static_cast<float>(NextBlockIndex) / static_cast<float>(PendingBlocks.Num()), 0.f, 1.f);
+	const int32 Ready = bContinuousMine ? NextBlockIndex - PendingContinuousBuilds.Num() : NextBlockIndex;
+	return FMath::Clamp(static_cast<float>(Ready) / static_cast<float>(PendingBlocks.Num()), 0.f, 1.f);
 }
 
 void AMineGenerator::DestroyGeneratedActors()
 {
+	++ContinuousPlanVersion;
+	bPlanningContinuous = false;
+	ClearStreamingBarriers();
 	// Destroy() 后 Actor 在本帧末尾才真正移除；先清空数组引用，生成器随后被销毁时不再访问它们。
 	TArray<TObjectPtr<AActor>> ActorsToDestroy = MoveTemp(GeneratedActors);
 	GeneratedActors.Reset();
@@ -639,6 +927,7 @@ void AMineGenerator::DestroyGeneratedActors()
 		}
 	}
 	PendingBlocks.Reset();
+	ContinuousChunks.Reset(); EmptyContinuousChunks.Reset(); PendingContinuousBuilds.Reset();
 	NextBlockIndex = 0;
 	bBuildFinished = true;
 	SetActorTickEnabled(false);

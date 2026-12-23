@@ -6,6 +6,7 @@
 #include "Blueprint/UserWidget.h"
 #include "StudyHUDWidget.generated.h"
 
+class UStudyMineMinimap;
 class UTextBlock;
 class UButton;
 class UImage;
@@ -141,6 +142,7 @@ protected:
 
 	/** 缓存的矿洞生成器（每帧遍历关卡太浪费） */
 	TWeakObjectPtr<class AMineGenerator> CachedMineGen;
+	UPROPERTY(Transient) TObjectPtr<UStudyMineMinimap> MineMinimap;
 
 	/** 进入/离开加载状态：显示遮罩 + 锁住玩家操作 */
 	void SetLoadingState(bool bLoading);

@@ -78,12 +78,17 @@ public:
 	 * @param InGoldGrams     这块石头值多少黄金（克）。由 ADigVolume 按公式算好传进来
 	 */
 	void InitDrop(float InWeightKg, float InGoldContent, float TargetSizeCm,
-		UMaterialInterface* InMaterial = nullptr, float InGoldGrams = 0.0f);
+		UMaterialInterface* InMaterial = nullptr, float InGoldGrams = 0.0f, bool bDeferLaunch = false);
+	void ActivateDropPhysics(const FVector& AirDirection);
+	void ShowPendingDrop();
+	void RetryPlacementUntilReady(TFunction<bool()> TryPlace);
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	FTimerHandle PlacementRetryHandle;
 	void ApplyDropCollisionPolicy();
 
 	UFUNCTION()
@@ -100,4 +105,7 @@ protected:
 
 	UPROPERTY(ReplicatedUsing = OnRep_DropVisual)
 	FVector VisualScale = FVector::OneVector;
+
+	UPROPERTY(ReplicatedUsing = OnRep_DropVisual)
+	bool bPendingPhysics = false;
 };

@@ -57,6 +57,18 @@ AstudyGameMode::AstudyGameMode()
 	PrimaryActorTick.bStartWithTickEnabled = true;
 }
 
+void AstudyGameMode::InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage)
+{
+	Super::InitGame(MapName, Options, ErrorMessage);
+	if (!GetWorld() || !MapName.Contains(TEXT("newMine1"), ESearchCase::IgnoreCase)) { return; }
+	for (TActorIterator<APlayerStart> It(GetWorld()); It; ++It) { return; }
+	// A newly created empty level has no PlayerStart. Provide a safe prototype
+	// start without writing anything into the user's level asset.
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	GetWorld()->SpawnActor<APlayerStart>(APlayerStart::StaticClass(), FVector(0, 0, 110), FRotator::ZeroRotator, Params);
+}
+
 void AstudyGameMode::BeginPlay()
 {
 	Super::BeginPlay();
@@ -350,6 +362,26 @@ void AstudyGameMode::EnsureWorldBasics()
 	}
 
 	const FString MapName = World->GetMapName();
+	if (MapName.Contains(TEXT("newMine1"), ESearchCase::IgnoreCase))
+	{
+		// New prototype is opt-in by map name; do not alter Mine1 or Camp travel.
+		FVector Origin = FVector::ZeroVector;
+		for (TActorIterator<APlayerStart> It(World); It; ++It)
+		{
+			Origin = It->GetActorLocation() - FVector(0, 0, 110);
+			break;
+		}
+		const FTransform Transform(FRotator::ZeroRotator, Origin);
+		FActorSpawnParameters Params;
+		Params.bDeferConstruction = true;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		if (AMineGenerator* Mine = World->SpawnActor<AMineGenerator>(AMineGenerator::StaticClass(), Transform, Params))
+		{
+			Mine->bContinuousMine = true;
+			Mine->FinishSpawning(Transform);
+		}
+		return;
+	}
 
 	// 营地：用编辑器的 Basic 模板（自带地板 / 天空 / 阳光），这里什么都不做。
 	// 矿洞：运行时生成整个洞（底面 + 四面墙 + 顶）。
@@ -411,6 +443,13 @@ void AstudyGameMode::Tick(float DeltaSeconds)
 	if (!GS || !GI || GS->GetPhase() != EGamePhase::InProgress)
 	{
 		return;
+	}
+	if (GetWorld() && GetWorld()->GetMapName().Contains(TEXT("newMine1"), ESearchCase::IgnoreCase))
+	{
+		for (TActorIterator<AMineGenerator> It(GetWorld()); It; ++It)
+		{
+			if (It->bContinuousMine && !It->IsEntryReady()) { return; }
+		}
 	}
 
 	// 推进游戏时钟：1 游戏小时 = RealSecondsPerGameHour 真实秒

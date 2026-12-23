@@ -23,6 +23,7 @@ class AstudyGameMode : public AGameModeBase
 
 public:
 	AstudyGameMode();
+	virtual void InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage) override;
 
 	/** 取本局的 GameState（不是我们的类型时返回 nullptr） */
 	UFUNCTION(BlueprintPure, Category = "Match")

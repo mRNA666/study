@@ -16,6 +16,7 @@
 #include "BagHUD.h"
 #include "GameFramework/PlayerController.h"
 #include "DigVolume.h"
+#include "MineGenerator.h"
 #include "DropItem.h"
 #include "studyGameState.h"
 #include "studyGameInstance.h"
@@ -44,6 +45,7 @@ namespace
 	{
 		ADigVolume* Primary = nullptr;
 		FVector Point = FVector::ZeroVector;
+		FVector AirPoint = FVector::ZeroVector;
 		TArray<ADigVolume*> Volumes;
 	};
 
@@ -53,7 +55,13 @@ namespace
 		if (!World) { return Result; }
 		const AstudyGameState* GS = World->GetGameState<AstudyGameState>();
 		FCollisionQueryParams Params(SCENE_QUERY_STAT(DigOcclusion), false, Requester);
-		for (TActorIterator<ADigVolume> It(World); It; ++It)
+		if (World->GetMapName().Contains(TEXT("newMine1"), ESearchCase::IgnoreCase))
+		{
+			FBox TraceBounds(ForceInit); TraceBounds += Start; TraceBounds += End;
+			ADigVolume::QueryContinuousChunks(World, TraceBounds, Result.Volumes);
+			for (ADigVolume* Volume : Result.Volumes) { Params.AddIgnoredActor(Volume); }
+		}
+		else for (TActorIterator<ADigVolume> It(World); It; ++It)
 		{
 			ADigVolume* Volume = *It;
 			Params.AddIgnoredActor(Volume); // Old / pending Chaos body is never the digging source of truth.
@@ -76,7 +84,7 @@ namespace
 				Result.Primary = Volume;
 			}
 		}
-		if (Result.Primary) { Result.Point = Start + Direction * Nearest; }
+		if (Result.Primary) { Result.Point = Start + Direction * Nearest; Result.AirPoint = Start; }
 		return Result;
 	}
 
@@ -85,10 +93,32 @@ namespace
 		OutCarved = 0;
 		if (!Hit.Primary) { return 0.f; }
 		float Total = 0.f;
+		float TotalOre = 0.f;
 		ADigVolume* DropSource = nullptr;
+		TArray<ADigVolume*> Neighbors;
+		if (Hit.Primary->bContinuousMine)
+		{
+			UWorld* World = Hit.Primary->GetWorld();
+			if (!World) { return 0.f; }
+			// Allocate previously implicit rock only where this brush needs it.
+			for (TActorIterator<AMineGenerator> It(World); It; ++It)
+			{
+				if (It->bContinuousMine)
+				{
+					if (!It->IsEntryReady()) { return 0.f; }
+					It->EnsureContinuousChunksForBrush(Hit.Point, Radius);
+					break;
+				}
+			}
+			const FVector Reach(Radius + 3.f);
+			ADigVolume::QueryContinuousChunks(World, FBox(Hit.Point - Reach, Hit.Point + Reach), Neighbors);
+		}
+		else { Neighbors = Hit.Volumes; }
 		auto Carve = [&](ADigVolume* Volume)
 		{
-			const float Removed = Volume->CarveAt(Hit.Point, Radius);
+			float Ore = 0.f;
+			const float Removed = Volume->CarveAt(Hit.Point, Radius, &Ore);
+			TotalOre += Ore;
 			if (Removed > 0.f)
 			{
 				Total += Removed;
@@ -97,7 +127,7 @@ namespace
 			}
 		};
 		Carve(Hit.Primary);
-		for (ADigVolume* Volume : Hit.Volumes)
+		for (ADigVolume* Volume : Neighbors)
 		{
 			if (Volume != Hit.Primary && Volume->MayOverlapDigSphere(Hit.Point, Radius))
 			{
@@ -107,7 +137,7 @@ namespace
 		if (DropSource && Total > 0.f)
 		{
 			const float SphereVolume = static_cast<float>(4.0 / 3.0 * PI * FMath::Pow(static_cast<double>(Radius), 3.0));
-			DropSource->SpawnDropForRemovedVolume(Total, SphereVolume, Hit.Point);
+			DropSource->SpawnDropForRemovedVolume(Total, SphereVolume, Hit.Point, DropSource->bContinuousMine ? TotalOre : -1.f, Hit.AirPoint);
 		}
 		return Total;
 	}

@@ -6,6 +6,7 @@
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
 #include "Net/UnrealNetwork.h"
+#include "TimerManager.h"
 
 ADropItem::ADropItem()
 {
@@ -30,7 +31,7 @@ void ADropItem::ApplyDropCollisionPolicy()
 {
 	// Ignore players completely; keep terrain physics and visibility-trace pickup.
 	MeshComp->bUseDefaultCollision = false;
-	MeshComp->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	MeshComp->SetCollisionEnabled(bPendingPhysics ? ECollisionEnabled::QueryOnly : ECollisionEnabled::QueryAndPhysics);
 	MeshComp->SetCollisionObjectType(ECC_PhysicsBody);
 	MeshComp->SetCollisionResponseToAllChannels(ECR_Block);
 	MeshComp->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
@@ -56,6 +57,7 @@ void ADropItem::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetim
 	DOREPLIFETIME(ADropItem, VisualMesh);
 	DOREPLIFETIME(ADropItem, VisualMaterial);
 	DOREPLIFETIME(ADropItem, VisualScale);
+	DOREPLIFETIME(ADropItem, bPendingPhysics);
 }
 
 void ADropItem::PostNetInit()
@@ -91,15 +93,25 @@ void ADropItem::ApplyDropVisual()
 		MeshComp->SetWorldScale3D(VisualScale);
 	}
 	ApplyDropCollisionPolicy();
+	MeshComp->SetSimulatePhysics(!bPendingPhysics);
 }
 
 void ADropItem::InitDrop(float InWeightKg, float InGoldContent, float TargetSizeCm,
-	UMaterialInterface* InMaterial, float InGoldGrams)
+	UMaterialInterface* InMaterial, float InGoldGrams, bool bDeferLaunch)
 {
+	if (bDeferLaunch)
+	{
+		bPendingPhysics = true;
+		// A pending item must not be sent to peers before its final safe placement.
+		SetReplicates(false);
+		MeshComp->SetSimulatePhysics(false);
+		SetActorEnableCollision(false);
+		SetActorHiddenInGame(true);
+	}
 	WeightKg = InWeightKg;
 	GoldContent = InGoldContent;
 	GoldGrams = InGoldGrams;
-	bIsRubble = (GoldContent < 0.05f);
+	bIsRubble = (GoldGrams <= 0.f && GoldContent < 0.05f);
 
 	// 废石过一会儿自己消失，免得地上堆满垃圾；含金矿永久保留（要背回去换钱的）
 	if (bIsRubble && RubbleLifeSpan > 0.f)
@@ -161,13 +173,57 @@ void ADropItem::InitDrop(float InWeightKg, float InGoldContent, float TargetSize
 	SetActorRotation(RandomRot);
 	VisualScale = RandomScale;
 	ApplyDropVisual();
+	MeshComp->UpdateBounds();
+	if (bDeferLaunch) { return; }
+	ActivateDropPhysics(FVector::UpVector);
+}
 
 	// 掉下来时轻轻弹一下（很快衰减，不会乱飞）
-	const FVector Impulse(
-		FMath::FRandRange(-20.0f, 20.0f),
-		FMath::FRandRange(-20.0f, 20.0f),
-		FMath::FRandRange(30.0f, 60.0f));
+void ADropItem::ActivateDropPhysics(const FVector& AirDirection)
+{
+	if (!HasAuthority()) { return; }
+	bPendingPhysics = false;
+	SetActorHiddenInGame(false);
+	SetActorEnableCollision(true);
+	ApplyDropCollisionPolicy();
+	MeshComp->SetSimulatePhysics(true);
+	MeshComp->SetUseCCD(true);
+	MeshComp->SetMassOverrideInKg(NAME_None, FMath::Max(WeightKg, .05f), true);
+	MeshComp->SetPhysicsLinearVelocity(FVector::ZeroVector);
+	MeshComp->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+	const FVector Impulse = AirDirection.GetSafeNormal() * 35.0 + FVector(0,0,12.0);
 	MeshComp->AddImpulse(Impulse, NAME_None, /*bVelChange*/ true);
+	SetReplicates(true);
+	ForceNetUpdate();
+}
+
+void ADropItem::ShowPendingDrop()
+{
+	if (!HasAuthority()) { return; }
+	// The item remains visible and pickable at its final drop position.
+	// Only physics is held while the local collision body catches up.
+	bPendingPhysics = true;
+	MeshComp->SetSimulatePhysics(false);
+	SetActorHiddenInGame(false);
+	SetActorEnableCollision(true);
+	ApplyDropCollisionPolicy();
+	SetReplicates(true);
+	ForceNetUpdate();
+}
+
+void ADropItem::RetryPlacementUntilReady(TFunction<bool()> TryPlace)
+{
+	GetWorldTimerManager().SetTimer(PlacementRetryHandle, FTimerDelegate::CreateWeakLambda(this,
+		[this, TryPlace = MoveTemp(TryPlace)]() mutable
+		{
+			if (TryPlace()) { GetWorldTimerManager().ClearTimer(PlacementRetryHandle); }
+		}), .15f, true);
+}
+
+void ADropItem::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	GetWorldTimerManager().ClearTimer(PlacementRetryHandle);
+	Super::EndPlay(EndPlayReason);
 }
 
 FString ADropItem::GoldGradeWord(float InGoldContent)
