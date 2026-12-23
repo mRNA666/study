@@ -415,60 +415,79 @@ static FStudyDigMeshResult BuildDigMesh(const FDigFieldView& Field, float Deplet
 
 
 
-	// Keep the sandstone and its collision mesh intact. Larger mineral clusters
-	// live in a separate cosmetic mesh and retain the same recoverable mineral mask.
+	// Each finite ore pocket owns at most three stable, blunt nugget shapes.
+	// Render one nugget per original anchor, never per triangle/cell face.
 	if (Field.bContinuousMine)
 	{
-		TMap<FIntVector, int32> OreFaces;
-		for (int32 Tid : Mesh.TriangleIndicesItr())
-		{
-			const FIndex3i T = Mesh.GetTriangle(Tid);
-			const FVector A = Mesh.GetVertex(T.A), B = Mesh.GetVertex(T.B), C = Mesh.GetVertex(T.C);
-			if (FVector::CrossProduct(B - A, C - A).Size() < 8.0) { continue; }
-			const FVector Center = (A + B + C) / 3.0;
-			const FVector P = Field.MinePoint(Center);
-			if (!Field.Layout->HasGold(P)) { continue; }
-			const FIntVector Key(FMath::FloorToInt(P.X / 20.0), FMath::FloorToInt(P.Y / 20.0), FMath::FloorToInt(P.Z / 20.0));
-			OreFaces.FindOrAdd(Key, Tid);
-		}
+		TArray<StudyProceduralMine::FGoldNugget> Nuggets;
+		Field.Layout->CollectGoldNuggets(FBox(Field.MinePoint(FVector(-H)), Field.MinePoint(FVector(H))), Nuggets);
 		FDynamicMesh3& Gold = Result.GoldMesh;
-		for (const auto& Pair : OreFaces)
+		for (const auto& Nugget : Nuggets)
 		{
-			const int32 Tid = Pair.Value;
-			const FIndex3i T = Mesh.GetTriangle(Tid);
-			const FVector A = Mesh.GetVertex(T.A), B = Mesh.GetVertex(T.B), C = Mesh.GetVertex(T.C);
-			const FVector Center = (A + B + C) / 3.0;
-			FVector N = Mesh.GetTriNormal(Tid);
-			// Crystal tips must point toward the excavated air, not into the rock.
-			if (Field.EvalSDF(Center + N * 3.0) < Field.EvalSDF(Center - N * 3.0)) { N = -N; }
-			FRandomStream Random(static_cast<int32>(GetTypeHash(Pair.Key)));
-			const FVector Tangent = FVector::CrossProduct(FMath::Abs(N.Z) < .9 ? FVector::UpVector : FVector::RightVector, N).GetSafeNormal();
-			const FVector Bitangent = FVector::CrossProduct(N, Tangent).GetSafeNormal();
-			const int32 Count = Random.RandRange(2, 4);
-			for (int32 K = 0; K < Count; ++K)
+			const FVector Anchor = Field.CachedToWorld.InverseTransformPosition(Nugget.Anchor + Field.GeneratorOrigin);
+			// Half-open chunk ownership prevents duplicate nuggets on shared borders.
+			if (Anchor.X < -H || Anchor.X >= H || Anchor.Y < -H || Anchor.Y >= H || Anchor.Z < -H || Anchor.Z >= H) { continue; }
+			const FVector N = Field.CachedToWorld.InverseTransformVectorNoScale(Nugget.Normal).GetSafeNormal();
+			const FVector Tangent = Field.CachedToWorld.InverseTransformVectorNoScale(Nugget.Tangent).GetSafeNormal();
+			const FVector Bitangent = FVector::CrossProduct(N, Tangent);
+			// Find the current excavated surface within this nugget's own finite
+			// reserve. Try its centre then four nearby rays for partly exposed ore.
+			FVector Surface = Anchor;
+			double SurfaceDepth = 0.0;
+			bool bExposed = false;
+			for (const FVector& Side : {FVector::ZeroVector, Tangent, -Tangent, Bitangent, -Bitangent})
 			{
-				const double Width = K == 0 ? Random.FRandRange(3.5f, 8.0f) : Random.FRandRange(1.2f, 3.7f);
-				const double Height = Width * Random.FRandRange(1.25f, 2.3f);
-				const FVector Anchor = Center + (Tangent * Random.FRandRange(-4.f,4.f) + Bitangent * Random.FRandRange(-4.f,4.f)) * (K != 0);
-				const FVector Lean = Tangent * Random.FRandRange(-.5f,.5f) * Width + Bitangent * Random.FRandRange(-.5f,.5f) * Width;
-				const double Rotation = Random.FRandRange(0.f, 2.f * PI);
-				constexpr int32 Sides = 5;
-				int32 Bottom[Sides], Shoulder[Sides];
-				for (int32 I = 0; I < Sides; ++I)
+				const FVector Base = Anchor + Side * Nugget.Width * .40;
+				double Previous = Field.EvalSDF(Base + N * 14.0);
+				for (double Offset = 12.0; Offset >= -24.0; Offset -= 2.0)
 				{
-					const double Angle = I * 2.0 * PI / Sides + Rotation;
-					const FVector Radial = (Tangent * FMath::Cos(Angle) + Bitangent * FMath::Sin(Angle)) * Width * Random.FRandRange(.75f,1.2f);
-					Bottom[I] = Gold.AppendVertex(Anchor + Radial - N * (Width * .55));
-					Shoulder[I] = Gold.AppendVertex(Anchor + Radial * .76 + N * Height * Random.FRandRange(.35f,.7f) + Lean * .5);
+					const FVector P = Base + N * Offset;
+					const double D = Field.EvalSDF(P);
+					if (Previous > 0.0 && D <= 0.0)
+					{
+						if (Nugget.Contains(Field.MinePoint(P)))
+						{
+							const double Alpha = FMath::Clamp(Previous / (Previous - D), 0.0, 1.0);
+							Surface = P + N * (2.0 * (1.0 - Alpha));
+							SurfaceDepth = FMath::Max(0.0, -Offset);
+							bExposed = true;
+						}
+						break;
+					}
+					Previous = D;
 				}
-				const int32 Tip = Gold.AppendVertex(Anchor + N * Height + Lean);
-				for (int32 I = 0; I < Sides; ++I)
-				{
-					const int32 J = (I + 1) % Sides;
-					Gold.AppendTriangle(Bottom[I], Bottom[J], Shoulder[J]);
-					Gold.AppendTriangle(Bottom[I], Shoulder[J], Shoulder[I]);
-					Gold.AppendTriangle(Shoulder[I], Shoulder[J], Tip);
-				}
+				if (bExposed) { break; }
+			}
+			if (!bExposed) { continue; }
+
+			FRandomStream Random(Nugget.Seed);
+			const double RemainingScale = FMath::Clamp(1.0 - SurfaceDepth / 32.0, .45, 1.0);
+			const double Width = Nugget.Width * RemainingScale;
+			const double Height = Nugget.Height * RemainingScale;
+			const double Rotation = Random.FRandRange(0.f, 2.f * PI);
+			const FVector Lean = (Tangent * Random.FRandRange(-.22f,.22f) + Bitangent * Random.FRandRange(-.22f,.22f)) * Width;
+			constexpr int32 Sides = 6;
+			int32 Bottom[Sides], Shoulder[Sides], Top[Sides];
+			for (int32 I = 0; I < Sides; ++I)
+			{
+				const double Angle = I * 2.0 * PI / Sides + Rotation + Random.FRandRange(-.08f,.08f);
+				const FVector Radial = (Tangent * FMath::Cos(Angle) + Bitangent * FMath::Sin(Angle)) * Width * Random.FRandRange(.86f,1.12f);
+				Bottom[I] = Gold.AppendVertex(Surface + Radial * .80 - N * 4.0);
+				Shoulder[I] = Gold.AppendVertex(Surface + Radial + N * Height * Random.FRandRange(.20f,.45f));
+				Top[I] = Gold.AppendVertex(Surface + Radial * Random.FRandRange(.65f,.82f) + Lean + N * Height * Random.FRandRange(.85f,1.08f));
+			}
+			for (int32 I = 0; I < Sides; ++I)
+			{
+				const int32 J = (I + 1) % Sides;
+				Gold.AppendTriangle(Bottom[I], Bottom[J], Shoulder[J]);
+				Gold.AppendTriangle(Bottom[I], Shoulder[J], Shoulder[I]);
+				Gold.AppendTriangle(Shoulder[I], Shoulder[J], Top[J]);
+				Gold.AppendTriangle(Shoulder[I], Top[J], Top[I]);
+			}
+			// Broad faceted cap, not a single pointed tip.
+			for (int32 I = 1; I < Sides - 1; ++I)
+			{
+				Gold.AppendTriangle(Top[0], Top[I], Top[I+1]);
 			}
 		}
 		if (Gold.TriangleCount() > 0)
@@ -1271,6 +1290,8 @@ float ADigVolume::CarveAt(const FVector& WorldLocation, float RadiusCm, float* O
 		const FDigFieldView Field = MakeFieldView(*this);
 		int32 Solid = 0, Gold = 0;
 		const FVector Low = LocalPos - FVector(RadiusCm), High = LocalPos + FVector(RadiusCm);
+		TArray<StudyProceduralMine::FGoldNugget> Nuggets;
+		Field.Layout->CollectGoldNuggets(FBox(Field.MinePoint(Low), Field.MinePoint(High)), Nuggets);
 		const int32 Count = FMath::RoundToInt(SizeCm / Step);
 		const auto Cell = [H, Count](double X) { return FMath::Clamp(FMath::FloorToInt((X + H) / Step), 0, Count - 1); };
 		for (int32 Z = Cell(Low.Z); Z <= Cell(High.Z); ++Z)
@@ -1280,7 +1301,11 @@ float ADigVolume::CarveAt(const FVector& WorldLocation, float RadiusCm, float* O
 			const FVector P = FVector(X + .5, Y + .5, Z + .5) * Step - FVector(H);
 			if (FVector::DistSquared(P, LocalPos) >= FMath::Square(RadiusCm) || Field.EvalSDF(P) >= 0.0) { continue; }
 			++Solid;
-			if (Field.Layout->HasGold(Field.MinePoint(P))) { ++Gold; }
+			const FVector MinePoint = Field.MinePoint(P);
+			for (const auto& Nugget : Nuggets)
+			{
+				if (Nugget.Contains(MinePoint)) { ++Gold; break; }
+			}
 		}
 		// Keep the edit in neighbouring chunks too, even when it only touches
 		// the shared boundary/normal halo and has no owned volume samples.

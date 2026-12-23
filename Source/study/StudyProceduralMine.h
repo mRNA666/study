@@ -8,6 +8,23 @@ namespace StudyProceduralMine
 	inline constexpr float SampleSpacing = 12.5f;
 	inline constexpr double RockThickness = 350.0;
 	inline constexpr double TargetVoidVolumeCm3 = 5000.0 * 1000000.0;
+	// Finite, sparse surface pockets. Each pocket owns only two or three nuggets.
+	inline constexpr double GoldPocketSpacing = 180.0;
+	inline constexpr float GoldPocketChance = .65f;
+	struct FGoldNugget
+	{
+		FVector Anchor, Normal, Tangent, Center;
+		double Width, Height, OreWidth, OreDepth;
+		int32 Seed;
+
+		bool Contains(const FVector& P) const
+		{
+			const FVector D = P - Center;
+			const double Along = FVector::DotProduct(D, Normal);
+			const double AcrossSq = FMath::Max(0.0, D.SizeSquared() - Along * Along);
+			return AcrossSq / FMath::Square(OreWidth) + FMath::Square(Along / OreDepth) < 1.0;
+		}
+	};
 	inline double SmoothMax(double A, double B, double K)
 	{
 		const double H = FMath::Clamp(0.5 + 0.5 * (A - B) / K, 0.0, 1.0);
@@ -154,21 +171,81 @@ namespace StudyProceduralMine
 			}
 			return Count * XYStep * XYStep * ZStep;
 		}
-		double GoldField(const FVector& P) const
+		// Project a deterministic candidate onto the original inner cave surface.
+		// No excavation state enters this step: the gold reserves never regenerate.
+		bool ProjectGoldSurface(FVector& P, FVector& OutNormal, double MaxTravel) const
 		{
-			// Keep roughly 30% of spatial vein regions. The same deterministic mask
-			// drives both exposed crystals and recovered ore, without changing the
-			// appearance or grade of the veins that remain.
-			const FVector Q = (P + MineralOffset * 2.0) / 180.0;
-			const FIntVector Region(FMath::FloorToInt(Q.X), FMath::FloorToInt(Q.Y), FMath::FloorToInt(Q.Z));
-			const FRandomStream RegionRandom(static_cast<int32>(HashCombineFast(GetTypeHash(Region), GetTypeHash(MineralSeed))));
-			if (RegionRandom.FRand() >= .30f) { return -1.0; }
-			const double Noise = FMath::PerlinNoise3D(FVector(P.X * .005 + 32.7, P.Y * .005 - 17.4, P.Z * .018 + 8.1) + MineralOffset);
-			const double Detail = FMath::PerlinNoise3D(P * .025 + FVector(19.3, 6.2, -21.0) + MineralOffset);
-			const double Mask = Noise + .23 * Detail - .39;
-			return Mask <= 0.0 ? Mask : FMath::Min(Mask, (140.0 - CaveDistance(P)) / 140.0);
+			const FVector Start = P;
+			for (int32 I = 0; I < 6; ++I)
+			{
+				const double D = CaveDistance(P);
+				if (FMath::Abs(D) > MaxTravel + 20.0) { return false; }
+				const FVector G((CaveDistance(P + FVector(4,0,0)) - CaveDistance(P - FVector(4,0,0))) / 8.0,
+					(CaveDistance(P + FVector(0,4,0)) - CaveDistance(P - FVector(0,4,0))) / 8.0,
+					(CaveDistance(P + FVector(0,0,4)) - CaveDistance(P - FVector(0,0,4))) / 8.0);
+				const double Len = G.Size();
+				if (Len < .08) { return false; }
+				OutNormal = -G / Len;
+				if (FMath::Abs(D) <= 1.5) { return true; }
+				P += OutNormal * FMath::Clamp(D / Len, -30.0, 30.0);
+				if (FVector::DistSquared(P, Start) > FMath::Square(MaxTravel)) { return false; }
+			}
+			return false;
 		}
-		bool HasGold(const FVector& P) const { return GoldField(P) > 0.0; }
+
+		// Query once per chunk build/brush, not once per triangle or volume sample.
+		// Spatial cells space deposits apart; the ellipsoids bound the actual ore
+		// to a shallow pocket behind each crystal rather than a deep noise vein.
+		void CollectGoldNuggets(const FBox& Bounds, TArray<FGoldNugget>& Out) const
+		{
+			Out.Reset();
+			const FVector Shift = MineralOffset * 2.0;
+			const FBox Search = Bounds.ExpandBy(150.0);
+			const auto Key = [&](const FVector& P)
+			{
+				const FVector Q = (P + Shift) / GoldPocketSpacing;
+				return FIntVector(FMath::FloorToInt(Q.X), FMath::FloorToInt(Q.Y), FMath::FloorToInt(Q.Z));
+			};
+			const FIntVector Lo = Key(Search.Min), Hi = Key(Search.Max);
+			for (int32 Z = Lo.Z; Z <= Hi.Z; ++Z)
+			for (int32 Y = Lo.Y; Y <= Hi.Y; ++Y)
+			for (int32 X = Lo.X; X <= Hi.X; ++X)
+			{
+				const FIntVector Region(X,Y,Z);
+				FRandomStream Random(static_cast<int32>(HashCombineFast(GetTypeHash(Region), GetTypeHash(MineralSeed))));
+				if (Random.FRand() >= GoldPocketChance) { continue; }
+				const FVector CellCenter = (FVector(X,Y,Z) + FVector(.5)) * GoldPocketSpacing - Shift;
+				FVector Pocket = CellCenter + FVector(Random.FRandRange(-18.f,18.f), Random.FRandRange(-18.f,18.f), Random.FRandRange(-18.f,18.f));
+				if (!Search.IsInsideOrOn(Pocket) || FMath::Abs(CaveDistance(Pocket)) > 75.0) { continue; }
+				FVector N;
+				if (!ProjectGoldSurface(Pocket, N, 70.0)) { continue; }
+				// Keep clusters well inside their own region so adjacent deposits
+				// cannot merge into one effectively endless seam.
+				if ((Pocket - CellCenter).GetAbsMax() > 60.0) { continue; }
+				if (!Bounds.ExpandBy(60.0).IsInsideOrOn(Pocket)) { continue; }
+				const FVector T = FVector::CrossProduct(FMath::Abs(N.Z) < .9 ? FVector::UpVector : FVector::RightVector, N).GetSafeNormal();
+				const FVector B = FVector::CrossProduct(N, T);
+				const int32 Count = Random.RandRange(2,3);
+				const double Rotation = Random.FRandRange(0.f, 2.f * PI);
+				for (int32 K = 0; K < Count; ++K)
+				{
+					const double A = Rotation + K * 2.0 * PI / Count;
+					FVector Anchor = Pocket + (T * FMath::Cos(A) + B * FMath::Sin(A)) * Random.FRandRange(10.f,16.f);
+					FVector Normal;
+					if (!ProjectGoldSurface(Anchor, Normal, 19.0) || FVector::DotProduct(N,Normal) < .45) { continue; }
+					const FVector Tangent = FVector::CrossProduct(FMath::Abs(Normal.Z) < .9 ? FVector::UpVector : FVector::RightVector, Normal).GetSafeNormal();
+					const double Width = K == 0 ? Random.FRandRange(7.5f,9.f) : Random.FRandRange(5.5f,8.f);
+					const double Height = Random.FRandRange(4.f,8.f);
+					const double Depth = Random.FRandRange(12.f,16.f);
+					const int32 ShapeSeed = Random.RandRange(0, MAX_int32 - 1);
+					// Draw 11–18 cm chunks; the shallow root extends up to about
+					// 22 cm inward, so a cluster contains a strictly finite reserve.
+					const FGoldNugget Nugget{Anchor, Normal, Tangent, Anchor - Normal * 5.0,
+						Width, Height, Width + 3.0, Depth, ShapeSeed};
+					if (Bounds.ExpandBy(26.0).IsInsideOrOn(Nugget.Center)) { Out.Add(Nugget); }
+				}
+			}
+		}
 		double RockDistance(const FVector& P, const FColumn& C) const
 		{
 			const double D = CaveDistance(P, C);
