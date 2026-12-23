@@ -8,14 +8,47 @@ namespace StudyProceduralMine
 	inline constexpr float SampleSpacing = 12.5f;
 	inline constexpr double RockThickness = 350.0;
 	inline constexpr double TargetVoidVolumeCm3 = 5000.0 * 1000000.0;
-	// Finite, sparse surface pockets. Each pocket owns only two or three nuggets.
+	// Keep the same candidate lattice and accept 70% of the previous candidates.
 	inline constexpr double GoldPocketSpacing = 180.0;
-	inline constexpr float GoldPocketChance = .65f;
+	inline constexpr float GoldPocketChance = .65f * .70f;
+	struct FGoldPocketProfile
+	{
+		int32 Weight, MinSurface, MaxSurface;
+		float MinWidth, MaxWidth, MinSpread, MaxSpread;
+		float MinRootDepth, MaxRootDepth, MinTotalDepth, MaxTotalDepth;
+		float MinCoreWidth, MaxCoreWidth;
+		bool bBranches;
+	};
+	// The visible width/count and the buried depth are intentionally independent.
+	// Width values are radii; depth values are measured inward from the initial wall.
+	inline constexpr FGoldPocketProfile GoldPocketProfiles[] =
+	{
+		// Weight, visible count, width, spread, shallow root, total depth, core width, branching
+		{30, 1, 2, 6.f, 10.f, 5.f, 11.f, 12.f, 22.f, 0.f, 0.f, 0.f, 0.f, false}, // small shallow
+		{25, 2, 3, 22.f, 32.f, 15.f, 27.f, 8.f, 14.f, 0.f, 0.f, 0.f, 0.f, false}, // broad thin sheet
+		{10, 3, 4, 8.f, 14.f, 24.f, 36.f, 12.f, 23.f, 0.f, 0.f, 0.f, 0.f, false},  // scattered shallow
+		{19, 2, 3, 13.f, 20.f, 10.f, 21.f, 16.f, 24.f, 36.f, 52.f, 15.f, 22.f, false}, // medium
+		{10, 1, 1, 6.f, 9.f, 4.f, 8.f, 13.f, 20.f, 58.f, 78.f, 19.f, 27.f, false}, // small mouth, deep core
+		{4, 2, 3, 22.f, 30.f, 15.f, 25.f, 18.f, 25.f, 64.f, 85.f, 22.f, 30.f, false}, // broad rich
+		{2, 1, 2, 7.f, 10.f, 6.f, 10.f, 16.f, 24.f, 80.f, 105.f, 18.f, 26.f, true}, // hidden branching rich
+	};
+
+	inline const FGoldPocketProfile& SelectGoldPocketProfile(FRandomStream& Random)
+	{
+		int32 Roll = Random.RandRange(0, 99);
+		for (const FGoldPocketProfile& Profile : GoldPocketProfiles)
+		{
+			if (Roll < Profile.Weight) { return Profile; }
+			Roll -= Profile.Weight;
+		}
+		return GoldPocketProfiles[0];
+	}
 	struct FGoldNugget
 	{
 		FVector Anchor, Normal, Tangent, Center;
 		double Width, Height, OreWidth, OreDepth;
 		int32 Seed;
+		bool bBuried = false;
 
 		bool Contains(const FVector& P) const
 		{
@@ -194,13 +227,14 @@ namespace StudyProceduralMine
 		}
 
 		// Query once per chunk build/brush, not once per triangle or volume sample.
-		// Spatial cells space deposits apart; the ellipsoids bound the actual ore
-		// to a shallow pocket behind each crystal rather than a deep noise vein.
+		// Spatial cells space deposits apart; finite profiles define shallow sheets
+		// and hidden deeper lobes. Search reach includes the deepest profile so every
+		// brush/chunk finds identical reserves regardless of which side queried it.
 		void CollectGoldNuggets(const FBox& Bounds, TArray<FGoldNugget>& Out) const
 		{
 			Out.Reset();
 			const FVector Shift = MineralOffset * 2.0;
-			const FBox Search = Bounds.ExpandBy(150.0);
+			const FBox Search = Bounds.ExpandBy(250.0);
 			const auto Key = [&](const FVector& P)
 			{
 				const FVector Q = (P + Shift) / GoldPocketSpacing;
@@ -216,33 +250,91 @@ namespace StudyProceduralMine
 				if (Random.FRand() >= GoldPocketChance) { continue; }
 				const FVector CellCenter = (FVector(X,Y,Z) + FVector(.5)) * GoldPocketSpacing - Shift;
 				FVector Pocket = CellCenter + FVector(Random.FRandRange(-18.f,18.f), Random.FRandRange(-18.f,18.f), Random.FRandRange(-18.f,18.f));
-				if (!Search.IsInsideOrOn(Pocket) || FMath::Abs(CaveDistance(Pocket)) > 75.0) { continue; }
+				// Pick the profile after the same candidate jitter as the old layout.
+				// Early bounds rejection limits the extra work for mostly shallow pockets.
+				const FGoldPocketProfile& Profile = SelectGoldPocketProfile(Random);
+				const double PocketReach = FMath::Max(double(Profile.MaxSpread + Profile.MaxWidth) + 30.0, double(Profile.MaxTotalDepth) + 65.0);
+				if (!Bounds.ExpandBy(PocketReach + 70.0).IsInsideOrOn(Pocket) || FMath::Abs(CaveDistance(Pocket)) > 75.0) { continue; }
 				FVector N;
 				if (!ProjectGoldSurface(Pocket, N, 70.0)) { continue; }
 				// Keep clusters well inside their own region so adjacent deposits
 				// cannot merge into one effectively endless seam.
 				if ((Pocket - CellCenter).GetAbsMax() > 60.0) { continue; }
-				if (!Bounds.ExpandBy(60.0).IsInsideOrOn(Pocket)) { continue; }
+				if (!Bounds.ExpandBy(PocketReach).IsInsideOrOn(Pocket)) { continue; }
 				const FVector T = FVector::CrossProduct(FMath::Abs(N.Z) < .9 ? FVector::UpVector : FVector::RightVector, N).GetSafeNormal();
 				const FVector B = FVector::CrossProduct(N, T);
-				const int32 Count = Random.RandRange(2,3);
+				const int32 Count = Random.RandRange(Profile.MinSurface, Profile.MaxSurface);
 				const double Rotation = Random.FRandRange(0.f, 2.f * PI);
+				const double RootDepth = Random.FRandRange(Profile.MinRootDepth, Profile.MaxRootDepth);
+				const auto Add = [&](const FGoldNugget& Nugget)
+				{
+					const double Reach = FMath::Max(Nugget.OreWidth, Nugget.OreDepth) + 15.0;
+					if (Bounds.ExpandBy(Reach).IsInsideOrOn(Nugget.Center)) { Out.Add(Nugget); }
+				};
+				FVector Mouth = Pocket, MouthNormal = N;
+				bool bHasMouth = false;
 				for (int32 K = 0; K < Count; ++K)
 				{
 					const double A = Rotation + K * 2.0 * PI / Count;
-					FVector Anchor = Pocket + (T * FMath::Cos(A) + B * FMath::Sin(A)) * Random.FRandRange(10.f,16.f);
+					const double Spread = K == 0 ? 0.0 : Random.FRandRange(Profile.MinSpread, Profile.MaxSpread);
+					FVector Anchor = Pocket + (T * FMath::Cos(A) + B * FMath::Sin(A)) * Spread;
 					FVector Normal;
-					if (!ProjectGoldSurface(Anchor, Normal, 19.0) || FVector::DotProduct(N,Normal) < .45) { continue; }
+					if (!ProjectGoldSurface(Anchor, Normal, 19.0) || FVector::DotProduct(N,Normal) < .45)
+					{
+						// Keep at least one exposed nugget even on a sharp terrace
+						// where the wider offsets cannot be projected onto the wall.
+						if (bHasMouth) { continue; }
+						Anchor = Pocket;
+						Normal = N;
+					}
+					if (!bHasMouth) { Mouth = Anchor; MouthNormal = Normal; bHasMouth = true; }
 					const FVector Tangent = FVector::CrossProduct(FMath::Abs(Normal.Z) < .9 ? FVector::UpVector : FVector::RightVector, Normal).GetSafeNormal();
-					const double Width = K == 0 ? Random.FRandRange(7.5f,9.f) : Random.FRandRange(5.5f,8.f);
-					const double Height = Random.FRandRange(4.f,8.f);
-					const double Depth = Random.FRandRange(12.f,16.f);
+					const double Width = Random.FRandRange(Profile.MinWidth, Profile.MaxWidth);
+					const double Height = FMath::Clamp(Width * Random.FRandRange(.35f,.65f), 5.0, 17.0);
 					const int32 ShapeSeed = Random.RandRange(0, MAX_int32 - 1);
-					// Draw 11–18 cm chunks; the shallow root extends up to about
-					// 22 cm inward, so a cluster contains a strictly finite reserve.
-					const FGoldNugget Nugget{Anchor, Normal, Tangent, Anchor - Normal * 5.0,
-						Width, Height, Width + 3.0, Depth, ShapeSeed};
-					if (Bounds.ExpandBy(26.0).IsInsideOrOn(Nugget.Center)) { Out.Add(Nugget); }
+					const double Depth = RootDepth * Random.FRandRange(.85f,1.f);
+					Add({Anchor, Normal, Tangent, Anchor - Normal * (Depth * .30),
+						Width, Height, Width + 3.0, Depth * .70, ShapeSeed});
+				}
+				if (!bHasMouth || Profile.MaxTotalDepth <= 0.f) { continue; }
+
+				// Hidden cores start behind the visible mouth, overlapping the
+				// shallow root a little. The deeper anchors are not drawn until the
+				// actual dug surface intersects their mineral volume.
+				const double TotalDepth = Random.FRandRange(Profile.MinTotalDepth, Profile.MaxTotalDepth);
+				const FVector CoreT = FVector::CrossProduct(FMath::Abs(MouthNormal.Z) < .9 ? FVector::UpVector : FVector::RightVector, MouthNormal).GetSafeNormal();
+				const FVector CoreB = FVector::CrossProduct(MouthNormal, CoreT);
+				const double BendAngle = Random.FRandRange(0.f, 2.f * PI);
+				const FVector Bend = CoreT * FMath::Cos(BendAngle) + CoreB * FMath::Sin(BendAngle);
+				const auto AddCore = [&](double StartDepth, double EndDepth, const FVector& Lateral)
+				{
+					double Near = StartDepth;
+					while (Near < EndDepth - 4.0)
+					{
+						const double Far = FMath::Min(EndDepth, Near + Random.FRandRange(22.f,32.f));
+						const double Mid = (Near + Far) * .5, DepthRadius = (Far - Near) * .5;
+						const FVector Center = Mouth - MouthNormal * Mid + Lateral * FMath::Clamp((Mid - StartDepth) / FMath::Max(1.0, EndDepth - StartDepth), 0.0, 1.0);
+						const double OreWidth = Random.FRandRange(Profile.MinCoreWidth, Profile.MaxCoreWidth);
+						const double Width = OreWidth * .92;
+						const double Height = FMath::Clamp(Width * Random.FRandRange(.38f,.62f), 7.0, 17.0);
+						const int32 ShapeSeed = Random.RandRange(0, MAX_int32 - 1);
+						// The ore is only recovered in solid rock; stop a lobe from
+						// extending through the finite shell into exterior empty space.
+						const double D = CaveDistance(Center);
+						if (D > 0.0 && D < RockThickness)
+						{
+							Add({Center + MouthNormal * (DepthRadius * .55), MouthNormal, CoreT, Center,
+								Width, Height, OreWidth, DepthRadius, ShapeSeed, true});
+						}
+						if (Far >= EndDepth) { break; }
+						Near = Far - 6.0; // overlap adjacent lobes, never count a sample twice
+					}
+				};
+				AddCore(RootDepth * .55, TotalDepth, Bend * Random.FRandRange(6.f,18.f));
+				if (Profile.bBranches)
+				{
+					// A second finite branch diverges inside the rock, not at the mouth.
+					AddCore(TotalDepth * .40, TotalDepth * .90, -Bend * Random.FRandRange(18.f,32.f));
 				}
 			}
 		}

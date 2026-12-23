@@ -16,6 +16,7 @@
 #include "BagHUD.h"
 #include "GameFramework/PlayerController.h"
 #include "DigVolume.h"
+#include "StudyProceduralMine.h"
 #include "MineGenerator.h"
 #include "DropItem.h"
 #include "studyGameState.h"
@@ -96,6 +97,7 @@ namespace
 		float TotalOre = 0.f;
 		ADigVolume* DropSource = nullptr;
 		TArray<ADigVolume*> Neighbors;
+		TArray<StudyProceduralMine::FGoldNugget> ExposedGoldBeforeDig;
 		if (Hit.Primary->bContinuousMine)
 		{
 			UWorld* World = Hit.Primary->GetWorld();
@@ -110,14 +112,22 @@ namespace
 					break;
 				}
 			}
-			const FVector Reach(Radius + 3.f);
+			const FVector Reach(Radius + 70.f);
 			ADigVolume::QueryContinuousChunks(World, FBox(Hit.Point - Reach, Hit.Point + Reach), Neighbors);
+			// Snapshot the visible ore across every relevant chunk before the
+			// first carve. Gold uncovered by this swing can only yield on a later swing.
+			Hit.Primary->CollectMineableGold(Hit.Point, Radius, ExposedGoldBeforeDig);
+			for (ADigVolume* Volume : Neighbors)
+			{
+				if (Volume != Hit.Primary) { Volume->CollectMineableGold(Hit.Point, Radius, ExposedGoldBeforeDig); }
+			}
 		}
 		else { Neighbors = Hit.Volumes; }
 		auto Carve = [&](ADigVolume* Volume)
 		{
 			float Ore = 0.f;
-			const float Removed = Volume->CarveAt(Hit.Point, Radius, &Ore);
+			const float Removed = Volume->CarveAt(Hit.Point, Radius, &Ore,
+				Hit.Primary->bContinuousMine ? &ExposedGoldBeforeDig : nullptr);
 			TotalOre += Ore;
 			if (Removed > 0.f)
 			{
