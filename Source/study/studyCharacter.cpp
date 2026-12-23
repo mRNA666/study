@@ -32,6 +32,7 @@
 #include "studyPlayerController.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "Net/UnrealNetwork.h"
 
 DEFINE_LOG_CATEGORY(LogTemplateCharacter);
 
@@ -190,6 +191,12 @@ AstudyCharacter::AstudyCharacter()
 
 }
 
+void AstudyCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(AstudyCharacter, bHeadLightOn);
+}
+
 void AstudyCharacter::BeginPlay()
 {
 	Super::BeginPlay();
@@ -238,6 +245,7 @@ void AstudyCharacter::BeginPlay()
 		HeadLight->SetIntensity(HeadLightIntensity);
 		HeadLight->SetAttenuationRadius(HeadLightRadiusCm);
 	}
+	OnRep_HeadLightOn();
 
 	// 记住相机原始相对位置：震屏是从这里偏移的，结束时要还原回来。
 	// 必须放在设完 CameraOffset 之后。
@@ -928,17 +936,30 @@ void AstudyCharacter::SetHeadLightScale(float Scale)
 
 void AstudyCharacter::ToggleHeadLight()
 {
-	if (!HeadLight)
+	if (!HeadLight || !IsLocallyControlled())
 	{
 		return;
 	}
 
-	bHeadLightOn = !bHeadLightOn;
-	HeadLight->SetVisibility(bHeadLightOn, true);
-
 	UGameplayStatics::PlaySound2D(this, StudySounds::Switch(), 0.7f);
+	ServerToggleHeadLight();
+}
+
+void AstudyCharacter::ServerToggleHeadLight_Implementation()
+{
+	bHeadLightOn = !bHeadLightOn;
+	OnRep_HeadLightOn();
+	ForceNetUpdate();
 
 	UE_LOG(LogTemplateCharacter, Log, TEXT("[HeadLight] %s"), bHeadLightOn ? TEXT("开") : TEXT("关"));
+}
+
+void AstudyCharacter::OnRep_HeadLightOn()
+{
+	if (HeadLight)
+	{
+		HeadLight->SetVisibility(bHeadLightOn, true);
+	}
 }
 
 void AstudyCharacter::OnPickupPressed()

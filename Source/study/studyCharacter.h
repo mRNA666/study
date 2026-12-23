@@ -67,6 +67,7 @@ protected:
 	
 public:
 	AstudyCharacter();
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	/** 当前负重（kg）。HUD / 蓝图都能读 */
 	UFUNCTION(BlueprintPure, Category = "Bag")
@@ -171,8 +172,14 @@ protected:
 	float HeadLightRadiusCm = 1500.f;
 
 	/** 头灯现在是开着的吗 */
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "HeadLight")
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_HeadLightOn, Category = "HeadLight")
 	bool bHeadLightOn = true;
+
+	UFUNCTION()
+	void OnRep_HeadLightOn();
+
+	UFUNCTION(Server, Reliable)
+	void ServerToggleHeadLight();
 
 	/** 开关头灯（按 T，且没有别的事情可做时） */
 	void ToggleHeadLight();
