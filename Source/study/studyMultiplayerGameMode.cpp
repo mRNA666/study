@@ -150,7 +150,7 @@ void AstudyMultiplayerGameMode::Tick(float DeltaSeconds)
 	TickMiningSessions(DeltaSeconds);
 
 	const float Now = GetWorld()->GetTimeSeconds();
-	// Only the lobby harness can act while waiting; gameplay harnesses must wait for the real preparation gate.
+	// Only the lobby harness can act while waiting for the match to start.
 	if (const AstudyGameState* State = GetGameState<AstudyGameState>())
 	{
 		if (State->GetPhase() == EGamePhase::PreparingNextDay) { return; }
@@ -433,7 +433,7 @@ void AstudyMultiplayerGameMode::StartMatchFromWaitingRoom()
 	AstudyGameState* GS = GetGameState<AstudyGameState>();
 	if (!HasAuthority() || !GS || GS->GetPhase() != EGamePhase::WaitingToStart
 		|| !HasFourValidPlayers() || GetNumPlayers() != MaxStudyPlayers
-		|| GS->RefreshReadyPlayerCount() != MaxStudyPlayers || !AreConnectedPlayersMineReady())
+		|| GS->RefreshReadyPlayerCount() != MaxStudyPlayers)
 	{
 		return;
 	}
@@ -660,27 +660,20 @@ bool AstudyMultiplayerGameMode::HandleMineActionRequest(APlayerController* Reque
 		return false;
 	}
 
-	// 正常情况下矿洞已在房间或换日时准备好；异常未就绪时仍安全排队，
-	// 不提前扣费、不改 Zone、不传送；客户端矿块和碰撞都建好后再由 TickPendingMineEntries 完成。
-	AMineGenerator* Mine = EnsureSharedMineForToday();
-	if (!Mine)
-	{
-		UE_LOG(LogTemp, Warning, TEXT("[M2World] MineRequest 拒绝：%s 的每日共享矿洞生成器创建失败"), *PS->GetPlayerName());
-		return false;
-	}
-
 	AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(Requester);
-	if (Mine->IsBuildFinished() && StudyPC && StudyPC->HasM2MineMeshReadyForRevision(GS->M2MineRevision))
+	if (!StudyPC) { return false; }
+	if (IsValid(SharedMineGenerator) && SharedMineGenerator->IsEntryReady()
+		&& StudyPC->HasM2MineMeshReadyForRevision(GS->M2MineRevision))
 	{
 		return CompleteMineEntry(Requester);
 	}
 
+	// 首次请求由主循环发起流送。关卡异步加载期间保留请求，等本端就绪后再传送和扣费。
 	PendingMineEntries.Add(Requester);
+	StudyPC->ClientSetM2MineEntryPending(true, false);
 	UE_LOG(LogTemp, Log,
-		TEXT("[M2World] EnterMine 排队：%s slot=%d | 等待矿洞生成(%d/%d 块) 与本端网格/碰撞就绪 | 尚未扣费/传送"),
-		*PS->GetPlayerName(), Slot,
-		FMath::RoundToInt(Mine->GetBuildProgress() * static_cast<float>(FMath::Max(Mine->GetTotalBlocks(), 1))),
-		Mine->GetTotalBlocks());
+		TEXT("[M2World] EnterMine 排队：%s slot=%d | 等待共享矿洞与本端网格/碰撞就绪"),
+		*PS->GetPlayerName(), Slot);
 	return true;
 }
 
@@ -738,10 +731,26 @@ bool AstudyMultiplayerGameMode::RemovePendingMineEntry(APlayerController* Reques
 		if (PendingMineEntries[Index].Get() == Requester)
 		{
 			PendingMineEntries.RemoveAt(Index);
+			if (AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(Requester))
+			{
+				StudyPC->ClientSetM2MineEntryPending(false, false);
+			}
 			return true;
 		}
 	}
 	return false;
+}
+
+void AstudyMultiplayerGameMode::CancelPendingMineEntries()
+{
+	for (const TWeakObjectPtr<APlayerController>& Pending : PendingMineEntries)
+	{
+		if (AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(Pending.Get()))
+		{
+			StudyPC->ClientSetM2MineEntryPending(false, false);
+		}
+	}
+	PendingMineEntries.Reset();
 }
 
 void AstudyMultiplayerGameMode::TickPendingMineEntries()
@@ -752,8 +761,14 @@ void AstudyMultiplayerGameMode::TickPendingMineEntries()
 	}
 
 	AstudyGameState* GS = GetGameState<AstudyGameState>();
+	if (!GS || GS->GetPhase() != EGamePhase::InProgress
+		|| GS->GetClockMinutes() >= AstudyGameState::DayEndMinutes - 0.01f)
+	{
+		CancelPendingMineEntries();
+		return;
+	}
 	AMineGenerator* Mine = IsValid(SharedMineGenerator) ? SharedMineGenerator.Get() : nullptr;
-	if (!GS || !Mine || !Mine->IsBuildFinished())
+	if (!Mine || !Mine->IsEntryReady())
 	{
 		return;
 	}
@@ -774,7 +789,9 @@ void AstudyMultiplayerGameMode::TickPendingMineEntries()
 		}
 
 		PendingMineEntries.RemoveAt(Index);
-		if (CompleteMineEntry(PC))
+		const bool bEnteredMine = CompleteMineEntry(PC);
+		StudyPC->ClientSetM2MineEntryPending(false, bEnteredMine);
+		if (bEnteredMine)
 		{
 			UE_LOG(LogTemp, Log, TEXT("[M2World] EnterMine 完成：%s 的客户端已就绪，矿洞版本=%d"),
 				*GetNameSafe(PC), GS->M2MineRevision);
@@ -782,8 +799,9 @@ void AstudyMultiplayerGameMode::TickPendingMineEntries()
 	}
 }
 
-AMineGenerator* AstudyMultiplayerGameMode::EnsureSharedMineForToday()
+AMineGenerator* AstudyMultiplayerGameMode::EnsureSharedMineForToday(bool& bLoadFailed)
 {
+	bLoadFailed = false;
 	UWorld* World = GetWorld();
 	if (!World || !HasAuthority())
 	{
@@ -798,7 +816,7 @@ AMineGenerator* AstudyMultiplayerGameMode::EnsureSharedMineForToday()
 	if (!GS) { return nullptr; }
 
 	// Stream the same procedural sandstone level used by standalone play.
-	ULevel* MineLevel = StudyMineLevel::EnsureSandstoneLoaded(World);
+	ULevel* MineLevel = StudyMineLevel::EnsureSandstoneLoaded(World, bLoadFailed);
 	if (!MineLevel) { return nullptr; } // Asynchronous streaming; TickMinePreparation retries.
 	const FTransform MineTransform(FRotator::ZeroRotator, StudyMineLevel::SandstoneOrigin());
 	FActorSpawnParameters SpawnParams;
@@ -808,12 +826,13 @@ AMineGenerator* AstudyMultiplayerGameMode::EnsureSharedMineForToday()
 	AMineGenerator* Mine = World->SpawnActor<AMineGenerator>(AMineGenerator::StaticClass(), MineTransform, SpawnParams);
 	if (!Mine)
 	{
+		bLoadFailed = true;
 		return nullptr;
 	}
 
 	// The same procedural generator, seed, chunks, materials and fixtures as standalone.
 	Mine->bContinuousMine = true;
-	Mine->MineRevision = ++GS->M2MineRevision;
+	Mine->MineRevision = GS->M2MineRevision;
 	GS->M2MineExpectedVolumes = 0;
 	Mine->FinishSpawning(MineTransform);
 	SharedMineGenerator = Mine;
@@ -828,57 +847,44 @@ AMineGenerator* AstudyMultiplayerGameMode::EnsureSharedMineForToday()
 	return Mine;
 }
 
-bool AstudyMultiplayerGameMode::AreConnectedPlayersMineReady() const
-{
-	const AstudyGameState* GS = GetGameState<AstudyGameState>();
-	if (!GS || !IsValid(SharedMineGenerator) || !SharedMineGenerator->IsBuildFinished() || GS->M2MineExpectedVolumes <= 0)
-	{
-		return false;
-	}
-	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
-	{
-		const AstudyPlayerController* PC = Cast<AstudyPlayerController>(It->Get());
-		if (PC && PC->GetPlayerState<AstudyMultiplayerPlayerState>() && !PC->HasM2MineMeshReadyForRevision(GS->M2MineRevision))
-		{
-			return false;
-		}
-	}
-	return true;
-}
-
 void AstudyMultiplayerGameMode::TickMinePreparation()
 {
 	AstudyGameState* GS = GetGameState<AstudyGameState>();
 	if (!GS) { return; }
-	// Also update during gameplay: lazily allocated chunks must be counted for
-	// a player who joins after other players have excavated deeper rock.
-	if (IsValid(SharedMineGenerator))
-	{
-		const int32 Expected = SharedMineGenerator->GetExpectedVolumeCount();
-		if (GS->M2MineExpectedVolumes != Expected)
-		{
-			GS->M2MineExpectedVolumes = Expected;
-			GS->ForceNetUpdate();
-		}
-	}
-	if (GS->GetPhase() != EGamePhase::WaitingToStart && GS->GetPhase() != EGamePhase::PreparingNextDay) { return; }
-	if (GS->GetPhase() == EGamePhase::PreparingNextDay && NextDayMineResetAt >= 0.0)
+	if (GS->GetPhase() == EGamePhase::PreparingNextDay)
 	{
 		// Give the black transition time to reach and render on host/clients before destroying the old mine.
 		if (GetWorld()->GetTimeSeconds() < NextDayMineResetAt) { return; }
 		NextDayMineResetAt = -1.0;
 		ResetSharedMineForNewDay();
-	}
-	if (!IsValid(SharedMineGenerator)) { EnsureSharedMineForToday(); }
-	if (!AreConnectedPlayersMineReady()) { return; }
-	if (GS->GetPhase() == EGamePhase::PreparingNextDay)
-	{
 		GS->SetPhase(EGamePhase::InProgress);
 		GS->ForceNetUpdate();
+		return;
 	}
-	else if (GS->GetReadyPlayerCount() == MaxStudyPlayers)
+	if (GS->GetPhase() != EGamePhase::InProgress) { return; }
+	if (!GS->bM2MineLoadRequested)
 	{
-		StartMatchFromWaitingRoom();
+		if (PendingMineEntries.IsEmpty()) { return; }
+		GS->bM2MineLoadRequested = true;
+		++GS->M2MineRevision;
+		GS->ForceNetUpdate();
+	}
+
+	bool bLoadFailed = false;
+	const AMineGenerator* Mine = EnsureSharedMineForToday(bLoadFailed);
+	if (bLoadFailed)
+	{
+		UE_LOG(LogTemp, Error, TEXT("[M2Mine] 共享矿洞加载失败，已取消等待下矿的请求"));
+		GS->bM2MineLoadRequested = false;
+		GS->ForceNetUpdate();
+		CancelPendingMineEntries();
+		return;
+	}
+	// Include lazily allocated chunks so a late joiner can wait for all current terrain.
+	if (Mine && GS->M2MineExpectedVolumes != Mine->GetExpectedVolumeCount())
+	{
+		GS->M2MineExpectedVolumes = Mine->GetExpectedVolumeCount();
+		GS->ForceNetUpdate();
 	}
 }
 
@@ -923,18 +929,19 @@ void AstudyMultiplayerGameMode::ResetSharedMineForNewDay()
 	}
 
 	const int32 CancelledRequests = PendingMineEntries.Num();
-	PendingMineEntries.Reset();
+	CancelPendingMineEntries();
 
 	if (GS)
 	{
 		// 清理旧实例并作废上一天的客户端 ACK；新实例将发布新的版本和预期数量。
+		GS->bM2MineLoadRequested = false;
 		GS->M2MineExpectedVolumes = 0;
 		++GS->M2MineRevision;
 		GS->ForceNetUpdate();
 	}
 
 	UE_LOG(LogTemp, Log,
-		TEXT("[M2Mine] 换日清理：旧矿洞已清空（矿块 %d、洞 %d、掉落 %d、取消等待下矿 %d）| 新一天第 %d 天立即准备矿洞 | 版本=%d"),
+		TEXT("[M2Mine] 换日清理：旧矿洞已清空（矿块 %d、洞 %d、掉落 %d、取消等待下矿 %d）| 第 %d 天首次下矿时再生成 | 版本=%d"),
 		VolumesBefore, HolesBefore, DropsBefore, CancelledRequests,
 		GS ? GS->GetDayIndex() : -1, GS ? GS->M2MineRevision : -1);
 }
@@ -1465,7 +1472,7 @@ bool AstudyMultiplayerGameMode::TryAdvanceDay()
 	}
 
 	GS->BeginNewDay();
-	// 四人睡觉后，冻结时钟和玩法直到新矿洞以及所有在线客户端的碰撞就绪。
+	// 四人睡觉后，在短暂黑屏期间清理旧矿洞。
 	GS->SetPhase(EGamePhase::PreparingNextDay);
 	GS->ForceNetUpdate();
 	NextDayMineResetAt = GetWorld()->GetTimeSeconds() + 0.25;
@@ -1600,8 +1607,6 @@ void AstudyMultiplayerGameMode::BeginPlay()
 		GI->bMultiplayerMode = true;
 		GI->Rivals.Reset();
 	}
-
-	// TickMinePreparation streams the procedural sandstone mine. Camp remains persistent.
 
 	// GameMode 只在服务器存在。Listen Server 时 NetMode 是 NM_ListenServer；
 	// 独立专用服务器是 NM_DedicatedServer。

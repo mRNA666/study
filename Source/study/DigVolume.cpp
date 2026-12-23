@@ -43,10 +43,12 @@ namespace
 	// Shared worker limit for every world in this process (including multi-PIE).
 	// Counter is acquired/released exclusively on the game thread.
 	int32 GActiveDigMeshJobs = 0;
-	int32 ContinuousMeshJobLimit(float DeltaSeconds)
+	int32 ContinuousMeshJobLimit(float DeltaSeconds, bool bInitialBuild)
 	{
-		const int32 Limit = FMath::Clamp(FPlatformMisc::NumberOfCoresIncludingHyperthreads() / 3, 2, 6);
-		return DeltaSeconds > .04f ? 2 : Limit;
+		static const int32 Limit = FMath::Clamp(FPlatformMisc::NumberOfCoresIncludingHyperthreads() / 3, 2, 6);
+		// Initial loading can span several worlds in one process. A slow shared frame
+		// still leaves time for mesh workers while those worlds render and tick.
+		return DeltaSeconds > .04f ? FMath::Min(Limit, bInitialBuild ? 4 : 2) : Limit;
 	}
 	using FContinuousChunkBuckets = TMap<FIntVector, TArray<TWeakObjectPtr<ADigVolume>>>;
 	TMap<TWeakObjectPtr<UWorld>, FContinuousChunkBuckets> GContinuousChunkIndex;
@@ -254,14 +256,7 @@ static void BuildFixedGoldMesh(const FDigFieldView& Field, UE::Geometry::FDynami
 	TArray<StudyProceduralMine::FGoldNugget>& Bodies, TArray<FExposedMineGold>& Exposed)
 {
 	using namespace UE::Geometry;
-	const double H = Field.SizeCm * .5;
-	Field.Layout->CollectGoldNuggets(FBox(Field.MinePoint(FVector(-H)), Field.MinePoint(FVector(H))), Bodies);
-	// One owner for the whole deposit, including all deeply buried branches.
-	Bodies.RemoveAll([&](const auto& Body)
-	{
-		const FVector A = Field.CachedToWorld.InverseTransformPosition(Body.PocketAnchor + Field.GeneratorOrigin);
-		return A.X < -H || A.X >= H || A.Y < -H || A.Y >= H || A.Z < -H || A.Z >= H;
-	});
+	Field.Layout->CollectOwnedGoldNuggets(Field.CachedToWorld, Field.GeneratorOrigin, Field.SizeCm * .5, Bodies);
 	TMap<FVector, TArray<int32>> Pockets;
 	for (int32 I = 0; I < Bodies.Num(); ++I)
 	{
@@ -346,6 +341,47 @@ struct FStudyDigMeshResult
 	bool bPruned = false;
 	double ComputeMs = 0.0;
 };
+
+static bool PruneSmallContinuousRockFragments(UE::Geometry::FDynamicMesh3& Mesh, double MinVolumeCm3)
+{
+	using namespace UE::Geometry;
+	FMeshConnectedComponents Components(&Mesh);
+	Components.FindConnectedTriangles();
+	bool bPruned = false;
+	for (int32 Index = 0; Index < Components.Num(); ++Index)
+	{
+		const TArray<int32>& Triangles = Components.GetComponent(Index).Indices;
+		double SignedVolumeTimesSix = 0.0;
+		bool bClosed = true;
+		for (int32 Tid : Triangles)
+		{
+			const FIndex3i Edges = Mesh.GetTriEdges(Tid);
+			if (Mesh.IsBoundaryEdge(Edges.A) || Mesh.IsBoundaryEdge(Edges.B) || Mesh.IsBoundaryEdge(Edges.C))
+			{
+				// Open surfaces can continue in a neighboring chunk.
+				bClosed = false;
+				break;
+			}
+			const FIndex3i Vertices = Mesh.GetTriangle(Tid);
+			const FVector A = Mesh.GetVertex(Vertices.A);
+			const FVector B = Mesh.GetVertex(Vertices.B);
+			const FVector C = Mesh.GetVertex(Vertices.C);
+			SignedVolumeTimesSix += FVector::DotProduct(A, FVector::CrossProduct(C, B));
+		}
+		// Marching Cubes receives -SDF: this winding gives solid rock positive
+		// volume and enclosed air cavities negative volume.
+		if (bClosed && SignedVolumeTimesSix > 0.0 && SignedVolumeTimesSix <= 6.0 * MinVolumeCm3)
+		{
+			for (int32 Tid : Triangles)
+			{
+				Mesh.RemoveTriangle(Tid, /*bRemoveIsolatedVertices*/ true, /*bPreserveManifold*/ false);
+			}
+			bPruned = true;
+		}
+	}
+	if (bPruned) { Mesh.CompactInPlace(); }
+	return bPruned;
+}
 
 static FStudyDigMeshResult BuildDigMesh(const FDigFieldView& Field, float DepletedSizeCm,
 	FVector LastKeptCenter, bool bHasLastKeptCenter, bool bParallel)
@@ -515,6 +551,12 @@ static FStudyDigMeshResult BuildDigMesh(const FDigFieldView& Field, float Deplet
 	// Build the union of fixed mineral bodies; do not reposition or recreate crystals on the rock surface.
 	if (Field.bContinuousMine)
 	{
+		if (DepletedSizeCm > 0.f && Mesh.TriangleCount() > 0)
+		{
+			// Reuse the old 15 cm depletion size as a cube-equivalent volume.
+			const double Size = DepletedSizeCm;
+			Result.bPruned = PruneSmallContinuousRockFragments(Mesh, Size * Size * Size);
+		}
 		FDynamicMesh3& Gold = Result.GoldMesh;
 		BuildFixedGoldMesh(Field, Gold, Result.GoldBodies, Result.ExposedGold);
 		if (Gold.TriangleCount() > 0)
@@ -539,7 +581,12 @@ static FStudyDigMeshResult BuildDigMesh(const FDigFieldView& Field, float Deplet
 			}
 		}
 	}
-	if (Mesh.TriangleCount() == 0) { return Result; }
+	Result.bPruned |= RemovedChunks > 0;
+	if (Mesh.TriangleCount() == 0)
+	{
+		Result.ComputeMs = (FPlatformTime::Seconds() - Started) * 1000.0;
+		return Result;
+	}
 	FMeshNormals::QuickComputeVertexNormals(Mesh);
 	if (Field.bContinuousMine)
 	{
@@ -587,7 +634,6 @@ static FStudyDigMeshResult BuildDigMesh(const FDigFieldView& Field, float Deplet
 
 	Result.KeptCenter = LastKeptCenter;
 	Result.bHasKeptCenter = bHasLastKeptCenter;
-	Result.bPruned = RemovedChunks > 0;
 	Result.ComputeMs = (FPlatformTime::Seconds() - Started) * 1000.0;
 	return Result;
 }
@@ -830,7 +876,7 @@ void ADigVolume::Tick(float DeltaSeconds)
 	if (!bPendingClientMeshRebuild || bMeshJobRunning || bEndingPlay) { return; }
 	const AstudyGameState* GS = GetWorld() ? GetWorld()->GetGameState<AstudyGameState>() : nullptr;
 	if (MineRevision > 0 && (!GS || MineRevision != GS->M2MineRevision)) { return; }
-	const int32 Limit = bContinuousMine ? ContinuousMeshJobLimit(DeltaSeconds) : 2;
+	const int32 Limit = bContinuousMine ? ContinuousMeshJobLimit(DeltaSeconds, !bClientMeshBuilt) : 2;
 	if (GActiveDigMeshJobs < Limit) { StartMeshJob(); }
 }
 
@@ -975,6 +1021,7 @@ void ADigVolume::ApplyMeshResult(FStudyDigMeshResult&& Result, uint64 Version, b
 	SetActorTickEnabled(false);
 	if (bContinuousMine)
 	{
+		bPrunedFragments = Result.bPruned;
 		DisplayedGold = MoveTemp(Result.ExposedGold);
 		OwnedGoldBodies = MoveTemp(Result.GoldBodies);
 		if (Result.GoldMesh.TriangleCount() > 0)
@@ -1036,7 +1083,7 @@ void ADigVolume::ApplyMeshResult(FStudyDigMeshResult&& Result, uint64 Version, b
 	LastKeptCenter = Result.KeptCenter;
 	KeptBounds = Result.Bounds;
 	bPrunedFragments = Result.bPruned;
-	if (Result.bPruned) { PublishPruneState(false); }
+	if (Result.bPruned && !bContinuousMine) { PublishPruneState(false); }
 	bClientMeshBuilt = true;
 	if (bAsync)
 	{
@@ -1045,7 +1092,7 @@ void ADigVolume::ApplyMeshResult(FStudyDigMeshResult&& Result, uint64 Version, b
 			World->GetTimerManager().SetTimer(PhysicsTimerHandle, this, &ADigVolume::FlushPhysics, bInitialContinuousBuild ? 0.01f : 0.35f, false);
 		}
 	}
-	UE_LOG(LogDig, Log, TEXT("[DigAsync] mesh compute=%.2fms commit=%.2fms holes=%d version=%llu"),
+	UE_LOG(LogDig, Verbose, TEXT("[DigAsync] mesh compute=%.2fms commit=%.2fms holes=%d version=%llu"),
 		Result.ComputeMs, (FPlatformTime::Seconds() - Started) * 1000.0, DigHoles.Num(),
 		static_cast<unsigned long long>(Version));
 }
@@ -1100,7 +1147,7 @@ void ADigVolume::FlushPhysics()
 		bCollisionCookFailed = false;
 		MarkCollisionReady(CollisionCookingVersion);
 	}
-	UE_LOG(LogDig, Log, TEXT("[DigAsync] collision submit=%.2fms async=%d version=%llu"),
+	UE_LOG(LogDig, Verbose, TEXT("[DigAsync] collision submit=%.2fms async=%d version=%llu"),
 		(FPlatformTime::Seconds() - Started) * 1000.0, bAsync ? 1 : 0,
 		static_cast<unsigned long long>(CollisionCookingVersion));
 }
@@ -1125,7 +1172,7 @@ void ADigVolume::OnCollisionCookFinished(bool bSuccess)
 		MeshComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		return;
 	}
-	UE_LOG(LogDig, Log, TEXT("[DigAsync] collision complete=%.2fms success=%d version=%llu"),
+	UE_LOG(LogDig, Verbose, TEXT("[DigAsync] collision complete=%.2fms success=%d version=%llu"),
 		(FPlatformTime::Seconds() - CollisionCookStarted) * 1000.0, bSuccess ? 1 : 0,
 		static_cast<unsigned long long>(CollisionCookingVersion));
 	if (bDepleted || bUsingBakedBaseline) { return; }
@@ -1651,28 +1698,18 @@ void ADigVolume::SpawnDropForRemovedVolume(float RemovedVolumeIn, float SphereVo
 	default:                                             break;
 	}
 
-	// ③ 掷骰：这一下出矿还是出废石（DESIGN-dig §9.3）
-	//    敲空气（None）不掷骰 —— 挥空不该消耗一次运气
+	// 旧版矿块按掉落档位掷骰。程序化黄金的产出来自实际切下的矿体。
 	float Grade = 0.0f;
-	bool bIsOre = false;
-	if (Size != EDropSize::None)
+	const bool bIsOre = bContinuousMine || (Size != EDropSize::None && FMath::FRand() < OreChance);
+	if (!bContinuousMine && bIsOre)
 	{
-		bIsOre = bContinuousMine ? OreVolumeCm3 > 0.f : FMath::FRand() < OreChance;
-		if (bIsOre)
-		{
-			// Grade = Min + (Max - Min) * V^Skew
-			// V^2 让低含金更常见：一半的矿石落在 Min ~ Min+25% 区间，十分之一是富矿
-			const float V = FMath::FRand();
-			Grade = bContinuousMine ? FMath::Clamp(OreVolumeCm3 / RemovedVolumeIn * MaxGrade, 0.f, MaxGrade)
-				: MinGrade + (MaxGrade - MinGrade) * FMath::Pow(V, GradeSkew);
-		}
+		Grade = MinGrade + (MaxGrade - MinGrade) * FMath::Pow(FMath::FRand(), GradeSkew);
 	}
 
 	UE_LOG(LogDig, Warning,
-		TEXT("[Drop] 实心比=%.0f%% 挖掉=%.0f/%.0f cm³ → %s | 重量=%.1f kg | %s 含金=%.0f%% | 位置=%.1f,%.1f,%.1f"),
+		TEXT("[Drop] 实心比=%.0f%% 挖掉=%.0f/%.0f cm³ → %s | 重量=%.1f kg | %s | 位置=%.1f,%.1f,%.1f"),
 		Ratio * 100.0, RemovedVolume, SphereVolume, SizeName, WeightKg,
 		Size == EDropSize::None ? TEXT("-") : (bIsOre ? TEXT("矿石") : TEXT("废石")),
-		Grade * 100.0f,
 		WorldLocation.X, WorldLocation.Y, WorldLocation.Z);
 
 	// ④ 生成实物（由调用方决定要不要掉 —— 一次挥击只掉一块）
@@ -1701,15 +1738,9 @@ void ADigVolume::SpawnDropForRemovedVolume(float RemovedVolumeIn, float SphereVo
 				// 外观按"是不是矿"分：矿石偏暖，废石纯灰（DESIGN-dig §9.4）
 				UMaterialInterface* DropMat = bIsOre ? OreMaterial : RubbleMaterial;
 
-				// 这块石头值多少黄金（DESIGN-dig §9.5）
-				//   黄金克数 = 重量(kg) × 含金系数 × 每公斤产金 × 岩层倍率
-			// Fixed gold density: the same mineral volume yields the same gold mass,
-			// regardless of how many pickaxe swings were used to remove it.
-			const float GoldGrams = bContinuousMine
-				? FMath::Max(0.f, OreVolumeCm3) / static_cast<float>(SphereVolumeCm3(35.0)) * 2.5f * MaxGrade * GramsPerKgOre * RockMultiplier
-				: static_cast<float>(WeightKg) * Grade * GramsPerKgOre * RockMultiplier;
+				const float LegacyGoldGrams = bContinuousMine ? 0.f : static_cast<float>(WeightKg) * Grade * GramsPerKgOre * RockMultiplier;
 
-				Drop->InitDrop(WeightKg, Grade, TargetSizeCm, DropMat, GoldGrams, bContinuousMine,
+				Drop->InitDrop(WeightKg, Grade, TargetSizeCm, DropMat, LegacyGoldGrams, bContinuousMine,
 					bContinuousMine ? OreVolumeCm3 : 0.f);
 				if (bContinuousMine) { PlaceContinuousMiningDrop(*this, *Drop, WorldLocation, SafeSide); }
 
@@ -1721,9 +1752,9 @@ void ADigVolume::SpawnDropForRemovedVolume(float RemovedVolumeIn, float SphereVo
 						0.55f, FMath::FRandRange(0.9f, 1.1f), 0.10f);
 				}
 
-				UE_LOG(LogDig, Warning, TEXT("[Drop] 已生成 %s（%.1f kg，%s，含金 %.0f%%，值 %.2f g）"),
+				UE_LOG(LogDig, Warning, TEXT("[Drop] 已生成 %s（%.1f kg，%s，值 %.2f g）"),
 					*GetNameSafe(Drop), WeightKg,
-					bIsOre ? TEXT("矿石") : TEXT("废石"), Grade * 100.0f, GoldGrams);
+					bIsOre ? TEXT("矿石") : TEXT("废石"), Drop->GoldGrams);
 			}
 		}
 	}

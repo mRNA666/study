@@ -110,14 +110,10 @@ void AstudyPlayerController::Tick(float DeltaSeconds)
 
 	const AstudyGameState* GS = GetWorld()->GetGameState<AstudyGameState>();
 	const AstudyMultiplayerPlayerState* LocalPS = GetPlayerState<AstudyMultiplayerPlayerState>();
-	if (!GS || !LocalPS)
+	if (!GS || !LocalPS || !GS->bM2MineLoadRequested)
 	{
 		return;
 	}
-
-	// Independently stream the same named Mine1 instance on each peer before reporting readiness.
-	ULevel* MineLevel = StudyMineLevel::EnsureSandstoneLoaded(GetWorld());
-	if (!MineLevel) { return; }
 
 	const int32 Revision = GS->M2MineRevision;
 	if (M2MineSeenRevision != Revision)
@@ -125,12 +121,19 @@ void AstudyPlayerController::Tick(float DeltaSeconds)
 		// 换日清场或新一天首次生成都会改版本；上一天已上报的标志必须作废。
 		M2MineSeenRevision = Revision;
 		bM2MineReadyReported = false;
+		M2MineMeshProgress = 0.f;
 	}
 
-	if (bM2MineReadyReported || GS->M2MineExpectedVolumes <= 0)
+	if (bM2MineReadyReported) { return; }
+	bool bLoadFailed = false;
+	ULevel* MineLevel = StudyMineLevel::EnsureSandstoneLoaded(GetWorld(), bLoadFailed);
+	if (bLoadFailed && bM2MineEntryPending)
 	{
-		return;
+		bM2MineEntryPending = false;
+		ServerRequestMineAction(false);
+		UE_LOG(LogTemp, Error, TEXT("[M2Mine] 本端无法加载矿洞关卡，已取消下矿请求"));
 	}
+	if (!MineLevel || GS->M2MineExpectedVolumes <= 0) { return; }
 
 	bool bFixturesReady = false;
 	for (TActorIterator<AMineGenerator> It(GetWorld()); It; ++It)
@@ -141,8 +144,6 @@ void AstudyPlayerController::Tick(float DeltaSeconds)
 			break;
 		}
 	}
-	if (!bFixturesReady) { return; }
-
 	int32 Total = 0;
 	int32 Ready = 0;
 	for (TActorIterator<ADigVolume> It(GetWorld()); It; ++It)
@@ -155,7 +156,8 @@ void AstudyPlayerController::Tick(float DeltaSeconds)
 		}
 	}
 
-	if (Total != GS->M2MineExpectedVolumes || Ready != GS->M2MineExpectedVolumes)
+	M2MineMeshProgress = FMath::Min(float(Ready) / GS->M2MineExpectedVolumes, .99f);
+	if (!bFixturesReady || Total != GS->M2MineExpectedVolumes || Ready != GS->M2MineExpectedVolumes)
 	{
 		return;
 	}
@@ -166,6 +168,24 @@ void AstudyPlayerController::Tick(float DeltaSeconds)
 		TEXT("[M2Mine] 客户端矿洞网格就绪：%d/%d 块，版本=%d，slot=%d，帧=%llu"),
 		Ready, GS->M2MineExpectedVolumes, Revision, LocalPS->GetSlotIndex(),
 		static_cast<unsigned long long>(GFrameCounter));
+}
+
+bool AstudyPlayerController::IsM2MineEntryLoading() const
+{
+	return bM2MineEntryPending || (M2MineEntryCompletedAt >= 0.0
+		&& FPlatformTime::Seconds() - M2MineEntryCompletedAt < StudyMineLevel::LoadingCompleteDisplaySeconds);
+}
+
+float AstudyPlayerController::GetM2MineEntryProgress(int32 Revision) const
+{
+	if (M2MineEntryCompletedAt >= 0.0) { return 1.f; }
+	return M2MineSeenRevision == Revision ? M2MineMeshProgress : 0.f;
+}
+
+void AstudyPlayerController::ClientSetM2MineEntryPending_Implementation(bool bPending, bool bEnteredMine)
+{
+	bM2MineEntryPending = bPending;
+	M2MineEntryCompletedAt = bEnteredMine ? FPlatformTime::Seconds() : -1.0;
 }
 
 void AstudyPlayerController::SetupInputComponent()
@@ -371,7 +391,7 @@ void AstudyPlayerController::ServerM2MineMeshesReady_Implementation(int32 Revisi
 {
 	const UWorld* World = GetWorld();
 	const AstudyGameState* GS = World ? World->GetGameState<AstudyGameState>() : nullptr;
-	if (!GS || GS->M2MineRevision != Revision)
+	if (!GS || !GS->bM2MineLoadRequested || GS->M2MineRevision != Revision || GS->M2MineExpectedVolumes <= 0)
 	{
 		UE_LOG(LogTemp, Log, TEXT("[M2Mine] 忽略过期的客户端矿洞就绪 ACK：Revision=%d，当前=%d（%s）"),
 			Revision, GS ? GS->M2MineRevision : -1, *GetNameSafe(this));

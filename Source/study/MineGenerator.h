@@ -201,7 +201,6 @@ private:
 	TObjectPtr<UMineTemplate> LoadedTemplate;
 
 	int32 NextBlockIndex = 0;
-	int32 ReadyBlockIndex = 0;
 	uint32 ContinuousPlanVersion = 0;
 	double ContinuousStartedSeconds = 0.0;
 	bool bPlanningContinuous = false, bEntryReady = false;

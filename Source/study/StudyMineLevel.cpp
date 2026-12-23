@@ -7,8 +7,9 @@ bool StudyMineLevel::IsSandstoneWorld(const UWorld* World)
 	return World && World->GetMapName().EndsWith(TEXT("newMine1"), ESearchCase::IgnoreCase);
 }
 
-ULevel* StudyMineLevel::EnsureSandstoneLoaded(UWorld* World)
+ULevel* StudyMineLevel::EnsureSandstoneLoaded(UWorld* World, bool& bLoadFailed)
 {
+	bLoadFailed = false;
 	if (!World) { return nullptr; }
 
 	// Server and all clients must use the exact same instance package name.
@@ -27,8 +28,13 @@ ULevel* StudyMineLevel::EnsureSandstoneLoaded(UWorld* World)
 		bool bSuccess = false;
 		Streaming = ULevelStreamingDynamic::LoadLevelInstance(
 			World, SandstoneMapPackage, SandstoneOrigin(), FRotator::ZeroRotator, bSuccess, InstanceName);
-		if (!bSuccess || !Streaming) { return nullptr; }
+		if (!bSuccess || !Streaming)
+		{
+			bLoadFailed = true;
+			return nullptr;
+		}
 		UE_LOG(LogTemp, Log, TEXT("[M2Mine] Requested streaming level %s"), *Streaming->GetWorldAssetPackageName());
 	}
+	bLoadFailed = Streaming->GetLevelStreamingState() == ELevelStreamingState::FailedToLoad;
 	return Streaming->IsLevelVisible() ? Streaming->GetLoadedLevel() : nullptr;
 }

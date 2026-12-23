@@ -42,10 +42,6 @@ ARouletteTable::ARouletteTable()
 	bHideBody = true;
 
 
-	// 商人默认不 tick；轮盘要转，必须开
-	PrimaryActorTick.bCanEverTick = true;
-	PrimaryActorTick.bStartWithTickEnabled = true;
-
 	USceneComponent* RootComp = GetRootComponent();
 
 	// 隐藏的圆柱身体别再挡路（否则轮盘正中有一堵看不见的墙）
@@ -877,6 +873,7 @@ void ARouletteTable::BeginSpinToNumber(int32 Number, float InDuration, bool bInV
 	bVisualOnlySpin = bInVisualOnly;
 	ActiveSpinDuration = FMath::Max(InDuration, 0.1f);
 	SpinTime = 0.f;
+	SetActorTickEnabled(true);
 }
 
 void ARouletteTable::StartSpin(AstudyCharacter* Character, int32 Color)
@@ -972,6 +969,7 @@ void ARouletteTable::Tick(float DeltaSeconds)
 
 	if (T >= 1.f)
 	{
+		if (MinDay <= 0) { SetActorTickEnabled(false); }
 		if (bVisualOnlySpin)
 		{
 			// M2：服务器已经结算，本地动画结束只收尾，不重复走单机 GI 结算。

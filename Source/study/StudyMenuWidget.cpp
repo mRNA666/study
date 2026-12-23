@@ -315,7 +315,7 @@ void UStudyMenuWidget::BuildLayout()
 		HeadLightSlider = WidgetTree->ConstructWidget<USlider>(USlider::StaticClass());
 		StudyUI::Slider(HeadLightSlider);
 		HeadLightSlider->SetMinValue(0.f);
-		HeadLightSlider->SetMaxValue(3.f);
+		HeadLightSlider->SetMaxValue(1.f);
 		HeadLightSlider->SetStepSize(0.05f);
 		HeadLightSlider->SetValue(1.f);
 		HeadLightSlider->OnValueChanged.AddDynamic(this, &UStudyMenuWidget::OnHeadLightChanged);
@@ -654,7 +654,7 @@ void UStudyMenuWidget::OnHeadLightChanged(float Value)
 {
 	if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>())
 	{
-		GI->HeadLightScale = FMath::Clamp(Value, 0.f, 3.f);
+		GI->HeadLightScale = FMath::Clamp(Value, 0.f, 1.f);
 	}
 	UpdateLabels();
 	ApplySettings();

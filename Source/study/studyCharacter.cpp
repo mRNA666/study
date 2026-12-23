@@ -28,7 +28,6 @@
 #include "Engine/OverlapResult.h"
 #include "Merchant.h"
 #include "StudySounds.h"
-#include "Kismet/GameplayStatics.h"
 #include "LadderActor.h"
 #include "EngineUtils.h"
 #include "UObject/ConstructorHelpers.h"
@@ -43,6 +42,9 @@ DEFINE_LOG_CATEGORY(LogTemplateCharacter);
 
 namespace
 {
+	constexpr float MaxHeadLightLumens = 600.f;
+	constexpr float MineExposureBias = -5.f;
+
 	// Resolve only diggable surfaces analytically. All other blockers still use UE visibility
 	// collision; ladders, fixed walls, merchants and players cannot be dug through.
 	struct FStudyDigHit
@@ -222,11 +224,13 @@ AstudyCharacter::AstudyCharacter()
 	HeadLight = CreateDefaultSubobject<USpotLightComponent>(TEXT("HeadLight"));
 	HeadLight->SetupAttachment(FirstPersonCameraComponent);
 	HeadLight->SetRelativeLocation(FVector(8.f, 0.f, -8.f));
+	HeadLight->SetIntensityUnits(ELightUnits::Lumens);
 	HeadLight->SetIntensity(HeadLightIntensity);
 	HeadLight->SetAttenuationRadius(HeadLightRadiusCm);
 	HeadLight->SetInnerConeAngle(16.f);
 	HeadLight->SetOuterConeAngle(38.f);
 	HeadLight->SetLightColor(FLinearColor(1.f, 0.94f, 0.82f));
+	HeadLight->SetSpecularScale(0.25f);
 	HeadLight->SetCastShadows(true);
 
 	// 没有角色模型（别人 clone 仓库后没有 Content/Characters）时，其他玩家只能看到一个胶囊。
@@ -301,9 +305,12 @@ void AstudyCharacter::BeginPlay()
 	if (HeadLight)
 	{
 		HeadLight->SetRelativeLocation(HeadLightOffset);
-		HeadLight->SetIntensity(HeadLightIntensity);
+		HeadLight->SetIntensityUnits(ELightUnits::Lumens);
+		HeadLight->SetSpecularScale(0.25f);
 		HeadLight->SetAttenuationRadius(HeadLightRadiusCm);
 	}
+	const UstudyGameInstance* GI = IsLocallyControlled() ? GetGameInstance<UstudyGameInstance>() : nullptr;
+	SetHeadLightScale(GI ? GI->HeadLightScale : 1.f);
 	OnRep_HeadLightOn();
 
 	// 记住相机原始相对位置：震屏是从这里偏移的，结束时要还原回来。
@@ -319,6 +326,37 @@ void AstudyCharacter::BeginPlay()
 	StudySounds::Debris();
 
 	// 装备栏的初始状态（镐子显示/隐藏）
+}
+
+void AstudyCharacter::PawnClientRestart()
+{
+	Super::PawnClientRestart();
+	if (const UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>())
+	{
+		SetHeadLightScale(GI->HeadLightScale);
+	}
+}
+
+void AstudyCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
+{
+	Super::CalcCamera(DeltaTime, OutResult);
+	const AstudyMultiplayerPlayerState* PS = GetPlayerState<AstudyMultiplayerPlayerState>();
+	const bool bInMine = PS ? PS->IsInMine() : StudyMineLevel::IsSandstoneWorld(GetWorld());
+	if (!bInMine) { return; }
+
+	// Keep the mine camera from compensating for changes in the player's lamp.
+	FPostProcessSettings& PostProcess = OutResult.PostProcessSettings;
+	PostProcess.bOverride_AutoExposureMethod = true;
+	PostProcess.AutoExposureMethod = AEM_Manual;
+	PostProcess.bOverride_AutoExposureApplyPhysicalCameraExposure = true;
+	PostProcess.AutoExposureApplyPhysicalCameraExposure = false;
+	PostProcess.bOverride_AutoExposureBias = true;
+	PostProcess.AutoExposureBias = MineExposureBias;
+	PostProcess.bOverride_LocalExposureHighlightContrastScale = true;
+	PostProcess.LocalExposureHighlightContrastScale = 1.f;
+	PostProcess.bOverride_LocalExposureShadowContrastScale = true;
+	PostProcess.LocalExposureShadowContrastScale = 1.f;
+	OutResult.PostProcessBlendWeight = 1.f;
 }
 
 void AstudyCharacter::ShowTransition(const FString& Text, float Seconds)
@@ -354,32 +392,12 @@ void AstudyCharacter::Tick(float DeltaSeconds)
 	}
 #endif
 
-	// ---- 脚步：按"走过的距离"触发，而不是按时间 ----
-	// 按时间触发的话，跑起来脚步会变稀、慢走会变密，听起来很假。
-	const UCharacterMovementComponent* Move = GetCharacterMovement();
-	const float Speed2D = Move ? Move->Velocity.Size2D() : 0.f;
-
-	if (Move && Move->IsMovingOnGround() && Speed2D > 40.f)
+	// 准星提示与震屏只用于本地视角；服务器挖掘和拾取有独立的射线校验。
+	if (IsLocallyControlled())
 	{
-		FootstepAccumCm += Speed2D * DeltaSeconds;
-
-		if (FootstepAccumCm >= FootstepDistanceCm)
-		{
-			FootstepAccumCm = 0.f;
-			// 脚步音效暂时关掉（素材不匹配，听起来像打鼓）
-		}
+		UpdateFocus();
+		UpdateCameraShake(DeltaSeconds);
 	}
-	else
-	{
-		// 停下来时归零，避免下次起步就立刻响一声
-		FootstepAccumCm = 0.f;
-	}
-
-	// 每帧更新一次"准星对准了哪块石头"。只做一次直线检测，很便宜。
-	UpdateFocus();
-
-	// 震屏偏移（没有在震的话直接返回）
-	UpdateCameraShake(DeltaSeconds);
 }
 
 void AstudyCharacter::UpdateFocus()
@@ -469,7 +487,6 @@ void AstudyCharacter::TryPickup()
 	}
 
 	const float Added = Best->WeightKg;
-	const float Gold = Best->GoldContent;
 	const float GoldGrams = Best->GoldGrams;
 	const bool bRubble = Best->bIsRubble;
 
@@ -484,8 +501,8 @@ void AstudyCharacter::TryPickup()
 		FMath::FRandRange(0.95f, 1.08f), PickupSoundStartTime);
 
 	UE_LOG(LogTemplateCharacter, Warning,
-		TEXT("[Bag] 捡起 %.1f kg %s（含金 %.0f%%，值 %.2f g）→ %.1f / %.1f kg（%.0f%%）移速 x%.2f"),
-		Added, bRubble ? TEXT("石渣") : TEXT("矿石"), Gold * 100.0f, GoldGrams,
+		TEXT("[Bag] 捡起 %.1f kg %s（黄金 %.2f g）→ %.1f / %.1f kg（%.0f%%）移速 x%.2f"),
+		Added, bRubble ? TEXT("石渣") : TEXT("矿石"), GoldGrams,
 		CarriedWeightKg, MaxCarryKg,
 		(CarriedWeightKg / MaxCarryKg) * 100.0f,
 		GetCharacterMovement()->MaxWalkSpeed / BaseMaxWalkSpeed);
@@ -1010,7 +1027,8 @@ void AstudyCharacter::SetHeadLightScale(float Scale)
 {
 	if (HeadLight)
 	{
-		HeadLight->SetIntensity(HeadLightIntensity * FMath::Clamp(Scale, 0.f, 3.f));
+		const float MaxIntensity = FMath::Clamp(HeadLightIntensity, 0.f, MaxHeadLightLumens);
+		HeadLight->SetIntensity(MaxIntensity * FMath::Square(FMath::Clamp(Scale, 0.f, 1.f)));
 	}
 }
 
@@ -1459,7 +1477,7 @@ void AstudyCharacter::ServerRequestPickup_Implementation(ADropItem* TargetDrop)
 	PS->CarriedWeightKg += AddedWeight;
 	PS->CarriedGoldGrams += AddedGold;
 
-	UE_LOG(LogTemp, Log, TEXT("[M2Dig] Pickup OK：%s slot=%d 捡起 %s +%.1fkg +%.2fg → 背负 %.1f/%.1fkg 含金 %.2fg"),
+	UE_LOG(LogTemp, Log, TEXT("[M2Dig] Pickup OK：%s slot=%d 捡起 %s +%.1fkg +%.2fg → 背负 %.1f/%.1fkg 黄金 %.2fg"),
 		*GetNameSafe(this), PS->GetSlotIndex(), *GetNameSafe(TargetDrop),
 		AddedWeight, AddedGold, PS->CarriedWeightKg, MaxCarryKg, PS->CarriedGoldGrams);
 	TargetDrop->Destroy();

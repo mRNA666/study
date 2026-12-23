@@ -223,7 +223,7 @@ void AMineGenerator::BuildContinuousMine()
 	BlockOverlapCm = 0.f;
 	PendingBlocks.Reset();
 	ContinuousChunks.Reset(); EmptyContinuousChunks.Reset(); PendingContinuousBuilds.Reset();
-	NextBlockIndex = ReadyBlockIndex = 0;
+	NextBlockIndex = 0;
 	bBuildFinished = bEntryReady = bFixturesReady = false; bPlanningContinuous = true;
 	bContinuousServicesReady = false;
 	ClearEntrySupport();
@@ -434,40 +434,27 @@ void AMineGenerator::Tick(float DeltaSeconds)
 	if (bContinuousMine)
 	{
 		if (bPlanningContinuous) { return; }
-		PendingContinuousBuilds.RemoveAll([](const TWeakObjectPtr<ADigVolume>& V) { return !V.IsValid() || V->IsMeshReadyForMineEntry(); });
-		const FVector Origin = GetActorLocation();
-		const auto KeyFor = [Origin, this](const FBlockSpec& Spec)
+		PendingContinuousBuilds.RemoveAllSwap([](const TWeakObjectPtr<ADigVolume>& Pending)
 		{
-			const FVector Grid = (Spec.Location - Origin - FVector(0,0,BlockSizeCm * .5)) / BlockSizeCm;
-			return FIntVector(FMath::RoundToInt(Grid.X), FMath::RoundToInt(Grid.Y), FMath::RoundToInt(Grid.Z));
-		};
+			const ADigVolume* Volume = Pending.Get();
+			return Volume && Volume->IsMeshReadyForMineEntry();
+		}, EAllowShrinking::No);
 		const double Start = FPlatformTime::Seconds();
 		const int32 Budget = DeltaSeconds > .033f ? 3 : 8;
 		for (int32 I = 0; I < Budget && PendingContinuousBuilds.Num() < 24 && NextBlockIndex < PendingBlocks.Num(); ++I)
 		{
-			const FBlockSpec& Spec = PendingBlocks[NextBlockIndex];
-			if (!ContinuousChunks.Contains(KeyFor(Spec)))
-			{
-				if (ADigVolume* Vol = SpawnBlock(Spec, true)) { PendingContinuousBuilds.Add(Vol); }
-				else { break; }
-			}
+			ADigVolume* Volume = SpawnBlock(PendingBlocks[NextBlockIndex], true);
+			if (!Volume) { break; }
+			PendingContinuousBuilds.Add(Volume);
 			++NextBlockIndex;
 			if (FPlatformTime::Seconds() - Start > .0025) { break; }
 		}
-		// Entry is gated on every planned surface chunk's committed mesh and collision.
-		while (ReadyBlockIndex < NextBlockIndex)
-		{
-			const auto* Found = ContinuousChunks.Find(KeyFor(PendingBlocks[ReadyBlockIndex]));
-			if (!Found || !Found->IsValid() || !Found->Get()->IsMeshReadyForMineEntry()) { break; }
-			++ReadyBlockIndex;
-		}
-		if (ReadyBlockIndex >= PendingBlocks.Num())
+		if (NextBlockIndex == PendingBlocks.Num() && PendingContinuousBuilds.IsEmpty())
 		{
 			FinishContinuousEntry();
 			bBuildFinished = true;
 			SetActorTickEnabled(false);
 			UE_LOG(LogTemp, Log, TEXT("[NewMine] Surface ready in %.2fs, %d active chunks"), FPlatformTime::Seconds() - ContinuousStartedSeconds, ContinuousChunks.Num());
-			return;
 		}
 		return;
 	}
@@ -515,11 +502,6 @@ ADigVolume* AMineGenerator::SpawnBlock(const FBlockSpec& Spec, bool bDeferInitia
 	Vol->ProceduralSeed = ProceduralSeed;
 	Vol->ProceduralScale = ProceduralScale;
 	Vol->bDeferInitialMesh = bDeferInitialMesh;
-	if (bContinuousMine)
-	{
-		Vol->RockMultiplier = 2.5f;
-		Vol->DepletedSizeCm = 0.f;
-	}
 
 	// 只让朝空腔的那一面起伏，其余五面平整 —— 这样相邻块能严丝合缝贴住
 	Vol->bDirectionalNoise = true;
@@ -681,7 +663,7 @@ void AMineGenerator::BuildContinuousEntryServices()
 	const FVector Origin = GetActorLocation();
 	const FTransform ElevatorXf(
 		FRotator(0.f, AMineElevator::DefaultYawDegrees, 0.f),
-		Origin + FVector(0.f, 0.f, AMineElevator::DefaultBaseZOffsetCm),
+		Origin + FVector(StudyProceduralMine::EntryElevatorCenter, AMineElevator::DefaultBaseZOffsetCm),
 		FVector(AMineElevator::DefaultMeshScale));
 	if (AMineElevator* Elevator = SpawnMineActorDeferred<AMineElevator>(this, ElevatorXf))
 	{
@@ -839,7 +821,8 @@ float AMineGenerator::GetBuildProgress() const
 	if (bContinuousMine)
 	{
 		if (IsEntryReady()) { return 1.f; }
-		return bPlanningContinuous ? 0.f : FMath::Clamp(float(ReadyBlockIndex) / FMath::Max(1, PendingBlocks.Num()), 0.f, .99f);
+		const int32 CompletedBlocks = NextBlockIndex - PendingContinuousBuilds.Num();
+		return bPlanningContinuous ? 0.f : FMath::Clamp(float(CompletedBlocks) / FMath::Max(1, PendingBlocks.Num()), 0.f, .99f);
 	}
 	if (PendingBlocks.Num() <= 0)
 	{

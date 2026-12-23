@@ -433,6 +433,11 @@ void UStudyHUDWidget::NativeConstruct()
 	// 切关卡不会自动清掉 —— 上次对话/面板开着时切走，就会把 GameAndUI + 锁移动带过去。
 	bLastInputModal = false;
 	bWasDialogOpen = false;
+	LastDisplayedClock.Reset();
+	LastDisplayedLoad.Reset();
+	LastDisplayedGold.Reset();
+	LastDisplayedCash.Reset();
+	SinglePlayerMineCompletedAt = -1.0;
 	bWasLoading = StudyMineLevel::IsSandstoneWorld(GetWorld());
 	SetLoadingState(bWasLoading);
 	SyncInputMode(bWasLoading);
@@ -504,9 +509,14 @@ void UStudyHUDWidget::Refresh()
 	if (GS && ClockText)
 	{
 		const int32 Total = FMath::FloorToInt(GS->GetClockMinutes());
-		ClockText->SetText(FText::FromString(
-			FString::Printf(TEXT("第 %d/%d 天    %02d:%02d"),
-				GS->GetDayIndex(), UstudyGameInstance::TotalDays, Total / 60, Total % 60)));
+		const int32 Day = GS->GetDayIndex();
+		const FIntPoint Clock(Day, Total);
+		if (!LastDisplayedClock.IsSet() || LastDisplayedClock.GetValue() != Clock)
+		{
+			LastDisplayedClock = Clock;
+			ClockText->SetText(FText::FromString(FString::Printf(TEXT("第 %d/%d 天    %02d:%02d"),
+				Day, UstudyGameInstance::TotalDays, Total / 60, Total % 60)));
+		}
 
 		float StopClock = 0.f;
 		if (M2PS)
@@ -562,13 +572,13 @@ void UStudyHUDWidget::Refresh()
 	const float MaxWeight = M2PS ? static_cast<float>(AstudyGameState::MaxCarryWeightKg) : Character->GetMaxCarryKg();
 	const float Ratio = M2PS ? FMath::Clamp(Weight / FMath::Max(MaxWeight, 1.f), 0.f, 1.f) : Character->GetLoadRatio();
 
-	if (WeightText)
+	const FVector Load(Weight, MaxWeight, Ratio);
+	if (!LastDisplayedLoad.IsSet() || LastDisplayedLoad.GetValue() != Load)
 	{
-		WeightText->SetText(FText::FromString(FString::Printf(TEXT("%.1f / %.1f kg"), Weight, MaxWeight)));
-	}
-	if (PctText)
-	{
-		PctText->SetText(FText::FromString(FString::Printf(TEXT("%.0f%%"), Ratio * 100.f)));
+		LastDisplayedLoad = Load;
+		if (WeightText) { WeightText->SetText(FText::FromString(FString::Printf(TEXT("%.1f / %.1f kg"), Weight, MaxWeight))); }
+		if (PctText) { PctText->SetText(FText::FromString(FString::Printf(TEXT("%.0f%%"), Ratio * 100.f))); }
+		if (LoadBar) { LoadBar->SetPercent(FMath::Clamp(Ratio, 0.f, 1.f)); }
 	}
 
 	// 载重颜色：绿 → 黄 → 红
@@ -577,7 +587,6 @@ void UStudyHUDWidget::Refresh()
 
 	if (LoadBar)
 	{
-		LoadBar->SetPercent(FMath::Clamp(Ratio, 0.f, 1.f));
 		LoadBar->SetFillColorAndOpacity(LoadColor);
 	}
 	if (PctText)
@@ -605,13 +614,15 @@ void UStudyHUDWidget::Refresh()
 		StoredGold = GI->GoldGrams;
 	}
 
-	if (GoldText)
+	if (GoldText && (!LastDisplayedGold.IsSet() || LastDisplayedGold.GetValue() != StoredGold))
 	{
+		LastDisplayedGold = StoredGold;
 		GoldText->SetText(FText::FromString(FString::Printf(TEXT("%.1f g"), StoredGold)));
 	}
-	if (CashText)
+	if (CashText && (!LastDisplayedCash.IsSet() || LastDisplayedCash.GetValue() != Cash))
 	{
-		CashText->SetText(FText::FromString(FText::AsNumber(Cash).ToString()));
+		LastDisplayedCash = Cash;
+		CashText->SetText(FText::AsNumber(Cash));
 	}
 
 	// ---- 准星提示（对准的掉落物 / 附近商人） ----
@@ -626,7 +637,7 @@ void UStudyHUDWidget::Refresh()
 		{
 			// 只报档位词，不报重量也不报精确百分比：
 			// 报重量会让"捡不捡"退化成算数，报百分比会毁掉"挖出来才知道"的赌感。
-			Hint = FString::Printf(TEXT("按  E  拾取      %s"), *ADropItem::GoldGradeWord(Drop->GoldContent));
+			Hint = FString::Printf(TEXT("按  E  拾取      %s"), *Drop->GetPickupDescription());
 		}
 		if (AMerchant* M = Character->GetNearbyMerchant())
 		{
@@ -865,10 +876,7 @@ void UStudyHUDWidget::Refresh()
 	}
 
 	// ---- 加载遮罩 ----
-	// 两种来源：
-	//   ① 主角身上的黑屏过渡（睡觉 / 传送回营地，1.5 秒）
-	//   ② 矿洞生成器还没铺完石头
-	// 两种期间都把玩家输入锁掉。
+	// 房间与换日过渡只显示提示，下矿时显示本端生成进度。
 	{
 		bool bLoading = false;
 		bool bShowBar = false;
@@ -877,12 +885,18 @@ void UStudyHUDWidget::Refresh()
 		const AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(GetOwningPlayer());
 		const bool bM2World = GetWorld() && GetWorld()->GetNetMode() != NM_Standalone;
 		const bool bNextDay = bM2World && GS && GS->GetPhase() == EGamePhase::PreparingNextDay;
-		const bool bJoining = (GI && GI->bRoomTravelPending) || (bM2World && (!GS || !M2PS || !StudyPC || !StudyPC->IsLocalMineReady(GS->M2MineRevision)));
+		const bool bJoining = (GI && GI->bRoomTravelPending) || (bM2World && (!GS || !M2PS || !StudyPC));
 		if (bNextDay || bJoining)
 		{
 			if (Character->IsDialogOpen()) { Character->CloseDialog(); }
 			bLoading = true;
-			if (LoadingText) { LoadingText->SetText(FText::FromString(bNextDay ? TEXT("睡觉中…… 正在重置矿洞") : TEXT("正在加入游戏……"))); }
+			if (LoadingText) { LoadingText->SetText(FText::FromString(bNextDay ? TEXT("睡觉中……") : TEXT("正在加入游戏……"))); }
+		}
+		else if (M2PS && StudyPC && GS && StudyPC->IsM2MineEntryLoading())
+		{
+			bLoading = bShowBar = true;
+			if (LoadingText) { LoadingText->SetText(FText::FromString(TEXT("正在开挖矿洞……"))); }
+			if (LoadingBar) { LoadingBar->SetPercent(StudyPC->GetM2MineEntryProgress(GS->M2MineRevision)); }
 		}
 		else if (Character->IsTransitioning())
 		{
@@ -906,8 +920,15 @@ void UStudyHUDWidget::Refresh()
 				}
 			}
 
-			if ((CachedMineGen.IsValid() && !CachedMineGen->IsEntryReady()) ||
-				(bProceduralMineWorld && !CachedMineGen.IsValid()))
+			const bool bMineReady = CachedMineGen.IsValid() && CachedMineGen->IsEntryReady();
+			const double Now = FPlatformTime::Seconds();
+			if (bProceduralMineWorld && bMineReady && SinglePlayerMineCompletedAt < 0.0)
+			{
+				SinglePlayerMineCompletedAt = Now;
+			}
+			const bool bShowingCompletion = bProceduralMineWorld && bMineReady
+				&& Now - SinglePlayerMineCompletedAt < StudyMineLevel::LoadingCompleteDisplaySeconds;
+			if ((bProceduralMineWorld || CachedMineGen.IsValid()) && (!bMineReady || bShowingCompletion))
 			{
 				bLoading = true;
 				bShowBar = true;

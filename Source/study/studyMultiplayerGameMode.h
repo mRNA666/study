@@ -113,13 +113,13 @@ private:
 
 	/**
 	 * 每日共享矿洞（当前只实现一种矿洞，类型由后续版本接入）：
-	 * - 新建房间时提前实例化，等本端矿块和碰撞准备好再进入玩法；
+	 * - 当天第一次有效的下矿请求触发加载；
 	 * - 同一天所有人进的是同一座矿洞，挖洞/掉落共享；
-	 * - 全员睡觉换日时黑屏清除旧矿洞并重新实例化。
+	 * - 全员睡觉换日时清除旧矿洞。
 	 */
-	AMineGenerator* EnsureSharedMineForToday();
+	AMineGenerator* EnsureSharedMineForToday(bool& bLoadFailed);
 	void TickPendingMineEntries();
-	bool AreConnectedPlayersMineReady() const;
+	void CancelPendingMineEntries();
 	void TickMinePreparation();
 	double NextDayMineResetAt = -1.0;
 	bool CompleteMineEntry(APlayerController* Requester);

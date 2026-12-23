@@ -93,6 +93,10 @@ protected:
 	UPROPERTY() TObjectPtr<UProgressBar> LoadBar;
 	UPROPERTY() TObjectPtr<UTextBlock> GoldText;
 	UPROPERTY() TObjectPtr<UTextBlock> CashText;
+	TOptional<FIntPoint> LastDisplayedClock;
+	TOptional<FVector> LastDisplayedLoad;
+	TOptional<float> LastDisplayedGold;
+	TOptional<int32> LastDisplayedCash;
 
 	UPROPERTY() TObjectPtr<UTextBlock> HintText;
 	UPROPERTY() TObjectPtr<UTextBlock> NoticeText;
@@ -139,6 +143,7 @@ protected:
 
 	/** 上一帧是不是在加载（用来检测状态变化） */
 	bool bWasLoading = false;
+	double SinglePlayerMineCompletedAt = -1.0;
 
 	/** 缓存的矿洞生成器（每帧遍历关卡太浪费） */
 	TWeakObjectPtr<class AMineGenerator> CachedMineGen;

@@ -44,7 +44,7 @@ public:
 	UPROPERTY(VisibleAnywhere, Replicated, BlueprintReadOnly, Category = "Drop")
 	float WeightKg = 0.0f;
 
-	/** 含金系数 0~1。继承自所在的 chunk */
+	/** 旧版矿石的含金系数。程序化黄金按体积计算克数。 */
 	UPROPERTY(VisibleAnywhere, Replicated, BlueprintReadOnly, Category = "Drop")
 	float GoldContent = 0.0f;
 
@@ -78,6 +78,7 @@ public:
 	 */
 	UFUNCTION(BlueprintPure, Category = "Drop")
 	static FString GoldGradeWord(float InGoldContent);
+	FString GetPickupDescription() const;
 
 	/**
 	 * 初始化一块掉落的石头。
@@ -85,7 +86,8 @@ public:
 	 * @param InGoldContent   含金系数 0~1
 	 * @param TargetSizeCm    目标尺寸（最长边，厘米）。不管源模型多大都会缩放到这个尺寸
 	 * @param InMaterial      材质（可选）。传 nullptr 就沿用模型自带的材质
-	 * @param InGoldGrams     这块石头值多少黄金（克）。由 ADigVolume 按公式算好传进来
+	 * @param InGoldGrams     旧版矿石由 ADigVolume 计算的黄金克数
+	 * @param InOreVolumeCm3  程序化黄金从岩壁切下的体积，用于生成掉落物并计算克数
 	 */
 	void InitDrop(float InWeightKg, float InGoldContent, float TargetSizeCm,
 		UMaterialInterface* InMaterial = nullptr, float InGoldGrams = 0.0f, bool bDeferLaunch = false,

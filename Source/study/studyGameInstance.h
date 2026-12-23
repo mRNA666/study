@@ -251,7 +251,7 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "UI")
 	float MasterVolume = 0.7f;
 
-	/** 头灯亮度倍数：1 = 默认亮度（HeadLightIntensity） */
+	/** 头灯亮度滑块值（0–1） */
 	UPROPERTY(BlueprintReadOnly, Category = "UI")
 	float HeadLightScale = 1.f;
 

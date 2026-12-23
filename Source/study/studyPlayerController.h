@@ -47,7 +47,11 @@ public:
 	{
 		return Revision > 0 && M2MineReadyRevision == Revision;
 	}
-	bool IsLocalMineReady(int32 Revision) const { return Revision > 0 && M2MineSeenRevision == Revision && bM2MineReadyReported; }
+	bool IsM2MineEntryLoading() const;
+	float GetM2MineEntryProgress(int32 Revision) const;
+
+	UFUNCTION(Client, Reliable)
+	void ClientSetM2MineEntryPending(bool bPending, bool bEnteredMine);
 
 	// ---------------- M2：客户端请求入口（服务器权威） ----------------
 
@@ -303,6 +307,9 @@ protected:
 	int32 M2MineSeenRevision = 0;
 	/** 仅客户端：当前版本是否已经上报过就绪（每个版本只报一次）。 */
 	bool bM2MineReadyReported = false;
+	float M2MineMeshProgress = 0.f;
+	bool bM2MineEntryPending = false;
+	double M2MineEntryCompletedAt = -1.0;
 	/** 服务器副本上记录的、该连接已 ACK 的矿洞版本。 */
 	int32 M2MineReadyRevision = 0;
 };

@@ -257,14 +257,15 @@ void ADropItem::InitDrop(float InWeightKg, float InGoldContent, float TargetSize
 		SetActorHiddenInGame(true);
 	}
 	WeightKg = InWeightKg;
-	GoldContent = InGoldContent;
-	GoldGrams = InGoldGrams;
-	bIsRubble = (GoldGrams <= 0.f && GoldContent < 0.05f);
 	if (GoldMeshComp && InOreVolumeCm3 > 0.f)
 	{
+		constexpr float CubicCentimetersPerGoldGram = 500.f;
 		GoldVisual.Seed = FMath::RandRange(1, MAX_int32 - 1);
 		// Preserve the 1:2 visual volume ratio within practical pickup sizes.
 		GoldVisual.VolumeCm3 = FMath::Clamp(InOreVolumeCm3 * .5f, 125.f, 8000.f);
+		GoldGrams = GoldVisual.VolumeCm3 / CubicCentimetersPerGoldGram;
+		GoldContent = 0.f;
+		bIsRubble = false;
 		VisualScale = FVector::OneVector;
 		SetActorRotation(FRotator(FMath::FRandRange(0.f, 360.f), FMath::FRandRange(0.f, 360.f), FMath::FRandRange(0.f, 360.f)));
 		ApplyDropVisual();
@@ -273,6 +274,9 @@ void ADropItem::InitDrop(float InWeightKg, float InGoldContent, float TargetSize
 		return;
 	}
 
+	GoldContent = InGoldContent;
+	GoldGrams = InGoldGrams;
+	bIsRubble = (GoldGrams <= 0.f && GoldContent < 0.05f);
 	// 废石过一会儿自己消失，免得地上堆满垃圾；含金矿永久保留（要背回去换钱的）
 	if (bIsRubble && RubbleLifeSpan > 0.f)
 	{
@@ -405,4 +409,9 @@ FString ADropItem::GoldGradeWord(float InGoldContent)
 		return TEXT("含金：中");
 	}
 	return TEXT("含金：富");
+}
+
+FString ADropItem::GetPickupDescription() const
+{
+	return GoldMeshComp ? FString::Printf(TEXT("黄金 %.2f g"), GoldGrams) : GoldGradeWord(GoldContent);
 }

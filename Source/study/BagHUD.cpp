@@ -21,15 +21,6 @@
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 
-namespace
-{
-	/** 含金系数 → 档位词。阈值只在 ADropItem::GoldGradeWord 里维护一份，别在这儿再写一套 */
-	FString GoldWord(float GoldContent)
-	{
-		return ADropItem::GoldGradeWord(GoldContent);
-	}
-}
-
 void ABagHUD::BeginPlay()
 {
 	Super::BeginPlay();
@@ -145,7 +136,7 @@ void ABagHUD::TogglePauseMenu()
 	const AstudyGameState* GS = GetWorld() ? GetWorld()->GetGameState<AstudyGameState>() : nullptr;
 	const AstudyPlayerController* PC = Cast<AstudyPlayerController>(PlayerOwner);
 	if ((GI && GI->bRoomTravelPending) || (GetWorld() && GetWorld()->GetNetMode() != NM_Standalone
-		&& (!GS || !PC || GS->GetPhase() == EGamePhase::PreparingNextDay || !PC->IsLocalMineReady(GS->M2MineRevision)))) { return; }
+		&& (!GS || !PC || GS->GetPhase() == EGamePhase::PreparingNextDay || PC->IsM2MineEntryLoading()))) { return; }
 	if (MenuWidget)
 	{
 		MenuWidget->TogglePauseMenu();
@@ -263,7 +254,7 @@ void ABagHUD::DrawHUD()
 	if (Focused)
 	{
 		const FString InfoText = FString::Printf(TEXT("%.1f kg   %s   [E] 拾取"),
-			Focused->WeightKg, *GoldWord(Focused->GoldContent));
+			Focused->WeightKg, *Focused->GetPickupDescription());
 
 		// 画在准星下方一点。用 Canvas 的 StrLen 估算宽度，让文字水平居中
 		float TextW = 0.f, TextH = 0.f;

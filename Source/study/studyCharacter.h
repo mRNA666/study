@@ -165,7 +165,7 @@ protected:
 
 	/** 头灯亮度（流明） */
 	UPROPERTY(EditAnywhere, Category = "HeadLight")
-	float HeadLightIntensity = 20000.f;
+	float HeadLightIntensity = 600.f;
 
 	/** 头灯照多远（cm） */
 	UPROPERTY(EditAnywhere, Category = "HeadLight")
@@ -212,7 +212,7 @@ protected:
 	void StudySettle();
 
 public:
-	/** 设置头灯亮度倍数（1 = 默认）。ESC 菜单里的滑块调这个 */
+	/** 设置头灯亮度（0–1）。ESC 菜单里的滑块调这个 */
 	UFUNCTION(BlueprintCallable, Category = "HeadLight")
 	void SetHeadLightScale(float Scale);
 
@@ -296,10 +296,6 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Bag")
 	float PickupInterval = 0.12f;
 
-	/** 走多远响一次脚步（cm）。走 600cm/s、140cm 一步 → 约每秒 4 步 */
-	UPROPERTY(EditAnywhere, Category = "Feel")
-	float FootstepDistanceCm = 140.f;
-
 private:
 
 	/** 准星当前对准的掉落物 */
@@ -316,9 +312,6 @@ private:
 	/** 黑屏过渡：显示的文字和剩余时间 */
 	FString TransitionText;
 	float TransitionTimeLeft = 0.f;
-
-	/** 脚步：累计走过的距离（到 FootstepDistanceCm 就响一次） */
-	float FootstepAccumCm = 0.f;
 
 	/** 按住 E 时的循环计时器 */
 	FTimerHandle PickupRepeatHandle;
@@ -541,6 +534,8 @@ protected:
 
 	/** 初始化：套头灯参数、记住相机的原始相对位置 */
 	virtual void BeginPlay() override;
+	virtual void PawnClientRestart() override;
+	virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
 
 	/** 每帧更新准星焦点 */
 	virtual void Tick(float DeltaSeconds) override;
