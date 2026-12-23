@@ -146,7 +146,7 @@ public:
 	/** 所有块都生成完了吗（HUD 的加载遮罩用它判断什么时候收起来） */
 	UFUNCTION(BlueprintPure, Category = "Mine")
 	bool IsBuildFinished() const { return bBuildFinished; }
-	bool IsEntryReady() const { return bContinuousMine ? bEntryReady : bBuildFinished; }
+	bool IsEntryReady() const { return bContinuousMine ? bEntryReady && bBuildFinished : bBuildFinished; }
 
 	/** 本矿洞按参数一共会生成多少块矿体（M2 生成前把它复制给客户端用于就绪校验）。 */
 	int32 GetTotalBlocks() const { return PendingBlocks.Num(); }
@@ -201,14 +201,12 @@ private:
 	TObjectPtr<UMineTemplate> LoadedTemplate;
 
 	int32 NextBlockIndex = 0;
-	int32 ReadyBlockIndex = 0, EntryBlockCount = 0, ReadyRing = -1;
+	int32 ReadyBlockIndex = 0;
 	uint32 ContinuousPlanVersion = 0;
 	double ContinuousStartedSeconds = 0.0;
 	bool bPlanningContinuous = false, bEntryReady = false;
 	UPROPERTY(Transient) TObjectPtr<UBoxComponent> EntrySupport;
-	UPROPERTY(Transient) TArray<TObjectPtr<UBoxComponent>> StreamingBarriers;
-	void UpdateStreamingBarriers(int32 Ring);
-	void ClearStreamingBarriers();
+	void ClearEntrySupport();
 
 	/** 全部块生成完毕（含"本来就没块"的情况） */
 	bool bBuildFinished = false;

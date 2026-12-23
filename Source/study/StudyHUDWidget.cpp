@@ -430,9 +430,9 @@ void UStudyHUDWidget::NativeConstruct()
 	// 切关卡不会自动清掉 —— 上次对话/面板开着时切走，就会把 GameAndUI + 锁移动带过去。
 	bLastInputModal = false;
 	bWasDialogOpen = false;
-	bWasLoading = false;
-	SetLoadingState(false);		// 万一是从"加载中被切走"的场景回来，先把遮罩收掉
-	SyncInputMode(false);		// 输入锁按当前状态重算一遍（绝对量，不会累积）
+	bWasLoading = GetWorld() && GetWorld()->GetMapName().Contains(TEXT("newMine1"), ESearchCase::IgnoreCase);
+	SetLoadingState(bWasLoading);
+	SyncInputMode(bWasLoading);
 }
 
 void UStudyHUDWidget::NativeDestruct()
@@ -453,9 +453,18 @@ void UStudyHUDWidget::Refresh()
 {
 	AstudyCharacter* Character = GetStudyCharacter();
 	AstudyGameState* GS = GetStudyState();
+	const bool bProceduralMineWorld = GetWorld() && GetWorld()->GetMapName().Contains(TEXT("newMine1"), ESearchCase::IgnoreCase);
 	if (!Character)
 	{
-		if (GetWorld() && GetWorld()->GetNetMode() != NM_Standalone)
+		if (bProceduralMineWorld && GetWorld()->GetNetMode() == NM_Standalone)
+		{
+			if (LoadingText) { LoadingText->SetText(FText::FromString(TEXT("正在开挖矿洞……"))); }
+			if (LoadingBar) { LoadingBar->SetPercent(0.f); LoadingBar->SetVisibility(ESlateVisibility::Visible); }
+			SetLoadingState(true);
+			bWasLoading = true;
+			SyncInputMode(true);
+		}
+		else if (GetWorld() && GetWorld()->GetNetMode() != NM_Standalone)
 		{
 			if (LoadingText) { LoadingText->SetText(FText::FromString(TEXT("正在加入游戏……"))); }
 			if (LoadingBar) { LoadingBar->SetVisibility(ESlateVisibility::Collapsed); }
@@ -884,7 +893,8 @@ void UStudyHUDWidget::Refresh()
 				}
 			}
 
-			if (CachedMineGen.IsValid() && !CachedMineGen->IsEntryReady())
+			if ((CachedMineGen.IsValid() && !CachedMineGen->IsEntryReady()) ||
+				(bProceduralMineWorld && !CachedMineGen.IsValid()))
 			{
 				bLoading = true;
 				bShowBar = true;
@@ -895,7 +905,7 @@ void UStudyHUDWidget::Refresh()
 				}
 				if (LoadingBar)
 				{
-					LoadingBar->SetPercent(CachedMineGen->GetBuildProgress());
+					LoadingBar->SetPercent(CachedMineGen.IsValid() ? CachedMineGen->GetBuildProgress() : 0.f);
 				}
 			}
 		}

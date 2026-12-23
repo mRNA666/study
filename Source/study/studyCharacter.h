@@ -519,6 +519,8 @@ public:
 	/** 客户端 -> 服务器：沿自己的视角方向尝试挖矿。服务器会重新射线并用服务器命中点 CarveAt。 */
 	UFUNCTION(Server, Reliable)
 	void ServerRequestDig(FVector_NetQuantize ImpactPoint);
+	UFUNCTION(Client, Unreliable)
+	void ClientPlayMineDigFeedback();
 
 	/** 客户端 -> 服务器：尝试捡起指定的掉落物。服务器校验位置/遮挡/容量后再改自己的 PlayerState。 */
 	UFUNCTION(Server, Reliable)

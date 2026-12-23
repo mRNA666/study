@@ -8,9 +8,9 @@ namespace StudyProceduralMine
 	inline constexpr float SampleSpacing = 12.5f;
 	inline constexpr double RockThickness = 350.0;
 	inline constexpr double TargetVoidVolumeCm3 = 5000.0 * 1000000.0;
-	// Keep the same candidate lattice and accept 70% of the previous candidates.
+	// Increase the previous deposit density by 40%, preserving profile sizes.
 	inline constexpr double GoldPocketSpacing = 180.0;
-	inline constexpr float GoldPocketChance = .65f * .70f;
+	inline constexpr float GoldPocketChance = .65f * .70f * 1.40f;
 	struct FGoldPocketProfile
 	{
 		int32 Weight, MinSurface, MaxSurface;
@@ -49,14 +49,30 @@ namespace StudyProceduralMine
 		double Width, Height, OreWidth, OreDepth;
 		int32 Seed;
 		bool bBuried = false;
+		FVector PocketAnchor = FVector::ZeroVector;
+		FVector Bitangent = FVector::ZeroVector;
 
-		bool Contains(const FVector& P) const
+		double FrontDepth() const
+		{
+			return bBuried ? OreDepth : FMath::Max(OreDepth, FVector::DotProduct(Anchor - Center, Normal) + Height);
+		}
+		double BoundRadius() const
+		{
+			return FMath::Sqrt(FMath::Square(OreWidth * 1.25) + FMath::Square(FMath::Max(OreDepth, FrontDepth())));
+		}
+		// Fixed beveled hexagonal mineral body. Its planes never follow the
+		// excavated surface; the only subsequent modification is a cut.
+		double Distance(const FVector& P) const
 		{
 			const FVector D = P - Center;
 			const double Along = FVector::DotProduct(D, Normal);
-			const double AcrossSq = FMath::Max(0.0, D.SizeSquared() - Along * Along);
-			return AcrossSq / FMath::Square(OreWidth) + FMath::Square(Along / OreDepth) < 1.0;
+			const double X = FVector::DotProduct(D, Tangent) / OreWidth;
+			const double Y = FVector::DotProduct(D, Bitangent) / OreWidth;
+			const double Z = FMath::Abs(Along) / (Along >= 0.0 ? FrontDepth() : OreDepth);
+			const double R = FMath::Max3(FMath::Abs(X), FMath::Abs(.5 * X + .8660254 * Y), FMath::Abs(-.5 * X + .8660254 * Y));
+			return (FMath::Max3(R, Z, .82 * R + .58 * Z) - 1.0) * FMath::Min(OreWidth, OreDepth);
 		}
+		bool Contains(const FVector& P) const { return Distance(P) < 0.0; }
 	};
 	inline double SmoothMax(double A, double B, double K)
 	{
@@ -266,10 +282,16 @@ namespace StudyProceduralMine
 				const int32 Count = Random.RandRange(Profile.MinSurface, Profile.MaxSurface);
 				const double Rotation = Random.FRandRange(0.f, 2.f * PI);
 				const double RootDepth = Random.FRandRange(Profile.MinRootDepth, Profile.MaxRootDepth);
-				const auto Add = [&](const FGoldNugget& Nugget)
+				const auto Add = [&](FGoldNugget Nugget)
 				{
-					const double Reach = FMath::Max(Nugget.OreWidth, Nugget.OreDepth) + 15.0;
-					if (Bounds.ExpandBy(Reach).IsInsideOrOn(Nugget.Center)) { Out.Add(Nugget); }
+					Nugget.PocketAnchor = Pocket;
+					FRandomStream Shape(Nugget.Seed);
+					const double A = Shape.FRandRange(0.f, 2.f * PI);
+					const FVector Across = FVector::CrossProduct(Nugget.Normal, Nugget.Tangent);
+					Nugget.Tangent = Nugget.Tangent * FMath::Cos(A) + Across * FMath::Sin(A);
+					Nugget.Bitangent = FVector::CrossProduct(Nugget.Normal, Nugget.Tangent);
+					if (Bounds.ExpandBy(Nugget.BoundRadius()).IsInsideOrOn(Nugget.Center) ||
+						Bounds.IsInsideOrOn(Pocket)) { Out.Add(Nugget); }
 				};
 				FVector Mouth = Pocket, MouthNormal = N;
 				bool bHasMouth = false;

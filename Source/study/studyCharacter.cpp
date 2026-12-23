@@ -59,7 +59,8 @@ namespace
 		if (World->GetMapName().Contains(TEXT("newMine1"), ESearchCase::IgnoreCase))
 		{
 			FBox TraceBounds(ForceInit); TraceBounds += Start; TraceBounds += End;
-			ADigVolume::QueryContinuousChunks(World, TraceBounds, Result.Volumes);
+			// Crystal geometry can protrude outside its anchor's chunk.
+			ADigVolume::QueryContinuousChunks(World, TraceBounds.ExpandBy(160.0), Result.Volumes);
 			for (ADigVolume* Volume : Result.Volumes) { Params.AddIgnoredActor(Volume); }
 		}
 		else for (TActorIterator<ADigVolume> It(World); It; ++It)
@@ -85,7 +86,21 @@ namespace
 				Result.Primary = Volume;
 			}
 		}
-		if (Result.Primary) { Result.Point = Start + Direction * Nearest; Result.AirPoint = Start; }
+		if (Result.Primary) { Result.Point = Start + Direction * Nearest; }
+		// Compare the actual visible crystal surface with the nearest rock or
+		// ordinary blocker, then excavate its exposed root instead of empty air.
+		for (ADigVolume* Volume : Result.Volumes)
+		{
+			double Distance = 0.0;
+			FVector Root;
+			if (Volume->TraceGoldSurface(Start, TraceEnd, Distance, Root) && Distance < Nearest)
+			{
+				Nearest = Distance;
+				Result.Primary = Volume;
+				Result.Point = Root;
+			}
+		}
+		if (Result.Primary) { Result.AirPoint = Start; }
 		return Result;
 	}
 
@@ -112,7 +127,7 @@ namespace
 					break;
 				}
 			}
-			const FVector Reach(Radius + 70.f);
+			const FVector Reach(Radius + 160.f);
 			ADigVolume::QueryContinuousChunks(World, FBox(Hit.Point - Reach, Hit.Point + Reach), Neighbors);
 			// Snapshot the visible ore across every relevant chunk before the
 			// first carve. Gold uncovered by this swing can only yield on a later swing.
@@ -139,7 +154,8 @@ namespace
 		Carve(Hit.Primary);
 		for (ADigVolume* Volume : Neighbors)
 		{
-			if (Volume != Hit.Primary && Volume->MayOverlapDigSphere(Hit.Point, Radius))
+			if (Volume != Hit.Primary && (Volume->MayOverlapDigSphere(Hit.Point, Radius) ||
+				(Hit.Primary->bContinuousMine && Volume->MayOverlapGoldBrush(Hit.Point, Radius))))
 			{
 				Carve(Volume);
 			}
@@ -1275,6 +1291,14 @@ void AstudyCharacter::RequestDigAtAimPoint(const FVector& AimPoint)
 	ServerRequestDig(AimPoint);
 }
 
+void AstudyCharacter::ClientPlayMineDigFeedback_Implementation()
+{
+	if (!IsLocallyControlled()) { return; }
+	UGameplayStatics::SpawnSound2D(this, StudySounds::Dig(),
+		0.85f, FMath::FRandRange(0.88f, 1.12f), DigSoundStartTime);
+	TriggerDigShake();
+}
+
 void AstudyCharacter::RequestPickupDrop(ADropItem* TargetDrop)
 {
 	ServerRequestPickup(TargetDrop);
@@ -1326,6 +1350,10 @@ void AstudyCharacter::ServerRequestDig_Implementation(FVector_NetQuantize Impact
 	const FVector ServerImpact = Hit.Point;
 	int32 CarvedVolumes = 0;
 	const float TotalRemovedCm3 = CarveStudyDigHit(Hit, DigRadiusCm, CarvedVolumes);
+	if (Primary->bContinuousMine && TotalRemovedCm3 > 0.f)
+	{
+		ClientPlayMineDigFeedback();
+	}
 
 	UE_LOG(LogTemp, Log,
 		TEXT("[M2Dig] ServerDig OK：%s slot=%d 命中=%s impact=%s removed=%.0fcm3 挖到%d块 掉落=%d"),

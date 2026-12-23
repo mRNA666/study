@@ -239,89 +239,99 @@ double FDigFieldView::EvalSDF(const FVector3d& P) const
 	return Result;
 }
 
-// The mesh and the server-side harvest use exactly the same pre-dig exposure.
-static void CollectExposedMineGold(const FDigFieldView& Field, TArray<FExposedMineGold>& Out)
+// Fixed mineral SDF minus only the authoritative swings that hit this body.
+static double RemainingGoldDistance(const FDigFieldView& Field, const StudyProceduralMine::FGoldNugget& Body, const FVector& P)
 {
-	Out.Reset();
-	if (!Field.bContinuousMine) { return; }
-	const double H = Field.SizeCm * .5;
-	TArray<StudyProceduralMine::FGoldNugget> Nuggets;
-	Field.Layout->CollectGoldNuggets(FBox(Field.MinePoint(FVector(-H)), Field.MinePoint(FVector(H))), Nuggets);
-	for (const auto& Nugget : Nuggets)
+	double D = Body.Distance(Field.MinePoint(P));
+	for (const FDigHole& Hole : Field.DigHoles)
 	{
-		const FVector Anchor = Field.CachedToWorld.InverseTransformPosition(Nugget.Anchor + Field.GeneratorOrigin);
-		if (Anchor.X < -H || Anchor.X >= H || Anchor.Y < -H || Anchor.Y >= H || Anchor.Z < -H || Anchor.Z >= H) { continue; }
-		const FVector Center = Field.CachedToWorld.InverseTransformPosition(Nugget.Center + Field.GeneratorOrigin);
-		const FVector N = Field.CachedToWorld.InverseTransformVectorNoScale(Nugget.Normal).GetSafeNormal();
-		const FVector T = Field.CachedToWorld.InverseTransformVectorNoScale(Nugget.Tangent).GetSafeNormal();
-		const FVector B = FVector::CrossProduct(N, T);
-		const double Reach = FMath::Max(Nugget.OreWidth, Nugget.OreDepth);
-		if (Nugget.bBuried)
-		{
-			// A buried lobe is not a visible deposit until an excavation reaches it.
-			bool bNearCut = false;
-			for (const FDigHole& Hole : Field.DigHoles)
-			{
-				if (FVector::DistSquared(Center, Hole.Center) <= FMath::Square(Reach + Hole.RadiusCm + 3.0))
-				{ bNearCut = true; break; }
-			}
-			if (!bNearCut) { continue; }
-		}
-		FVector Surface, SurfaceNormal;
-		bool bExposed = false;
-		const auto FindOnRay = [&](const FVector& Base, const FVector& Direction, double Extent)
-		{
-			double Previous = Field.EvalSDF(Base + Direction * Extent);
-			for (double Offset = Extent - 2.0; Offset >= -Extent; Offset -= 2.0)
-			{
-				const FVector P = Base + Direction * Offset;
-				const double D = Field.EvalSDF(P);
-				if (Previous > 0.0 && D <= 0.0)
-				{
-					const FVector Hit = P + Direction * (2.0 * (1.0 - FMath::Clamp(Previous / (Previous - D), 0.0, 1.0)));
-					if (Nugget.Contains(Field.MinePoint(Hit)) && Nugget.Contains(Field.MinePoint(P)))
-					{
-						Surface = Hit;
-						// Excavated side walls can face in a different direction from the original rock.
-						SurfaceNormal = FVector(Field.EvalSDF(Hit + FVector(1,0,0)) - Field.EvalSDF(Hit - FVector(1,0,0)),
-							Field.EvalSDF(Hit + FVector(0,1,0)) - Field.EvalSDF(Hit - FVector(0,1,0)),
-							Field.EvalSDF(Hit + FVector(0,0,1)) - Field.EvalSDF(Hit - FVector(0,0,1))).GetSafeNormal();
-						if (SurfaceNormal.IsNearlyZero()) { SurfaceNormal = Direction; }
-						return true;
-					}
-				}
-				// Do not stop at an unrelated rock surface ahead of a buried reserve.
-				Previous = D;
-			}
-			return false;
-		};
-		for (const FVector& Side : {FVector::ZeroVector, T, -T, B, -B})
-		{
-			if (FindOnRay(Center + Side * Nugget.OreWidth * .40, N, Nugget.OreDepth + 10.0))
-			{ bExposed = true; break; }
-		}
-		if (!bExposed && !Field.DigHoles.IsEmpty())
-		{
-			for (const FVector& Direction : {-N, T, -T, B, -B})
-			{
-				if (FindOnRay(Center, Direction, Reach + 10.0)) { bExposed = true; break; }
-			}
-		}
-		if (!bExposed) { continue; }
-		const double DepthFraction = FVector::DotProduct(Surface - Center, N) / Nugget.OreDepth;
-		const double SectionScale = FMath::Clamp(FMath::Sqrt(FMath::Max(0.0, 1.0 - DepthFraction * DepthFraction)), .50, 1.0);
-		const double Width = Nugget.Width * SectionScale;
-		const double Height = Nugget.Height * SectionScale;
-		bool bOverlapsVisual = false;
-		for (const auto& Placed : Out)
-		{
-			if (FVector::DistSquared(Surface, Placed.Surface) < FMath::Square(FMath::Min(Width, Placed.Width) * .65))
-			{ bOverlapsVisual = true; break; }
-		}
-		if (bOverlapsVisual) { continue; }
-		const FVector Tangent = FVector::CrossProduct(FMath::Abs(SurfaceNormal.Z) < .9 ? FVector::UpVector : FVector::RightVector, SurfaceNormal).GetSafeNormal();
-		Out.Add({Nugget, Surface, SurfaceNormal, Tangent, Width, Height});
+		if (Hole.GoldSeeds.Contains(Body.Seed)) { D = FMath::Max(D, Hole.RadiusCm - FVector::Distance(P, Hole.Center)); }
 	}
+	return D;
+}
+
+static void BuildFixedGoldMesh(const FDigFieldView& Field, UE::Geometry::FDynamicMesh3& Gold,
+	TArray<StudyProceduralMine::FGoldNugget>& Bodies, TArray<FExposedMineGold>& Exposed)
+{
+	using namespace UE::Geometry;
+	const double H = Field.SizeCm * .5;
+	Field.Layout->CollectGoldNuggets(FBox(Field.MinePoint(FVector(-H)), Field.MinePoint(FVector(H))), Bodies);
+	// One owner for the whole deposit, including all deeply buried branches.
+	Bodies.RemoveAll([&](const auto& Body)
+	{
+		const FVector A = Field.CachedToWorld.InverseTransformPosition(Body.PocketAnchor + Field.GeneratorOrigin);
+		return A.X < -H || A.X >= H || A.Y < -H || A.Y >= H || A.Z < -H || A.Z >= H;
+	});
+	TMap<FVector, TArray<int32>> Pockets;
+	for (int32 I = 0; I < Bodies.Num(); ++I)
+	{
+		Pockets.FindOrAdd(Bodies[I].PocketAnchor).Add(I);
+		Exposed.Add({Bodies[I], {}});
+	}
+	constexpr double Step = 3.125;
+	for (const auto& Pocket : Pockets)
+	{
+		FBox Bounds(ForceInit);
+		for (int32 I : Pocket.Value)
+		{
+			const auto& Body = Bodies[I];
+			const FVector C = Field.CachedToWorld.InverseTransformPosition(Body.Center + Field.GeneratorOrigin);
+			const FVector R(Body.BoundRadius() + Step);
+			Bounds += C - R; Bounds += C + R;
+		}
+		// Absolute lattice origin and bounds remain invariant between digs.
+		const auto Floor = [](double V) { return FMath::FloorToDouble(V / Step) * Step; };
+		const auto Ceil = [](double V) { return FMath::CeilToDouble(V / Step) * Step; };
+		Bounds.Min = FVector(Floor(Bounds.Min.X), Floor(Bounds.Min.Y), Floor(Bounds.Min.Z));
+		Bounds.Max = FVector(Ceil(Bounds.Max.X), Ceil(Bounds.Max.Y), Ceil(Bounds.Max.Z));
+		FMarchingCubes MC;
+		MC.Reset(); MC.CubeSize = Step; MC.IsoValue = 0.0; MC.bParallelCompute = false; MC.bEnableValueCaching = true;
+		MC.Bounds = FAxisAlignedBox3d(Bounds.Min, Bounds.Max);
+		// Cache cut lists once per lobe rather than scanning the whole history per voxel.
+		TArray<TArray<const FDigHole*>> Cuts;
+		Cuts.SetNum(Pocket.Value.Num());
+		for (int32 K = 0; K < Pocket.Value.Num(); ++K)
+			for (const FDigHole& Hole : Field.DigHoles)
+				if (Hole.GoldSeeds.Contains(Bodies[Pocket.Value[K]].Seed)) { Cuts[K].Add(&Hole); }
+		const auto LobeDistance = [&](int32 K, const FVector& P, const FVector& MinePoint)
+		{
+			double D = Bodies[Pocket.Value[K]].Distance(MinePoint);
+			for (const auto* Hole : Cuts[K]) { D = FMath::Max(D, Hole->RadiusCm - FVector::Distance(P, Hole->Center)); }
+			return D;
+		};
+		MC.Implicit = [&](const FVector3d& P)
+		{
+			const FVector MinePoint = Field.MinePoint(P);
+			double D = TNumericLimits<double>::Max();
+			for (int32 K = 0; K < Pocket.Value.Num(); ++K) { D = FMath::Min(D, LobeDistance(K, P, MinePoint)); }
+			return -D;
+		};
+		MC.Generate();
+		FDynamicMesh3 Part;
+		if (!Part.Copy(&MC) || Part.TriangleCount() == 0) { continue; }
+		TArray<int32> VertexMap; VertexMap.Init(INDEX_NONE, Part.MaxVertexID());
+		for (int32 Tid : Part.TriangleIndicesItr())
+		{
+			const FIndex3i Tri = Part.GetTriangle(Tid);
+			const FVector P = (Part.GetVertex(Tri.A) + Part.GetVertex(Tri.B) + Part.GetVertex(Tri.C)) / 3.0;
+			const double RockD = Field.EvalSDF(P + Part.GetTriNormal(Tid) * 1.0);
+			// Keep a conservative hidden border for coarse rock meshing, but
+			// don't send entirely buried geometry to the renderer or ray query.
+			if (RockD < -Field.SampleStepCm) { continue; }
+			for (int32 Corner = 0; Corner < 3; ++Corner)
+			{
+				const int32 Vid = Tri[Corner];
+				if (VertexMap[Vid] == INDEX_NONE) { VertexMap[Vid] = Gold.AppendVertex(Part.GetVertex(Vid)); }
+			}
+			Gold.AppendTriangle(VertexMap[Tri.A], VertexMap[Tri.B], VertexMap[Tri.C]);
+			// Only currently exposed faces qualify for the next swing's reward.
+			if (RockD < -1.5) { continue; }
+			const FVector MinePoint = Field.MinePoint(P);
+			for (int32 K = 0; K < Pocket.Value.Num(); ++K)
+				if (LobeDistance(K, P, MinePoint) <= Step * .5) { Exposed[Pocket.Value[K]].SurfaceSamples.Add(P); }
+		}
+	}
+	Exposed.RemoveAll([](const FExposedMineGold& E) { return E.SurfaceSamples.IsEmpty(); });
 }
 
 struct FStudyDigMeshResult
@@ -329,6 +339,7 @@ struct FStudyDigMeshResult
 	UE::Geometry::FDynamicMesh3 Mesh;
 	UE::Geometry::FDynamicMesh3 GoldMesh;
 	TArray<FExposedMineGold> ExposedGold;
+	TArray<StudyProceduralMine::FGoldNugget> GoldBodies;
 	FBox Bounds = FBox(ForceInit);
 	FVector KeptCenter = FVector::ZeroVector;
 	bool bHasKeptCenter = false;
@@ -398,7 +409,7 @@ static FStudyDigMeshResult BuildDigMesh(const FDigFieldView& Field, float Deplet
 		// ⚠️ 这里绝对不能只 return：一旦 return，网格组件会保留上一次的网格，
 		//    表现就是"挖到最后还剩一小块，而且它在别的地方"。必须显式清空。
 		Mesh.Clear();
-		return Result;
+		if (!Field.bContinuousMine) { return Result; }
 	}
 
 	// ---- 选"主体"，删掉被挖断后浮在空中的碎块 ----
@@ -501,46 +512,11 @@ static FStudyDigMeshResult BuildDigMesh(const FDigFieldView& Field, float Deplet
 
 
 
-	// Surface pockets have at most three initial blunt shapes. Buried lobes
-	// reveal additional shapes only where the excavated field exposes real ore.
+	// Build the union of fixed mineral bodies; do not reposition or recreate crystals on the rock surface.
 	if (Field.bContinuousMine)
 	{
-		CollectExposedMineGold(Field, Result.ExposedGold);
 		FDynamicMesh3& Gold = Result.GoldMesh;
-		for (const auto& Exposed : Result.ExposedGold)
-		{
-			const FVector& Surface = Exposed.Surface;
-			const FVector& N = Exposed.Normal;
-			const FVector& Tangent = Exposed.Tangent;
-			const FVector Bitangent = FVector::CrossProduct(N, Tangent);
-			const double Width = Exposed.Width, Height = Exposed.Height;
-			FRandomStream Random(Exposed.Nugget.Seed);
-			const double Rotation = Random.FRandRange(0.f, 2.f * PI);
-			const FVector Lean = (Tangent * Random.FRandRange(-.22f,.22f) + Bitangent * Random.FRandRange(-.22f,.22f)) * Width;
-			constexpr int32 Sides = 6;
-			int32 Bottom[Sides], Shoulder[Sides], Top[Sides];
-			for (int32 I = 0; I < Sides; ++I)
-			{
-				const double Angle = I * 2.0 * PI / Sides + Rotation + Random.FRandRange(-.08f,.08f);
-				const FVector Radial = (Tangent * FMath::Cos(Angle) + Bitangent * FMath::Sin(Angle)) * Width * Random.FRandRange(.86f,1.12f);
-				Bottom[I] = Gold.AppendVertex(Surface + Radial * .80 - N * 4.0);
-				Shoulder[I] = Gold.AppendVertex(Surface + Radial + N * Height * Random.FRandRange(.20f,.45f));
-				Top[I] = Gold.AppendVertex(Surface + Radial * Random.FRandRange(.65f,.82f) + Lean + N * Height * Random.FRandRange(.85f,1.08f));
-			}
-			for (int32 I = 0; I < Sides; ++I)
-			{
-				const int32 J = (I + 1) % Sides;
-				Gold.AppendTriangle(Bottom[I], Bottom[J], Shoulder[J]);
-				Gold.AppendTriangle(Bottom[I], Shoulder[J], Shoulder[I]);
-				Gold.AppendTriangle(Shoulder[I], Shoulder[J], Top[J]);
-				Gold.AppendTriangle(Shoulder[I], Top[J], Top[I]);
-			}
-			// Broad faceted cap, not a single pointed tip.
-			for (int32 I = 1; I < Sides - 1; ++I)
-			{
-				Gold.AppendTriangle(Top[0], Top[I], Top[I+1]);
-			}
-		}
+		BuildFixedGoldMesh(Field, Gold, Result.GoldBodies, Result.ExposedGold);
 		if (Gold.TriangleCount() > 0)
 		{
 			Gold.EnableAttributes();
@@ -563,6 +539,7 @@ static FStudyDigMeshResult BuildDigMesh(const FDigFieldView& Field, float Deplet
 			}
 		}
 	}
+	if (Mesh.TriangleCount() == 0) { return Result; }
 	FMeshNormals::QuickComputeVertexNormals(Mesh);
 	if (Field.bContinuousMine)
 	{
@@ -999,6 +976,7 @@ void ADigVolume::ApplyMeshResult(FStudyDigMeshResult&& Result, uint64 Version, b
 	if (bContinuousMine)
 	{
 		DisplayedGold = MoveTemp(Result.ExposedGold);
+		OwnedGoldBodies = MoveTemp(Result.GoldBodies);
 		if (Result.GoldMesh.TriangleCount() > 0)
 		{
 			if (!GoldMeshComp)
@@ -1311,32 +1289,71 @@ bool ADigVolume::TraceDigSurface(const FVector& Start, const FVector& End, doubl
 	return false;
 }
 
+bool ADigVolume::MayOverlapGoldBrush(const FVector& WorldCenter, float RadiusCm) const
+{
+	if (!bContinuousMine || bEndingPlay) { return false; }
+	const FVector MinePoint = WorldCenter - GeneratorOrigin;
+	for (const auto& Body : OwnedGoldBodies)
+		if (FVector::DistSquared(MinePoint, Body.Center) <= FMath::Square(Body.BoundRadius() + RadiusCm + 3.0)) { return true; }
+	return false;
+}
+
+bool ADigVolume::TraceGoldSurface(const FVector& Start, const FVector& End,
+	double& OutDistance, FVector& OutDigPoint) const
+{
+	using namespace UE::Geometry;
+	if (!bContinuousMine || bDepleted || bEndingPlay || !GoldMeshComp || DisplayedGold.IsEmpty()) { return false; }
+	const FTransform Xf = GetActorTransform();
+	const FVector A = Xf.InverseTransformPosition(Start), B = Xf.InverseTransformPosition(End);
+	const FVector Delta = B - A;
+	const double Length = Delta.Size(), WorldLength = FVector::Distance(Start, End);
+	if (Length <= UE_SMALL_NUMBER || WorldLength <= UE_SMALL_NUMBER) { return false; }
+	const FRay3d Ray(A, Delta / Length);
+	const FDigFieldView Field = MakeFieldView(*this);
+	double Nearest = Length;
+	bool bHit = false;
+	GoldMeshComp->GetDynamicMesh()->ProcessMesh([&](const FDynamicMesh3& Mesh)
+	{
+		for (int32 Tid : Mesh.TriangleIndicesItr())
+		{
+			const FIndex3i Tri = Mesh.GetTriangle(Tid);
+			FIntrRay3Triangle3d Query(Ray, FTriangle3d(Mesh.GetVertex(Tri.A), Mesh.GetVertex(Tri.B), Mesh.GetVertex(Tri.C)));
+			if (!Query.Find() || Query.RayParameter < 0.0 || Query.RayParameter > Nearest) { continue; }
+			const FVector P = A + Delta * (Query.RayParameter / Length);
+			if (Field.EvalSDF(P) < -1.5) { continue; }
+			bool bStillPresent = false;
+			for (const auto& E : DisplayedGold)
+			{
+				if (RemainingGoldDistance(Field, E.Nugget, P) <= 1.6) { bStillPresent = true; break; }
+			}
+			if (!bStillPresent) { continue; }
+			Nearest = Query.RayParameter;
+			OutDigPoint = Xf.TransformPosition(P);
+			bHit = true;
+		}
+	});
+	if (bHit) { OutDistance = Nearest / Length * WorldLength; }
+	return bHit;
+}
+
 void ADigVolume::CollectMineableGold(const FVector& WorldLocation, float RadiusCm,
 	TArray<StudyProceduralMine::FGoldNugget>& Out) const
 {
 	if (!bContinuousMine || !HasAuthority() || bDepleted || bEndingPlay || DisplayedGold.IsEmpty()) { return; }
-	const FVector LocalPos = GetActorTransform().InverseTransformPosition(WorldLocation);
-	// An anchor-owned crystal can extend across a neighbouring chunk.
-	const double H = SizeCm * .5;
-	if (FBox(FVector(-H), FVector(H)).ComputeSquaredDistanceToPoint(LocalPos) > FMath::Square(RadiusCm + 70.0)) { return; }
+	if (!MayOverlapGoldBrush(WorldLocation, RadiusCm)) { return; }
+	const FDigFieldView Field = MakeFieldView(*this);
+	const FVector LocalPos = Field.CachedToWorld.InverseTransformPosition(WorldLocation);
 	for (const auto& Gold : DisplayedGold)
 	{
-		const FVector Delta = LocalPos - Gold.Surface;
-		const double Axial = FVector::DotProduct(Delta, Gold.Normal);
-		const double Radial = FMath::Sqrt(FMath::Max(0.0, Delta.SizeSquared() - Axial * Axial));
-		// The brush must overlap the visible crystal's root footprint, not
-		// merely intersect its buried reserve somewhere behind the wall.
-		const double DistanceSq = Axial * Axial + FMath::Square(FMath::Max(0.0, Radial - Gold.Width * .85));
-		if (DistanceSq >= FMath::Square(double(RadiusCm))) { continue; }
-		// A stale rendered cap cannot grant ore after its root has been carved.
-		const FVector Root = Gold.Surface - Gold.Normal * 2.0;
-		bool bRootRemoved = false;
-		for (const FDigHole& Hole : DigHoles)
+		for (const FVector& P : Gold.SurfaceSamples)
 		{
-			if (FVector::DistSquared(Root, Hole.Center) < FMath::Square(double(Hole.RadiusCm)))
-			{ bRootRemoved = true; break; }
+			if (FVector::DistSquared(LocalPos, P) >= FMath::Square(double(RadiusCm))) { continue; }
+			if (RemainingGoldDistance(Field, Gold.Nugget, P) <= 1.6 && Field.EvalSDF(P) >= -2.0)
+			{
+				Out.Add(Gold.Nugget);
+				break;
+			}
 		}
-		if (!bRootRemoved) { Out.Add(Gold.Nugget); }
 	}
 }
 
@@ -1360,17 +1377,11 @@ float ADigVolume::CarveAt(const FVector& WorldLocation, float RadiusCm, float* O
 	const FVector LocalPos = GetActorTransform().InverseTransformPosition(WorldLocation);
 	if (bContinuousMine)
 	{
-		if (!MayOverlapDigSphere(WorldLocation, RadiusCm)) { return 0.f; }
-		for (const FDigHole& Existing : DigHoles)
-		{
-			if (FVector::Distance(Existing.Center, LocalPos) + RadiusCm <= Existing.RadiusCm) { return 0.f; }
-		}
-		// Stable cell samples are owned by one chunk. A sample cannot yield twice,
-		// even when a new dig overlaps a preceding cut or a chunk boundary.
-		constexpr double Step = 6.25;
-		const double H = SizeCm * 0.5;
+		const bool bRockBrush = MayOverlapDigSphere(WorldLocation, RadiusCm);
+		const bool bGoldBrush = MayOverlapGoldBrush(WorldLocation, RadiusCm);
+		if (!bRockBrush && !bGoldBrush) { return 0.f; }
 		const FDigFieldView Field = MakeFieldView(*this);
-		int32 Solid = 0, Gold = 0;
+		const double RadiusSq = FMath::Square(double(RadiusCm));
 		const FVector Low = LocalPos - FVector(RadiusCm), High = LocalPos + FVector(RadiusCm);
 		TArray<StudyProceduralMine::FGoldNugget> LocalExposed;
 		if (!ExposedGoldBeforeDig)
@@ -1378,29 +1389,72 @@ float ADigVolume::CarveAt(const FVector& WorldLocation, float RadiusCm, float* O
 			CollectMineableGold(WorldLocation, RadiusCm, LocalExposed);
 			ExposedGoldBeforeDig = &LocalExposed;
 		}
-		const int32 Count = FMath::RoundToInt(SizeCm / Step);
-		const auto Cell = [H, Count](double X) { return FMath::Clamp(FMath::FloorToInt((X + H) / Step), 0, Count - 1); };
-		for (int32 Z = Cell(Low.Z); Z <= Cell(High.Z); ++Z)
-		for (int32 Y = Cell(Low.Y); Y <= Cell(High.Y); ++Y)
-		for (int32 X = Cell(Low.X); X <= Cell(High.X); ++X)
+		FDigHole Hole; Hole.Center = LocalPos; Hole.RadiusCm = RadiusCm;
+		TArray<const StudyProceduralMine::FGoldNugget*> NearbyBodies;
+		if (bGoldBrush)
 		{
-			const FVector P = FVector(X + .5, Y + .5, Z + .5) * Step - FVector(H);
-			if (FVector::DistSquared(P, LocalPos) >= FMath::Square(RadiusCm) || Field.EvalSDF(P) >= 0.0) { continue; }
-			++Solid;
-			const FVector MinePoint = Field.MinePoint(P);
-			for (const auto& Nugget : *ExposedGoldBeforeDig)
+			const FVector MinePos = Field.MinePoint(LocalPos);
+			for (const auto& Body : OwnedGoldBodies)
 			{
-				if (Nugget.Contains(MinePoint)) { ++Gold; break; }
+				if (FVector::DistSquared(MinePos, Body.Center) > FMath::Square(Body.BoundRadius() + RadiusCm + 3.0)) { continue; }
+				NearbyBodies.Add(&Body);
+				if (ExposedGoldBeforeDig->ContainsByPredicate([&](const auto& E) { return E.Seed == Body.Seed; })) { Hole.GoldSeeds.AddUnique(Body.Seed); }
 			}
 		}
-		// Keep the edit in neighbouring chunks too, even when it only touches
-		// the shared boundary/normal halo and has no owned volume samples.
-		FDigHole Hole; Hole.Center = LocalPos; Hole.RadiusCm = RadiusCm;
-		DigHoles.Add(Hole);
+		bool bOldRockCut = false;
+		for (const FDigHole& Existing : DigHoles)
+		{
+			if (FVector::Distance(Existing.Center, LocalPos) + RadiusCm <= Existing.RadiusCm)
+			{ bOldRockCut = true; break; }
+		}
+		if (bOldRockCut && Hole.GoldSeeds.IsEmpty()) { return 0.f; }
+		// Rock volume is sampled on the original disjoint chunk lattice.
+		constexpr double RockStep = 6.25;
+		int32 Solid = 0;
+		if (bRockBrush && !bOldRockCut)
+		{
+			const double H = SizeCm * .5;
+			const int32 Count = FMath::RoundToInt(SizeCm / RockStep);
+			const auto Cell = [H, Count](double X) { return FMath::Clamp(FMath::FloorToInt((X + H) / RockStep), 0, Count - 1); };
+			for (int32 Z = Cell(Low.Z); Z <= Cell(High.Z); ++Z)
+			for (int32 Y = Cell(Low.Y); Y <= Cell(High.Y); ++Y)
+			for (int32 X = Cell(Low.X); X <= Cell(High.X); ++X)
+			{
+				const FVector P = FVector(X + .5, Y + .5, Z + .5) * RockStep - FVector(H);
+				if (FVector::DistSquared(P, LocalPos) < RadiusSq && Field.EvalSDF(P) < 0.0) { ++Solid; }
+			}
+		}
+		// The gold volume belongs to its pocket owner, not the surrounding rock
+		// chunk. It may therefore be collected even after the sandstone is gone.
+		constexpr double GoldStep = 3.125;
+		int32 Gold = 0;
+		if (!Hole.GoldSeeds.IsEmpty())
+		{
+			const auto Cell = [](double X) { return FMath::FloorToInt(X / GoldStep); };
+			for (int32 Z = Cell(Low.Z); Z <= Cell(High.Z); ++Z)
+			for (int32 Y = Cell(Low.Y); Y <= Cell(High.Y); ++Y)
+			for (int32 X = Cell(Low.X); X <= Cell(High.X); ++X)
+			{
+				const FVector P = FVector(X + .5, Y + .5, Z + .5) * GoldStep;
+				if (FVector::DistSquared(P, LocalPos) >= RadiusSq) { continue; }
+				bool bRemoved = false, bSurvives = false;
+				for (const auto* Body : NearbyBodies)
+				{
+					if (RemainingGoldDistance(Field, *Body, P) >= 0.0) { continue; }
+					if (Hole.GoldSeeds.Contains(Body->Seed)) { bRemoved = true; }
+					else { bSurvives = true; break; }
+				}
+				if (bRemoved && !bSurvives) { ++Gold; }
+			}
+		}
+		// Even a rock-only swing changes which faces of a stored pocket are
+		// exposed; keep it in the owner's history without cutting hidden ore.
+		DigHoles.Add(MoveTemp(Hole));
 		RequestMeshRebuild();
 		ForceNetUpdate();
-		if (OutOreVolume) { *OutOreVolume = Gold * Step * Step * Step; }
-		return Solid * Step * Step * Step;
+		const float OreVolume = Gold * GoldStep * GoldStep * GoldStep;
+		if (OutOreVolume) { *OutOreVolume = OreVolume; }
+		return FMath::Max(Solid * RockStep * RockStep * RockStep, double(OreVolume));
 	}
 
 	// 先估算"这一下挖掉了多少体积"——必须在加洞之前算，否则量到的是挖完之后的状态

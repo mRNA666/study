@@ -205,39 +205,10 @@ namespace
 	}
 }
 
-void AMineGenerator::ClearStreamingBarriers()
+void AMineGenerator::ClearEntrySupport()
 {
-	for (UBoxComponent* Box : StreamingBarriers) { if (IsValid(Box)) { Box->DestroyComponent(); } }
-	StreamingBarriers.Reset();
 	if (IsValid(EntrySupport)) { EntrySupport->DestroyComponent(); }
 	EntrySupport = nullptr;
-}
-
-void AMineGenerator::UpdateStreamingBarriers(int32 Ring)
-{
-	if (GetNetMode() != NM_Standalone || bBuildFinished) { return; }
-	const double Edge = (Ring + .5) * StudyProceduralMine::ChunkSize - 45.0;
-	while (StreamingBarriers.Num() < 4)
-	{
-		UBoxComponent* Box = NewObject<UBoxComponent>(this);
-		Box->SetupAttachment(SceneRoot);
-		Box->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		Box->SetCollisionResponseToAllChannels(ECR_Ignore);
-		Box->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
-		Box->SetGenerateOverlapEvents(false);
-		Box->SetCanEverAffectNavigation(false);
-		Box->RegisterComponent();
-		StreamingBarriers.Add(Box);
-	}
-	for (int32 I = 0; I < 4; ++I)
-	{
-		const bool bX = I < 2;
-		const double Sign = I % 2 ? -1.0 : 1.0;
-		UBoxComponent* Box = StreamingBarriers[I];
-		Box->SetBoxExtent(bX ? FVector(10, Edge + 10, 1600) : FVector(Edge + 10, 10, 1600));
-		Box->SetRelativeLocation(bX ? FVector(Sign * Edge, 0, 0) : FVector(0, Sign * Edge, 0));
-		Box->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
-	}
 }
 
 void AMineGenerator::BuildContinuousMine()
@@ -250,9 +221,9 @@ void AMineGenerator::BuildContinuousMine()
 	BlockOverlapCm = 0.f;
 	PendingBlocks.Reset();
 	ContinuousChunks.Reset(); EmptyContinuousChunks.Reset(); PendingContinuousBuilds.Reset();
-	NextBlockIndex = ReadyBlockIndex = EntryBlockCount = 0;
-	ReadyRing = -1; bBuildFinished = bEntryReady = false; bPlanningContinuous = true;
-	ClearStreamingBarriers();
+	NextBlockIndex = ReadyBlockIndex = 0;
+	bBuildFinished = bEntryReady = bFixturesReady = false; bPlanningContinuous = true;
+	ClearEntrySupport();
 	// Temporary pawn-only floor while the worker is planning the flat entry.
 	EntrySupport = NewObject<UBoxComponent>(this);
 	EntrySupport->SetupAttachment(SceneRoot);
@@ -308,15 +279,8 @@ void AMineGenerator::BuildContinuousMine()
 			Mine->ProceduralScale = Scale;
 			Mine->PendingBlocks = MoveTemp(Blocks);
 			Mine->bPlanningContinuous = false;
-			const FVector Base = Mine->GetActorLocation();
-			for (const FBlockSpec& B : Mine->PendingBlocks)
-			{
-				if (MineRing(B.Location, Base) > 3) { break; }
-				++Mine->EntryBlockCount;
-			}
-			if (Mine->GetNetMode() != NM_Standalone) { Mine->EntryBlockCount = Mine->PendingBlocks.Num(); }
-			UE_LOG(LogTemp, Log, TEXT("[NewMine] plan %.0fms, %d inner chunks, entry %d, seed=%d scale=%.2f void=%.0fm3"), PlanMs,
-				Mine->PendingBlocks.Num(), Mine->EntryBlockCount, Mine->ProceduralSeed, Scale, Volume);
+			UE_LOG(LogTemp, Log, TEXT("[NewMine] plan %.0fms, %d required inner chunks, seed=%d scale=%.2f void=%.0fm3"), PlanMs,
+				Mine->PendingBlocks.Num(), Mine->ProceduralSeed, Scale, Volume);
 		});
 	});
 }
@@ -483,7 +447,7 @@ void AMineGenerator::Tick(float DeltaSeconds)
 			++NextBlockIndex;
 			if (FPlatformTime::Seconds() - Start > .0025) { break; }
 		}
-		// Once a ring is collision-ready it stays open during later mining edits.
+		// Entry is gated on every planned surface chunk's committed mesh and collision.
 		while (ReadyBlockIndex < NextBlockIndex)
 		{
 			const auto* Found = ContinuousChunks.Find(KeyFor(PendingBlocks[ReadyBlockIndex]));
@@ -494,20 +458,9 @@ void AMineGenerator::Tick(float DeltaSeconds)
 		{
 			FinishContinuousEntry();
 			bBuildFinished = true;
-			ClearStreamingBarriers();
 			SetActorTickEnabled(false);
 			UE_LOG(LogTemp, Log, TEXT("[NewMine] Surface ready in %.2fs, %d active chunks"), FPlatformTime::Seconds() - ContinuousStartedSeconds, ContinuousChunks.Num());
 			return;
-		}
-		if (ReadyBlockIndex >= EntryBlockCount)
-		{
-			const int32 Ring = MineRing(PendingBlocks[ReadyBlockIndex].Location, Origin) - 1;
-			if (!bEntryReady)
-			{
-				FinishContinuousEntry();
-				UE_LOG(LogTemp, Log, TEXT("[NewMine] Entry ready in %.2fs, %d/%d chunks"), FPlatformTime::Seconds() - ContinuousStartedSeconds, ReadyBlockIndex, PendingBlocks.Num());
-			}
-			if (Ring > ReadyRing) { ReadyRing = Ring; UpdateStreamingBarriers(Ring); }
 		}
 		return;
 	}
@@ -709,7 +662,7 @@ void AMineGenerator::FinishContinuousEntry()
 {
 	if (bEntryReady) { return; }
 	BuildContinuousEntryServices();
-	if (IsValid(EntrySupport)) { EntrySupport->DestroyComponent(); EntrySupport = nullptr; }
+	ClearEntrySupport();
 	bEntryReady = true;
 	bFixturesReady = true;
 }
@@ -899,23 +852,23 @@ void AMineGenerator::BuildStashArea()
 
 float AMineGenerator::GetBuildProgress() const
 {
-	if (bContinuousMine && !bEntryReady)
+	if (bContinuousMine)
 	{
-		return bPlanningContinuous ? 0.f : FMath::Clamp(float(ReadyBlockIndex) / FMath::Max(1, EntryBlockCount), 0.f, 1.f);
+		if (IsEntryReady()) { return 1.f; }
+		return bPlanningContinuous ? 0.f : FMath::Clamp(float(ReadyBlockIndex) / FMath::Max(1, PendingBlocks.Num()), 0.f, .99f);
 	}
 	if (PendingBlocks.Num() <= 0)
 	{
 		return 1.f;
 	}
-	const int32 Ready = bContinuousMine ? NextBlockIndex - PendingContinuousBuilds.Num() : NextBlockIndex;
-	return FMath::Clamp(static_cast<float>(Ready) / static_cast<float>(PendingBlocks.Num()), 0.f, 1.f);
+	return FMath::Clamp(static_cast<float>(NextBlockIndex) / static_cast<float>(PendingBlocks.Num()), 0.f, 1.f);
 }
 
 void AMineGenerator::DestroyGeneratedActors()
 {
 	++ContinuousPlanVersion;
 	bPlanningContinuous = false;
-	ClearStreamingBarriers();
+	ClearEntrySupport();
 	// Destroy() 后 Actor 在本帧末尾才真正移除；先清空数组引用，生成器随后被销毁时不再访问它们。
 	TArray<TObjectPtr<AActor>> ActorsToDestroy = MoveTemp(GeneratedActors);
 	GeneratedActors.Reset();
