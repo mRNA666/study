@@ -19,7 +19,7 @@
 #include "TimerManager.h"
 #include "Engine/World.h"
 #include "Materials/MaterialInterface.h"
-#include "Materials/MaterialInstanceDynamic.h"
+#include "StudyGoldMaterial.h"
 #include "UObject/ConstructorHelpers.h"
 #include "DropItem.h"
 #include "StudySounds.h"
@@ -990,31 +990,8 @@ void ADigVolume::ApplyMeshResult(FStudyDigMeshResult&& Result, uint64 Version, b
 				GoldMeshComp->SetTangentsType(EDynamicMeshComponentTangentsMode::AutoCalculated);
 				GoldMeshComp->RegisterComponent();
 			}
-			// Shared parameterized gold surface, separate from sandstone and ore drops.
-			// Only one instance is needed for all continuous-mine crystal components.
-			static TWeakObjectPtr<UMaterialInstanceDynamic> SharedGoldMaterial;
-			UMaterialInstanceDynamic* CrystalMaterial = SharedGoldMaterial.Get();
-			if (!CrystalMaterial && GoldCrystalMaterialParent)
-			{
-				CrystalMaterial = UMaterialInstanceDynamic::Create(GoldCrystalMaterialParent, GetTransientPackage());
-				if (CrystalMaterial)
-				{
-					// Saturated yellow-gold with some diffuse response in dark tunnels;
-					// nonzero roughness spreads the specular highlight over each facet.
-					CrystalMaterial->SetVectorParameterValue(TEXT("Base Color"), FLinearColor(.95f, .42f, .012f, 1.f));
-					CrystalMaterial->SetScalarParameterValue(TEXT("Metallic"), .68f);
-					CrystalMaterial->SetScalarParameterValue(TEXT("Roughness"), .23f);
-					SharedGoldMaterial = CrystalMaterial;
-				}
-			}
 			GoldMeshComp->SetMesh(MoveTemp(Result.GoldMesh));
-			UMaterialInterface* DisplayMaterial = CrystalMaterial;
-			if (!DisplayMaterial)
-			{
-				UE_LOG(LogDig, Warning, TEXT("[NewMine] Gold PBR parent missing; falling back to ore material."));
-				DisplayMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Rock/Texture/M_Rock_Ore.M_Rock_Ore"));
-			}
-			GoldMeshComp->SetMaterial(0, DisplayMaterial);
+			GoldMeshComp->SetMaterial(0, StudyGold::GetMaterial(GoldCrystalMaterialParent));
 			GoldMeshComp->SetVisibility(true);
 		}
 		else if (GoldMeshComp)
@@ -1509,11 +1486,13 @@ namespace
 			FCollisionShape::MakeSphere(Radius), Params, Response);
 	}
 
-	void PlaceContinuousMiningDrop(const ADigVolume& Source, ADropItem& Drop, const FVector& Hit, const FVector& AirPoint)
+	bool TryPlaceContinuousMiningDrop(const ADigVolume& Source, ADropItem& Drop, const FVector& Hit, const FVector& AirPoint, bool bRetry)
 	{
-		Drop.MeshComp->UpdateBounds();
-		const float Radius = FMath::Max(4.f, float(Drop.MeshComp->Bounds.SphereRadius) + 2.f);
-		const FVector CenterOffset = Drop.MeshComp->Bounds.Origin - Drop.GetActorLocation();
+		UPrimitiveComponent* DropBody = Drop.GetDropPhysicsComponent();
+		if (!DropBody) { return false; }
+		DropBody->UpdateBounds();
+		const float Radius = FMath::Max(4.f, float(DropBody->Bounds.SphereRadius) + 2.f);
+		const FVector CenterOffset = DropBody->Bounds.Origin - Drop.GetActorLocation();
 		FVector Dir = (AirPoint - Hit).GetSafeNormal();
 		if (Dir.IsNearlyZero()) { Dir = FVector::UpVector; }
 		const StudyProceduralMine::FLayout Layout(Source.ProceduralSeed, Source.ProceduralScale);
@@ -1573,6 +1552,12 @@ namespace
 			Field(P+FVector(0,0,3))-Field(P-FVector(0,0,3))).GetSafeNormal();
 		const FVector Directions[] = { Dir, (Dir + FVector::UpVector).GetSafeNormal(), Normal,
 			(Normal + FVector::UpVector).GetSafeNormal(), FVector::UpVector };
+		// Use the actual procedural physics root. If the new terrain collision
+		// is ready, release the drop at its existing position without moving it.
+		if (bRetry && IsMiningDropCollisionClear(Drop, DropBody->Bounds.Origin, Radius))
+		{
+			TryCandidate(DropBody->Bounds.Origin);
+		}
 		for (double Distance = 12.0; Distance <= LocalReach && !ReadyCenter.IsSet(); Distance += 8.0)
 		{
 			for (const FVector& Direction : Directions)
@@ -1581,34 +1566,61 @@ namespace
 			}
 			// Prefer a nearby visible item over relocating it significantly just because
 			// the physics mesh still reflects the pre-dig surface.
-			if (FirstAirCenter.IsSet() && Distance > FVector::Distance(Hit, FirstAirCenter.GetValue()) + 16.0) { break; }
+			if (!bRetry && FirstAirCenter.IsSet() && Distance > FVector::Distance(Hit, FirstAirCenter.GetValue()) + 16.0) { break; }
 		}
 		// Only investigate farther along the cleared mining ray if no local cavity
 		// could fit the rock at all. Never search around or behind the player.
-		if (!ReadyCenter.IsSet() && !FirstAirCenter.IsSet())
+		if (!ReadyCenter.IsSet() && (bRetry || !FirstAirCenter.IsSet()))
 		{
 			for (double Distance = LocalReach + 8.0; Distance <= Reach; Distance += 8.0)
-				if (TryCandidate(Hit + Dir * Distance) || FirstAirCenter.IsSet()) { break; }
+				if (TryCandidate(Hit + Dir * Distance) || (!bRetry && FirstAirCenter.IsSet())) { break; }
+			if (!ReadyCenter.IsSet() && (bRetry || !FirstAirCenter.IsSet())) { TryCandidate(AirPoint); }
 		}
-		const FVector Center = ReadyCenter.Get(FirstAirCenter.Get(FirstOpenCenter.Get(Hit + Dir * 12.0)));
-		Drop.SetActorLocation(Center - CenterOffset, false, nullptr, ETeleportType::TeleportPhysics);
+		// Another nugget or a ledge may occupy the entire original ray. As a last
+		// resort check small lateral offsets in the local cavity, not a new spawn.
+		if (bRetry && !ReadyCenter.IsSet())
+		{
+			FVector Side, Vertical;
+			Dir.FindBestAxisVectors(Side, Vertical);
+			for (double Distance = 20.0; Distance <= LocalReach && !ReadyCenter.IsSet(); Distance += 20.0)
+			{
+				const FVector Base = Hit + Dir * Distance;
+				const double Offset = Radius + 4.0;
+				for (const FVector& Axis : {Side, -Side, Vertical, -Vertical})
+				{
+					if (TryCandidate(Base + Axis * Offset)) { break; }
+				}
+			}
+		}
 		if (ReadyCenter.IsSet())
 		{
+			Drop.SetActorLocation(ReadyCenter.GetValue() - CenterOffset, false, nullptr, ETeleportType::TeleportPhysics);
 			Drop.ActivateDropPhysics(Dir);
-			return;
+			return true;
 		}
-		// Exceptional stale collision: show the rock immediately at its final spot,
-		// then enable physics there, without a second spawn or a teleport.
+		if (!bRetry)
+		{
+			const FVector Center = FirstAirCenter.Get(FirstOpenCenter.Get(Hit + Dir * 12.0));
+			Drop.SetActorLocation(Center - CenterOffset, false, nullptr, ETeleportType::TeleportPhysics);
+		}
+		return false;
+	}
+
+	void PlaceContinuousMiningDrop(ADigVolume& Source, ADropItem& Drop, const FVector& Hit, const FVector& AirPoint)
+	{
+		if (TryPlaceContinuousMiningDrop(Source, Drop, Hit, AirPoint, false)) { return; }
+		// Show the same pickup immediately. Recheck the current position and
+		// search nearby cleared air if the old collision never clears that spot.
 		Drop.ShowPendingDrop();
 		const TWeakObjectPtr<ADropItem> Pending(&Drop);
-		Drop.RetryPlacementUntilReady([Pending, Radius, Dir]()
+		const TWeakObjectPtr<ADigVolume> SourceChunk(&Source);
+		Drop.RetryPlacementUntilReady([Pending, SourceChunk, Hit, AirPoint]()
 		{
 			ADropItem* Item = Pending.Get();
 			if (!Item) { return true; }
-			Item->MeshComp->UpdateBounds();
-			if (!IsMiningDropCollisionClear(*Item, Item->MeshComp->Bounds.Origin, Radius)) { return false; }
-			Item->ActivateDropPhysics(Dir);
-			return true;
+			const ADigVolume* Chunk = SourceChunk.Get();
+			if (!Chunk) { return true; }
+			return TryPlaceContinuousMiningDrop(*Chunk, *Item, Hit, AirPoint, true);
 		});
 	}
 }
@@ -1677,8 +1689,9 @@ void ADigVolume::SpawnDropForRemovedVolume(float RemovedVolumeIn, float SphereVo
 			SpawnParams.OverrideLevel = GetLevel();
 			SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 
+			UClass* SpawnClass = bContinuousMine ? AStudyProceduralGoldDrop::StaticClass() : DropItemClass.Get();
 			if (ADropItem* Drop = World->SpawnActor<ADropItem>(
-				DropItemClass, SpawnLoc, FRotator::ZeroRotator, SpawnParams))
+				SpawnClass, SpawnLoc, FRotator::ZeroRotator, SpawnParams))
 			{
 				// 目标尺寸（最长边，厘米）。三个值都能在石头 Actor 的细节面板里调
 				const float TargetSizeCm =
@@ -1696,7 +1709,8 @@ void ADigVolume::SpawnDropForRemovedVolume(float RemovedVolumeIn, float SphereVo
 				? FMath::Max(0.f, OreVolumeCm3) / static_cast<float>(SphereVolumeCm3(35.0)) * 2.5f * MaxGrade * GramsPerKgOre * RockMultiplier
 				: static_cast<float>(WeightKg) * Grade * GramsPerKgOre * RockMultiplier;
 
-				Drop->InitDrop(WeightKg, Grade, TargetSizeCm, DropMat, GoldGrams, bContinuousMine);
+				Drop->InitDrop(WeightKg, Grade, TargetSizeCm, DropMat, GoldGrams, bContinuousMine,
+					bContinuousMine ? OreVolumeCm3 : 0.f);
 				if (bContinuousMine) { PlaceContinuousMiningDrop(*this, *Drop, WorldLocation, SafeSide); }
 
 				// 石头落地音的"碎块"感（这个素材开头有 100ms 静音，跳过去）

@@ -677,7 +677,7 @@ void AMineGenerator::BuildContinuousEntryServices()
 	{
 		Guide->Kind = EMerchantKind::MineGuide;
 		Guide->DisplayName = TEXT("向导");
-		Guide->InteractRadiusCm = 130.f;
+		Guide->InteractRadiusCm = AMerchant::NpcInteractionReachCm;
 		Guide->FinishSpawning(GuideXf);
 		GeneratedActors.Add(Guide);
 	}
@@ -839,8 +839,8 @@ void AMineGenerator::BuildStashArea()
 		{
 			Guide->Kind = EMerchantKind::MineGuide;
 			Guide->DisplayName = TEXT("矿洞向导");
-			// 交互半径缩到 130cm：不要隔着平台就能说话
-			Guide->InteractRadiusCm = 130.f;
+			// 与营地 NPC 使用统一的准星交互距离。
+			Guide->InteractRadiusCm = AMerchant::NpcInteractionReachCm;
 			Guide->FinishSpawning(GuideXf);
 			GeneratedActors.Add(Guide);
 		}

@@ -97,6 +97,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Merchant")
 	float InteractRadiusCm = 250.f;
 
+	static constexpr float NpcInteractionReachCm = 250.f;
+	bool IsNpc() const { return Kind != EMerchantKind::Bed && Kind != EMerchantKind::Roulette; }
+
 	/** 隐藏白色机器人（床用它，自己另外摆一个长方体） */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Merchant")
 	bool bHideBody = false;

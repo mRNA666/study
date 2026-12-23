@@ -382,6 +382,8 @@ void AstudyCharacter::Tick(float DeltaSeconds)
 void AstudyCharacter::UpdateFocus()
 {
 	FocusedDrop = nullptr;
+	FocusedMerchant.Reset();
+	bFocusingLadder = false;
 
 	UCameraComponent* Cam = GetFirstPersonCameraComponent();
 	UWorld* World = GetWorld();
@@ -391,7 +393,9 @@ void AstudyCharacter::UpdateFocus()
 	}
 
 	const FVector Start = Cam->GetComponentLocation();
-	const FVector End = Start + Cam->GetForwardVector() * FocusReachCm;
+	// Keep the previous independent ladder reach while using exact NPC/pickup bounds.
+	constexpr float LadderReachCm = 330.f;
+	const FVector End = Start + Cam->GetForwardVector() * FMath::Max3(GetInteractionReachCm(), AMerchant::NpcInteractionReachCm, LadderReachCm);
 
 	FHitResult Hit;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(PickupFocus), false, this);
@@ -401,15 +405,21 @@ void AstudyCharacter::UpdateFocus()
 	if (World->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params))
 	{
 		AActor* HitActor = Hit.GetActor();
-		FocusedDrop = Cast<ADropItem>(HitActor);
+		if (Hit.Distance <= GetInteractionReachCm())
+		{
+			FocusedDrop = Cast<ADropItem>(HitActor);
+		}
+		if (AMerchant* Merchant = Cast<AMerchant>(HitActor))
+		{
+			if (Merchant->IsNpc() && !Merchant->IsHidden() && Hit.Distance <= AMerchant::NpcInteractionReachCm)
+			{
+				FocusedMerchant = Merchant;
+			}
+		}
 
 		// 准星指到梯子 → HUD 显示"按 E 爬梯"
-		bFocusingLadder = HitActor
+		bFocusingLadder = HitActor && Hit.Distance <= LadderReachCm
 			&& (Cast<ALadderActor>(HitActor) != nullptr || HitActor->ActorHasTag(TEXT("Ladder")));
-	}
-	else
-	{
-		bFocusingLadder = false;
 	}
 }
 
@@ -1034,6 +1044,7 @@ void AstudyCharacter::OnPickupPressed()
 	}
 
 	// ② 附近有商人：优先和他交互（营地里按 E 不该去捡石头）
+	UpdateFocus();
 	if (AMerchant* Nearby = FindNearbyMerchant())
 	{
 		if (GetPlayerState<AstudyMultiplayerPlayerState>())
@@ -1062,17 +1073,21 @@ void AstudyCharacter::OnPickupPressed()
 
 AMerchant* AstudyCharacter::FindNearbyMerchant() const
 {
+	if (AMerchant* Merchant = FocusedMerchant.Get())
+	{
+		return Merchant->IsHidden() ? nullptr : Merchant;
+	}
+	// The bed mesh can be a separate actor in older maps. Keep the proximity
+	// interaction for furniture, but never override an aimed pickup or ladder.
 	UWorld* World = GetWorld();
-	if (!World)
+	if (!World || FocusedDrop || bFocusingLadder)
 	{
 		return nullptr;
 	}
 
 	for (TActorIterator<AMerchant> It(World); It; ++It)
 	{
-		// 隐藏的 NPC（比如第 1 天还没来的正规买家）不算"可交互"：
-		// 否则 HUD 会提示"按 E 说话"，而且 E 会被一个看不见的人吃掉。
-		if (!It->IsHidden() && It->IsInRange(this))
+		if (!It->IsNpc() && It->IsInRange(this))
 		{
 			return *It;
 		}
@@ -1383,20 +1398,34 @@ void AstudyCharacter::ServerRequestPickup_Implementation(ADropItem* TargetDrop)
 		return;
 	}
 
-	const float Dist = FVector::Dist(GetActorLocation(), TargetDrop->GetActorLocation());
-	if (Dist > FocusReachCm + 120.f)
+	const FVector ViewLocation = GetPawnViewLocation();
+	FVector TargetPoint = TargetDrop->GetActorLocation();
+	float Dist = FVector::Dist(ViewLocation, TargetPoint);
+	if (const UPrimitiveComponent* Body = TargetDrop->GetDropPhysicsComponent())
+	{
+		FVector ClosestPoint;
+		const float SurfaceDistance = Body->GetClosestPointOnCollision(ViewLocation, ClosestPoint);
+		if (SurfaceDistance >= 0.f)
+		{
+			Dist = SurfaceDistance;
+			TargetPoint = ClosestPoint;
+		}
+	}
+	// The client must actually hit within 300 cm; allow a small server-side
+	// view/replication discrepancy rather than the previous 120 cm allowance.
+	if (Dist > GetInteractionReachCm() + 25.f)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[M2Dig] 拒绝拾取：%s 距目标 %.0fcm，太远"), *GetNameSafe(this), Dist);
 		return;
 	}
 
-	// 视线校验：从眼睛到掉落物中心，途中不能被岩石/别的 Actor 挡住（目标本身和玩家忽略）。
+	// 视线校验：从眼睛到掉落物碰撞表面，途中不能被岩石/别的 Actor 挡住。
 	FHitResult Occlusion;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(M2PickupTrace), false, this);
 	Params.AddIgnoredActor(this);
 	Params.AddIgnoredActor(TargetDrop);
 	const bool bBlocked = World->LineTraceSingleByChannel(
-		Occlusion, GetPawnViewLocation(), TargetDrop->GetActorLocation(), ECC_Visibility, Params);
+		Occlusion, ViewLocation, TargetPoint, ECC_Visibility, Params);
 	if (bBlocked)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[M2Dig] 拒绝拾取：%s 与目标之间有遮挡（%s）"),

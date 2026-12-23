@@ -133,13 +133,20 @@ void AMerchant::UpdateDayGate()
 
 bool AMerchant::IsInRange(const AActor* Other) const
 {
-	if (!Other)
+	if (!Other || IsHidden())
 	{
 		return false;
 	}
 
+	if (IsNpc())
+	{
+		const AstudyCharacter* Character = Cast<AstudyCharacter>(Other);
+		return Character && Character->GetNearbyMerchant() == this;
+	}
+
+	// Beds and roulette tables retain their existing proximity interaction.
 	return FVector::DistSquared(Other->GetActorLocation(), GetActorLocation())
-		<= FMath::Square(InteractRadiusCm);
+		<= FMath::Square(InteractRadiusCm + 100.f);
 }
 
 bool AMerchant::Interact(AstudyCharacter* Character)

@@ -143,7 +143,7 @@ protected:
 
 	/** 挖掘射程（cm）。从相机往前打射线，超出这个距离打不中 */
 	UPROPERTY(EditAnywhere, Category = "Dig")
-	float DigReachCm = 230.f;
+	float DigReachCm = 280.f;
 
 	/**
 	 * 单次挖掘挖掉的球形半径（cm）。
@@ -287,9 +287,10 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Bag")
 	float FullLoadSpeedScale = 0.6f;
 
-	/** 准星识别掉落物的最大距离（cm）。和挖掘射程（DigReachCm）保持一致；超出这个距离按 E 也捡不到 */
+	/** 准星识别掉落物的最大距离（cm），从相机到命中表面。 */
 	UPROPERTY(EditAnywhere, Category = "Bag")
-	float FocusReachCm = 230.f;
+	float FocusReachCm = 300.f;
+	float GetInteractionReachCm() const { return FocusReachCm; }
 
 	/** 按住 E 时每隔多久捡一块（秒） */
 	UPROPERTY(EditAnywhere, Category = "Bag")
@@ -304,6 +305,7 @@ private:
 	/** 准星当前对准的掉落物 */
 	UPROPERTY()
 	TObjectPtr<ADropItem> FocusedDrop;
+	TWeakObjectPtr<AMerchant> FocusedMerchant;
 
 	/** 按住左键时的循环计时器 */
 	FTimerHandle DigRepeatHandle;

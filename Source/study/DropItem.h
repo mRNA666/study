@@ -9,6 +9,16 @@
 class UStaticMeshComponent;
 class UStaticMesh;
 class UMaterialInterface;
+class UDynamicMeshComponent;
+class UPrimitiveComponent;
+
+USTRUCT()
+struct FProceduralGoldDropVisual
+{
+	GENERATED_BODY()
+	UPROPERTY() int32 Seed = 0;
+	UPROPERTY() float VolumeCm3 = 0.f;
+};
 
 /**
  * 挖下来的一块石头。
@@ -78,7 +88,9 @@ public:
 	 * @param InGoldGrams     这块石头值多少黄金（克）。由 ADigVolume 按公式算好传进来
 	 */
 	void InitDrop(float InWeightKg, float InGoldContent, float TargetSizeCm,
-		UMaterialInterface* InMaterial = nullptr, float InGoldGrams = 0.0f, bool bDeferLaunch = false);
+		UMaterialInterface* InMaterial = nullptr, float InGoldGrams = 0.0f, bool bDeferLaunch = false,
+		float InOreVolumeCm3 = 0.f);
+	UPrimitiveComponent* GetDropPhysicsComponent() const;
 	void ActivateDropPhysics(const FVector& AirDirection);
 	void ShowPendingDrop();
 	void RetryPlacementUntilReady(TFunction<bool()> TryPlace);
@@ -95,6 +107,15 @@ protected:
 	void OnRep_DropVisual();
 
 	void ApplyDropVisual();
+	void BuildProceduralGoldVisual();
+
+	UPROPERTY(VisibleAnywhere, Category = "Drop")
+	TObjectPtr<UDynamicMeshComponent> GoldMeshComp;
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> GoldMaterialParent;
+	UPROPERTY(ReplicatedUsing = OnRep_DropVisual)
+	FProceduralGoldDropVisual GoldVisual;
+	FProceduralGoldDropVisual BuiltGoldVisual;
 
 	/** 服务器随机挑的模型 / 材质 / 比例，复制给客户端做一致的外观。 */
 	UPROPERTY(ReplicatedUsing = OnRep_DropVisual)
@@ -108,4 +129,14 @@ protected:
 
 	UPROPERTY(ReplicatedUsing = OnRep_DropVisual)
 	bool bPendingPhysics = false;
+};
+
+// Same pickup actor/data contract as legacy rocks, with a permanent dynamic
+// convex root so replicated physics never needs to switch root components.
+UCLASS()
+class STUDY_API AStudyProceduralGoldDrop : public ADropItem
+{
+	GENERATED_BODY()
+public:
+	AStudyProceduralGoldDrop();
 };
