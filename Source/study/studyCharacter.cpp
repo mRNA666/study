@@ -4,6 +4,7 @@
 #include "Animation/AnimInstance.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/BoxComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -19,6 +20,7 @@
 #include "StudyProceduralMine.h"
 #include "StudyMineLevel.h"
 #include "MineGenerator.h"
+#include "MineElevator.h"
 #include "DropItem.h"
 #include "studyGameState.h"
 #include "studyGameInstance.h"
@@ -412,7 +414,18 @@ void AstudyCharacter::UpdateFocus()
 		}
 		if (AMerchant* Merchant = Cast<AMerchant>(HitActor))
 		{
-			if (Merchant->IsNpc() && !Merchant->IsHidden() && Hit.Distance <= AMerchant::NpcInteractionReachCm)
+			if (const AMineElevator* Elevator = Cast<AMineElevator>(Merchant))
+			{
+				// Only the red/green controller hit box has Visibility collision on the lift.
+				// Require the player's body to be inside the cab, not merely aiming from outside.
+				if (Elevator->IsCharacterInside(this)
+					&& Hit.GetComponent() == Elevator->ButtonFocusVolume.Get()
+					&& Hit.Distance <= AMerchant::NpcInteractionReachCm)
+				{
+					FocusedMerchant = Merchant;
+				}
+			}
+			else if (Merchant->IsNpc() && !Merchant->IsHidden() && Hit.Distance <= AMerchant::NpcInteractionReachCm)
 			{
 				FocusedMerchant = Merchant;
 			}

@@ -7,6 +7,7 @@
 #include "DigVolume.h"
 #include "DropItem.h"
 #include "LadderActor.h"
+#include "MineElevator.h"
 #include "UnloadZone.h"
 #include "Merchant.h"
 #include "Materials/MaterialInterface.h"
@@ -224,6 +225,7 @@ void AMineGenerator::BuildContinuousMine()
 	ContinuousChunks.Reset(); EmptyContinuousChunks.Reset(); PendingContinuousBuilds.Reset();
 	NextBlockIndex = ReadyBlockIndex = 0;
 	bBuildFinished = bEntryReady = bFixturesReady = false; bPlanningContinuous = true;
+	bContinuousServicesReady = false;
 	ClearEntrySupport();
 	// Temporary pawn-only floor while the worker is planning the flat entry.
 	EntrySupport = NewObject<UBoxComponent>(this);
@@ -239,6 +241,9 @@ void AMineGenerator::BuildContinuousMine()
 	const uint32 Version = ++ContinuousPlanVersion;
 	const int32 Seed = ProceduralSeed;
 	const FVector Origin = GetActorLocation();
+	// Spawn the lift as part of building the mine, before the first entry becomes usable.
+	// Clients run the same local-only spawn from FinishContinuousEntry in BeginPlay.
+	BuildContinuousEntryServices();
 	const TWeakObjectPtr<AMineGenerator> Weak(this);
 	SetActorTickEnabled(true);
 	Async(EAsyncExecution::ThreadPool, [Weak, Version, Seed, Origin]()
@@ -674,39 +679,16 @@ void AMineGenerator::BuildContinuousEntryServices()
 	if (bContinuousServicesReady) { return; }
 	bContinuousServicesReady = true;
 	const FVector Origin = GetActorLocation();
-	const FTransform GuideXf(FRotator(0, -30, 0), Origin + ContinuousGuideOffset());
-	if (AMerchant* Guide = SpawnMineActorDeferred<AMerchant>(this, GuideXf))
+	const FTransform ElevatorXf(
+		FRotator(0.f, AMineElevator::DefaultYawDegrees, 0.f),
+		Origin + FVector(0.f, 0.f, AMineElevator::DefaultBaseZOffsetCm),
+		FVector(AMineElevator::DefaultMeshScale));
+	if (AMineElevator* Elevator = SpawnMineActorDeferred<AMineElevator>(this, ElevatorXf))
 	{
-		Guide->Kind = EMerchantKind::MineGuide;
-		Guide->DisplayName = TEXT("向导");
-		Guide->InteractRadiusCm = AMerchant::NpcInteractionReachCm;
-		Guide->FinishSpawning(GuideXf);
-		GeneratedActors.Add(Guide);
-	}
-	const FTransform StashXf(FRotator::ZeroRotator, Origin + ContinuousStashOffset() + FVector(0, 0, 6));
-	if (AUnloadZone* Stash = SpawnMineActorDeferred<AUnloadZone>(this, StashXf))
-	{
-		Stash->bStashOnly = true;
-		Stash->Trigger->SetBoxExtent(FVector(65, 65, 100));
-		if (UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")))
-		{
-			Stash->Marker->SetStaticMesh(Mesh);
-			Stash->Marker->SetRelativeScale3D(FVector(1.28, 1.28, .06));
-			Stash->Marker->SetRelativeLocation(FVector(0, 0, 5));
-			if (OreMaterial) { Stash->Marker->SetMaterial(0, OreMaterial); }
-		}
-		Stash->FinishSpawning(StashXf);
-		UTextRenderComponent* Sign = NewObject<UTextRenderComponent>(Stash);
-		Stash->AddInstanceComponent(Sign);
-		Sign->SetupAttachment(Stash->GetRootComponent());
-		Sign->SetRelativeLocation(FVector(0, 0, 95));
-		Sign->SetRelativeRotation(FRotator(0, 45, 0));
-		Sign->SetHorizontalAlignment(EHTA_Center);
-		Sign->SetWorldSize(20.f);
-		Sign->SetTextRenderColor(FColor(255, 211, 100));
-		Sign->SetText(FText::FromString(TEXT("GOLD STASH")));
-		Sign->RegisterComponent();
-		GeneratedActors.Add(Stash);
+		Elevator->FinishSpawning(ElevatorXf);
+		GeneratedActors.Add(Elevator);
+		UE_LOG(LogTemp, Log, TEXT("[NewMine] 入口电梯已生成：位置=%s，缩放=%.2f（红绿按钮交互、梯内自动暂存）"),
+			*ElevatorXf.GetLocation().ToCompactString(), AMineElevator::DefaultMeshScale);
 	}
 }
 

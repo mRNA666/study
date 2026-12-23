@@ -156,15 +156,12 @@ private:
 				Line(6, {FVector2f(P+FVector2D(0,-4)),FVector2f(P+FVector2D(4,0)),FVector2f(P+FVector2D(0,4)),FVector2f(P+FVector2D(-4,0)),FVector2f(P+FVector2D(0,-4))}, Color, 1.8f);
 			}
 		};
-		Service(AMineGenerator::ContinuousGuideOffset(), GuideColor);
-		Service(AMineGenerator::ContinuousStashOffset(), Gold);
+		Service(AMineGenerator::ContinuousElevatorOffset(), Gold);
 		const double Rad = FMath::DegreesToRadians(double(Heading));
 		const FVector2D Fwd(FMath::Sin(Rad), -FMath::Cos(Rad)), Right(-Fwd.Y,Fwd.X);
 		Line(7, {FVector2f(Mid+Fwd*8),FVector2f(Mid-Fwd*5+Right*4),FVector2f(Mid-Fwd*2),FVector2f(Mid-Fwd*5-Right*4),FVector2f(Mid+Fwd*8)}, FLinearColor::White, 2.f);
-		Box(8, FVector2D(12, Size.Y-19), FVector2D(6,6), GuideColor);
-		Label(8, FVector2D(23, Size.Y-24), TEXT("Guide"), GuideColor);
-		Box(8, FVector2D(83, Size.Y-19), FVector2D(6,6), Gold);
-		Label(8, FVector2D(94, Size.Y-24), TEXT("Stash"), Gold);
+		Box(8, FVector2D(12, Size.Y-19), FVector2D(6,6), Gold);
+		Label(8, FVector2D(23, Size.Y-24), TEXT("Elevator"), Gold);
 		Line(8, {FVector2f(Size.X-55,Size.Y-14),FVector2f(Size.X-55+5*100*PixelsPerCm,Size.Y-14)}, Outline, 2.f);
 		Label(8, FVector2D(Size.X-53, Size.Y-29), TEXT("5 m"), Outline);
 		return Layer + 8;

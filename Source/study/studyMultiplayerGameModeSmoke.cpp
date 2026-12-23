@@ -2326,7 +2326,8 @@ void AstudyMultiplayerGameMode::TickM2MerchantSmoke(double Now)
 		{
 			return;
 		}
-		SendM2MerchantSmokeTeleport(S0, FVector(0.f, 6380.f, 120.f));
+		// Enter the generated lift cab at the procedural mine origin to exercise auto-stash.
+		SendM2MerchantSmokeTeleport(S0, StudyMineLevel::SandstoneOrigin() + FVector(0.f, 0.f, 130.f));
 		M2MerchantSmokeNextActionTime = Now + 1.2;
 		M2_MERCHANT_NEXT(WaitUnloadZone);
 		return;
@@ -2911,4 +2912,3 @@ void AstudyMultiplayerGameMode::TickM2MineDailySmoke(double Now)
 	}
 #endif
 }
-

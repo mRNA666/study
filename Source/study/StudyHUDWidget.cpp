@@ -10,6 +10,7 @@
 #include "studyPlayerController.h"
 #include "Merchant.h"
 #include "MineGenerator.h"
+#include "MineElevator.h"
 #include "StudyMineMinimap.h"
 #include "StudyMineLevel.h"
 #include "DropItem.h"
@@ -630,7 +631,11 @@ void UStudyHUDWidget::Refresh()
 		if (AMerchant* M = Character->GetNearbyMerchant())
 		{
 			// 床 / 轮盘用专门的提示语
-			if (M->Kind == EMerchantKind::Bed)
+			if (Cast<AMineElevator>(M))
+			{
+				Hint = TEXT("按  E  使用矿井电梯");
+			}
+			else if (M->Kind == EMerchantKind::Bed)
 			{
 				Hint = (M2PS && M2PS->IsReady()) ? TEXT("按  E  取消准备") : TEXT("按  E  准备 / 休息");
 			}

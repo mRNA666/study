@@ -34,15 +34,14 @@ class STUDY_API AMineGenerator : public AActor
 
 public:
 	AMineGenerator();
-	// Continuous generator selected by the sandstone mine entry points.
+	// Continuous procedural generator used by the sandstone mine in both modes.
 	UPROPERTY(EditAnywhere, Replicated, Category = "Mine")
 	bool bContinuousMine = false;
 	UPROPERTY(Replicated)
 	int32 ProceduralSeed = 0;
 	UPROPERTY(Replicated)
 	float ProceduralScale = 1.f;
-	static FVector ContinuousGuideOffset() { return FVector(-140, 120, 0); }
-	static FVector ContinuousStashOffset() { return FVector(-140, -120, 0); }
+	static FVector ContinuousElevatorOffset() { return FVector::ZeroVector; }
 	void EnsureContinuousChunksForBrush(const FVector& Center, float Radius);
 	// 0 = 单人；多人每次实例化时由服务器设置，避免换日时把旧矿块误计为新矿块。
 	UPROPERTY(Replicated)

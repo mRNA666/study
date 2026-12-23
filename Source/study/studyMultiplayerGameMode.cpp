@@ -504,10 +504,10 @@ FTransform AstudyMultiplayerGameMode::FindM2SpawnTransform(EStudyPlayerZone Zone
 			}
 		}
 
-		// The procedural entry has guide/stash on the negative X side.
-		// Four separated spawn positions on the open side avoid both fixtures.
+		// The procedural entry lift occupies the generator origin, opens toward +X, and is
+		// the shared arrival point. Keep the four capsule-sized positions inside its cab.
 		return FTransform(FRotator::ZeroRotator,
-			StudyMineLevel::SandstoneOrigin() + FVector(120.f * (SafeSlot % 2), -65.f + 130.f * (SafeSlot / 2), 130.f));
+			StudyMineLevel::SandstoneOrigin() + FVector(-38.f + 76.f * (SafeSlot % 2), -50.f + 100.f * (SafeSlot / 2), 130.f));
 	}
 
 	for (TActorIterator<APlayerStart> It(World); It; ++It)
