@@ -446,7 +446,7 @@ void UStudyHUDWidget::NativeConstruct()
 	LastDisplayedGold.Reset();
 	LastDisplayedCash.Reset();
 	SinglePlayerMineCompletedAt = -1.0;
-	bWasLoading = StudyMineLevel::IsSandstoneWorld(GetWorld());
+	bWasLoading = StudyMineLevel::IsProceduralMineWorld(GetWorld());
 	SetLoadingState(bWasLoading);
 	SyncInputMode(bWasLoading);
 }
@@ -469,7 +469,7 @@ void UStudyHUDWidget::Refresh()
 {
 	AstudyCharacter* Character = GetStudyCharacter();
 	AstudyGameState* GS = GetStudyState();
-	const bool bProceduralMineWorld = StudyMineLevel::IsSandstoneWorld(GetWorld());
+	const bool bProceduralMineWorld = StudyMineLevel::IsProceduralMineWorld(GetWorld());
 	if (!Character)
 	{
 		if (NameplateCanvas) { NameplateCanvas->SetVisibility(ESlateVisibility::Collapsed); }
@@ -498,7 +498,13 @@ void UStudyHUDWidget::Refresh()
 		{
 			for (TActorIterator<AMineGenerator> It(GetWorld()); It; ++It)
 			{
-				if (It->bContinuousMine && (!M2PS || (GS && It->MineRevision == GS->M2MineRevision))) { CachedMineGen = *It; break; }
+				if (It->bContinuousMine && (!M2PS || (GS && M2PS->ActiveMineIndex != INDEX_NONE
+					&& It->MineRevision == GS->M2MineRevision
+					&& It->GetActorLocation().Equals(StudyMineLevel::SharedMineOrigin(M2PS->ActiveMineIndex)))))
+				{
+					CachedMineGen = *It;
+					break;
+				}
 			}
 		}
 		const bool bReady = CachedMineGen.IsValid() && CachedMineGen->IsEntryReady();
@@ -1147,7 +1153,7 @@ void UStudyHUDWidget::RefreshNameplates(AstudyCharacter& Viewer, const AstudyGam
 	}
 	NameplateCanvas->SetVisibility(ESlateVisibility::HitTestInvisible);
 	const AstudyMultiplayerPlayerState* LocalPS = Viewer.GetPlayerState<AstudyMultiplayerPlayerState>();
-	const bool bInMine = LocalPS ? LocalPS->IsInMine() : StudyMineLevel::IsSandstoneWorld(GetWorld());
+	const bool bInMine = LocalPS ? LocalPS->IsInMine() : StudyMineLevel::IsProceduralMineWorld(GetWorld());
 	FVector ViewLocation;
 	FRotator ViewRotation;
 	PC->GetPlayerViewPoint(ViewLocation, ViewRotation);
@@ -1198,7 +1204,8 @@ void UStudyHUDWidget::RefreshNameplates(AstudyCharacter& Viewer, const AstudyGam
 		for (APlayerState* Entry : State->PlayerArray)
 		{
 			const AstudyMultiplayerPlayerState* PS = Cast<AstudyMultiplayerPlayerState>(Entry);
-			if (!PS || PS == LocalPS || !PS->IsAlive() || PS->IsInMine() != bInMine) { continue; }
+			if (!PS || PS == LocalPS || !PS->IsAlive() || PS->IsInMine() != bInMine
+				|| (bInMine && PS->ActiveMineIndex != LocalPS->ActiveMineIndex)) { continue; }
 			if (AstudyCharacter* Character = Cast<AstudyCharacter>(PS->GetPawn()))
 			{
 				const double Height = Character->GetSimpleCollisionHalfHeight() + 23.0;

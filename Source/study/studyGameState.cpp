@@ -316,8 +316,7 @@ void AstudyGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
 	DOREPLIFETIME(AstudyGameState, DayIndex);
 	DOREPLIFETIME(AstudyGameState, ClockMinutes);
 	DOREPLIFETIME(AstudyGameState, ReadyPlayerCount);
-	DOREPLIFETIME(AstudyGameState, bM2MineLoadRequested);
-	DOREPLIFETIME(AstudyGameState, M2MineExpectedVolumes);
+	DOREPLIFETIME(AstudyGameState, M2MineVolumesByType);
 	DOREPLIFETIME(AstudyGameState, M2MineRevision);
 
 	DOREPLIFETIME(AstudyGameState, BlackMarketDailyRate);

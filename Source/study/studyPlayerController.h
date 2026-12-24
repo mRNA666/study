@@ -43,15 +43,16 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 
 	/** 服务器端查询：这名玩家是否已确认“当前版本”的矿洞网格/碰撞全部就绪。 */
-	bool HasM2MineMeshReadyForRevision(int32 Revision) const
+	bool HasM2MineMeshReadyForRevision(int32 Revision, int32 MineIndex) const
 	{
-		return Revision > 0 && M2MineReadyRevision == Revision;
+		return Revision > 0 && M2MineReadyRevision == Revision && M2ReadyMineIndex == MineIndex;
 	}
+	void ClearM2MineReady() { M2MineReadyRevision = 0; }
 	bool IsM2MineEntryLoading() const;
 	float GetM2MineEntryProgress(int32 Revision) const;
 
 	UFUNCTION(Client, Reliable)
-	void ClientSetM2MineEntryPending(bool bPending, bool bEnteredMine);
+	void ClientSetM2MineEntryPending(bool bPending, bool bEnteredMine, int32 MineIndex);
 
 	// ---------------- M2：客户端请求入口（服务器权威） ----------------
 
@@ -67,7 +68,7 @@ public:
 	 * 只发 Server RPC；传送、扣费、次数、会话时间都以服务器校验和复制为准。
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Study|Match")
-	void RequestMineAction(bool bEnterMine);
+	void RequestMineAction(bool bEnterMine, int32 MineIndex = 0);
 
 	/** UI / 蓝图 / 控制台：请求在营地把背上的石头卸下（服务器校验并转入库存黄金）。 */
 	UFUNCTION(BlueprintCallable, Category = "Study|Match")
@@ -247,11 +248,11 @@ protected:
 
 	/** 客户端 -> 服务器的下矿 / 回营地请求。服务器只认这条连接对应的 PlayerState。 */
 	UFUNCTION(Server, Reliable)
-	void ServerRequestMineAction(bool bEnterMine);
+	void ServerRequestMineAction(bool bEnterMine, int32 MineIndex);
 
 	/** 客户端 -> 服务器：本端当前版本的共享矿洞已全部建好网格并烘焙碰撞，可以传送了。 */
 	UFUNCTION(Server, Reliable)
-	void ServerM2MineMeshesReady(int32 Revision);
+	void ServerM2MineMeshesReady(int32 Revision, int32 MineIndex);
 
 	UFUNCTION(Server, Reliable)
 	void ServerSetPlayerIdentity(const FString& Name, uint8 ColorIndex);
@@ -309,6 +310,8 @@ protected:
 	/** 本端最近一次看到的矿洞实例版本；版本变化时重新等待本端全部矿块就绪。 */
 	int32 M2MineSeenRevision = 0;
 	int32 M2MineClientStreamingRevision = 0;
+	int32 M2MineClientStreamingIndex = INDEX_NONE;
+	int32 M2RequestedMineIndex = INDEX_NONE;
 	TWeakObjectPtr<APlayerState> IdentitySubmittedFor;
 	bool bPlayerIdentityAccepted = false;
 	/** 仅客户端：当前版本是否已经上报过就绪（每个版本只报一次）。 */
@@ -318,4 +321,5 @@ protected:
 	double M2MineEntryCompletedAt = -1.0;
 	/** 服务器副本上记录的、该连接已 ACK 的矿洞版本。 */
 	int32 M2MineReadyRevision = 0;
+	int32 M2ReadyMineIndex = INDEX_NONE;
 };

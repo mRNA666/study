@@ -83,19 +83,19 @@ public:
 
 	// ---------------- M2 每日共享矿洞 ----------------
 
-	/** 当天第一次有效下矿请求触发流送，换日清理后复位。 */
-	UPROPERTY(Replicated)
-	bool bM2MineLoadRequested = false;
-
 	/**
-	 * 当前版本预期的矿块总数；0 = 尚未得到生成计划。
-	 * 客户端用它与本端已建好网格/碰撞的 ADigVolume 数量对照，全部就绪后才通知服务器可以传送。
+	 * 各矿洞的预期矿块数。INDEX_NONE = 未请求，0 = 正在规划。
 	 */
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Mine")
-	int32 M2MineExpectedVolumes = 0;
+	TArray<int32> M2MineVolumesByType;
+
+	int32 GetM2MineVolumeCount(int32 MineIndex) const
+	{
+		return M2MineVolumesByType.IsValidIndex(MineIndex) ? M2MineVolumesByType[MineIndex] : INDEX_NONE;
+	}
 
 	/**
-	 * 共享矿洞实例版本。每天清理、以及当天首次生成时都会递增；
+	 * 当天各共享矿洞共用的版本号，换日时递增。
 	 * 客户端只在当前版本的矿块全部就绪后上报一次，服务器不会接受上一天的旧 ACK。
 	 */
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Mine")

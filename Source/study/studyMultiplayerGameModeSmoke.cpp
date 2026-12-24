@@ -2327,7 +2327,7 @@ void AstudyMultiplayerGameMode::TickM2MerchantSmoke(double Now)
 			return;
 		}
 		// Enter the generated lift cab at the procedural mine origin to exercise auto-stash.
-		SendM2MerchantSmokeTeleport(S0, StudyMineLevel::SandstoneOrigin() + FVector(0.f, 0.f, 130.f));
+		SendM2MerchantSmokeTeleport(S0, StudyMineLevel::SharedMineOrigin() + FVector(0.f, 0.f, 130.f));
 		M2MerchantSmokeNextActionTime = Now + 1.2;
 		M2_MERCHANT_NEXT(WaitUnloadZone);
 		return;
@@ -2596,7 +2596,7 @@ void AstudyMultiplayerGameMode::TickM2LobbySmoke(double Now)
 	{
 		if (GS->GetPhase() != EGamePhase::WaitingToStart || GS->GetReadyPlayerCount() != 0
 			|| GS->GetDayIndex() != 1 || !FMath::IsNearlyEqual(GS->GetClockMinutes(), 480.f, 0.001f)
-			|| GS->M2MineExpectedVolumes != 223)
+			|| GS->GetM2MineVolumeCount(StudyMineLevel::SandstoneIndex) != 223)
 		{
 			FailSmoke(TEXT("创建房间/四人等待时不是 WaitingToStart 或时钟已经被推进"));
 			return;
@@ -2753,11 +2753,11 @@ void AstudyMultiplayerGameMode::TickM2MineDailySmoke(double Now)
 		{
 			return;
 		}
-		if (GS->GetDayIndex() != 1 || GS->M2MineExpectedVolumes != 223
+		if (GS->GetDayIndex() != 1 || GS->GetM2MineVolumeCount(StudyMineLevel::SandstoneIndex) != 223
 			|| Generators != 1 || Volumes != 223 || Holes != 0 || Drops != 0)
 		{
 			FailSmoke(FString::Printf(TEXT("四人在营地等待时矿洞未正确预加载：Generators=%d Volumes=%d Holes=%d Drops=%d Expected=%d"),
-				Generators, Volumes, Holes, Drops, GS->M2MineExpectedVolumes));
+				Generators, Volumes, Holes, Drops, GS->GetM2MineVolumeCount(StudyMineLevel::SandstoneIndex)));
 			return;
 		}
 		UE_LOG(LogTemp, Log, TEXT("[M2MineSmoke] 初始 OK：四人都已连入营地，矿洞预加载完成（223 块、无洞、无掉落）"));
@@ -2786,14 +2786,14 @@ void AstudyMultiplayerGameMode::TickM2MineDailySmoke(double Now)
 			return;
 		}
 		if (Generators != 1 || Volumes != 223 || Holes != 0 || Drops != 0
-			|| !IsValid(SharedMineGenerator) || GS->M2MineExpectedVolumes != 223)
+			|| !IsValid(SharedMineGenerators[StudyMineLevel::SandstoneIndex]) || GS->GetM2MineVolumeCount(StudyMineLevel::SandstoneIndex) != 223)
 		{
 			FailSmoke(FString::Printf(TEXT("首次按需下矿后矿洞不完整：Gen=%d Vol=%d Holes=%d Drops=%d Expected=%d"),
-				Generators, Volumes, Holes, Drops, GS->M2MineExpectedVolumes));
+				Generators, Volumes, Holes, Drops, GS->GetM2MineVolumeCount(StudyMineLevel::SandstoneIndex)));
 			return;
 		}
 		M2MineDailySmokeFirstRevision = GS->M2MineRevision;
-		M2MineDailySmokeFirstGenerator = SharedMineGenerator;
+		M2MineDailySmokeFirstGenerator = SharedMineGenerators[StudyMineLevel::SandstoneIndex];
 		UE_LOG(LogTemp, Log,
 			TEXT("[M2MineSmoke] 按需生成/同日共享 OK：slot0 与 slot1 都进入同一座矿洞（唯一生成器，223 块满矿，版本=%d），此前营地等待时已预加载"),
 			M2MineDailySmokeFirstRevision);
@@ -2852,10 +2852,10 @@ void AstudyMultiplayerGameMode::TickM2MineDailySmoke(double Now)
 		{
 			return;
 		}
-		if (Generators != 1 || Volumes != 223 || Holes != 0 || Drops != 0 || GS->M2MineExpectedVolumes != 223 || GS->M2MineRevision <= M2MineDailySmokeFirstRevision || M2MineDailySmokeFirstGenerator.Get() == SharedMineGenerator.Get())
+		if (Generators != 1 || Volumes != 223 || Holes != 0 || Drops != 0 || GS->GetM2MineVolumeCount(StudyMineLevel::SandstoneIndex) != 223 || GS->M2MineRevision <= M2MineDailySmokeFirstRevision || M2MineDailySmokeFirstGenerator.Get() == SharedMineGenerators[StudyMineLevel::SandstoneIndex].Get())
 		{
 			FailSmoke(FString::Printf(TEXT("第 2 天重置不干净：Gen=%d Vol=%d Holes=%d Drops=%d Expected=%d"),
-				Generators, Volumes, Holes, Drops, GS->M2MineExpectedVolumes));
+				Generators, Volumes, Holes, Drops, GS->GetM2MineVolumeCount(StudyMineLevel::SandstoneIndex)));
 			return;
 		}
 		UE_LOG(LogTemp, Log, TEXT("[M2MineSmoke] 每日重置 OK：进入第 2 天后旧矿洞已销毁且新满矿预加载完成（Expected=223）"));
@@ -2889,12 +2889,12 @@ void AstudyMultiplayerGameMode::TickM2MineDailySmoke(double Now)
 			return;
 		}
 		if (Generators != 1 || Volumes != 223 || Holes != 0 || Drops != 0
-			|| GS->M2MineExpectedVolumes != 223
+			|| GS->GetM2MineVolumeCount(StudyMineLevel::SandstoneIndex) != 223
 			|| GS->M2MineRevision <= M2MineDailySmokeFirstRevision
-			|| M2MineDailySmokeFirstGenerator.Get() == SharedMineGenerator.Get())
+			|| M2MineDailySmokeFirstGenerator.Get() == SharedMineGenerators[StudyMineLevel::SandstoneIndex].Get())
 		{
 			FailSmoke(FString::Printf(TEXT("第 2 天首次下矿未生成全新矿洞：Gen=%d Vol=%d Holes=%d Drops=%d Expected=%d Rev=%d(旧=%d)"),
-				Generators, Volumes, Holes, Drops, GS->M2MineExpectedVolumes,
+				Generators, Volumes, Holes, Drops, GS->GetM2MineVolumeCount(StudyMineLevel::SandstoneIndex),
 				GS->M2MineRevision, M2MineDailySmokeFirstRevision));
 			return;
 		}

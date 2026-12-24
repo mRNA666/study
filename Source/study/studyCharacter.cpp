@@ -60,7 +60,7 @@ namespace
 		if (!World) { return Result; }
 		const AstudyGameState* GS = World->GetGameState<AstudyGameState>();
 		FCollisionQueryParams Params(SCENE_QUERY_STAT(DigOcclusion), false, Requester);
-		if (StudyMineLevel::IsSandstoneWorld(World) || (GS && GS->M2MineRevision > 0))
+		if (StudyMineLevel::IsProceduralMineWorld(World) || (GS && GS->M2MineRevision > 0))
 		{
 			FBox TraceBounds(ForceInit); TraceBounds += Start; TraceBounds += End;
 			// Crystal geometry can protrude outside its anchor's chunk.
@@ -341,7 +341,7 @@ void AstudyCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 {
 	Super::CalcCamera(DeltaTime, OutResult);
 	const AstudyMultiplayerPlayerState* PS = GetPlayerState<AstudyMultiplayerPlayerState>();
-	const bool bInMine = PS ? PS->IsInMine() : StudyMineLevel::IsSandstoneWorld(GetWorld());
+	const bool bInMine = PS ? PS->IsInMine() : StudyMineLevel::IsProceduralMineWorld(GetWorld());
 	if (!bInMine) { return; }
 
 	// Keep the mine camera from compensating for changes in the player's lamp.

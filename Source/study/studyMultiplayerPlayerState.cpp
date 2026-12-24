@@ -58,6 +58,7 @@ void AstudyMultiplayerPlayerState::InitializeForMatch(int32 InSlot)
 	MineTimeLeft = 0.f;
 	MineStopClockMinutes = 0.f;
 	Zone = EStudyPlayerZone::Camp;
+	ActiveMineIndex = INDEX_NONE;
 
 	MyTrips = 0;
 	RouletteProfit = 0;
@@ -104,6 +105,7 @@ void AstudyMultiplayerPlayerState::BeginNewDayOnServer()
 	MineTimeLeft = 0.f;
 	MineStopClockMinutes = 0.f;
 	Zone = EStudyPlayerZone::Camp;
+	ActiveMineIndex = INDEX_NONE;
 	RefreshMandatoryBetDoneOnServer();
 
 	UE_LOG(LogTemp, Log,
@@ -161,7 +163,7 @@ void AstudyMultiplayerPlayerState::SetReadyOnServer(bool bInReady)
 	OnRep_Ready();
 }
 
-void AstudyMultiplayerPlayerState::BeginMiningSessionOnServer(int32 Price, float DurationSeconds, float StopClockMinutes)
+void AstudyMultiplayerPlayerState::BeginMiningSessionOnServer(int32 MineIndex, int32 Price, float DurationSeconds, float StopClockMinutes)
 {
 	if (!HasAuthority() || Zone != EStudyPlayerZone::Camp)
 	{
@@ -174,6 +176,7 @@ void AstudyMultiplayerPlayerState::BeginMiningSessionOnServer(int32 Price, float
 	RightsBoughtToday++;
 	MyTrips++;
 	Zone = EStudyPlayerZone::Mine;
+	ActiveMineIndex = MineIndex;
 	MineTimeLeft = FMath::Max(0.f, DurationSeconds);
 	MineStopClockMinutes = FMath::Max(0.f, StopClockMinutes);
 
@@ -200,6 +203,7 @@ void AstudyMultiplayerPlayerState::EndMiningSessionOnServer()
 
 	const bool bWasInMine = Zone == EStudyPlayerZone::Mine;
 	Zone = EStudyPlayerZone::Camp;
+	ActiveMineIndex = INDEX_NONE;
 	MineTimeLeft = 0.f;
 	MineStopClockMinutes = 0.f;
 
@@ -268,6 +272,7 @@ void AstudyMultiplayerPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimePr
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, MineTimeLeft);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, MineStopClockMinutes);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, Zone);
+	DOREPLIFETIME(AstudyMultiplayerPlayerState, ActiveMineIndex);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, MyTrips);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, RouletteProfit);
 

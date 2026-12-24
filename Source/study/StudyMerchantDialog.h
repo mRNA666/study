@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "StudyMineLevel.h"
 
 // Shared presentation only: the caller supplies state and owns all transactions.
 namespace StudyMerchantDialog
@@ -7,9 +8,21 @@ namespace StudyMerchantDialog
 	inline const TCHAR* EmptyAppraiser() { return TEXT("你去买点好玩意儿回来再找我。"); }
 	inline TArray<FString> Leave() { return { TEXT("离开") }; }
 
-	inline FString MineBody(int32 Cash, int32 Bought, int32 MaxRights, int32 Price)
+	inline FString MineBody(int32 Cash, int32 Bought, int32 MaxRights)
 	{
-		return FString::Printf(TEXT("现金：%d 币\n今天已买 %d / %d 次\n一次开采 %d 币，能挖 3 分钟，到点自动送回营地"), Cash, Bought, MaxRights, Price);
+		return FString::Printf(TEXT("现金：%d 币\n今天已买 %d / %d 次\n每次可开采 3 分钟，到点自动送回营地。"), Cash, Bought, MaxRights);
+	}
+
+	inline TArray<FString> MineOptions()
+	{
+		TArray<FString> Options;
+		Options.Reserve(StudyMineLevel::MineCount + 1);
+		for (int32 MineIndex = 0; MineIndex < StudyMineLevel::MineCount; ++MineIndex)
+		{
+			Options.Add(FString::Printf(TEXT("%s矿洞：-%d"), StudyMineLevel::MineName(MineIndex), StudyMineLevel::MinePrice(MineIndex)));
+		}
+		Options.Add(TEXT("离开"));
+		return Options;
 	}
 
 	inline FString BankBody(int32 Cash, int32 Owed, int32 Limit, int32 Room, float DailyRate, int32 Interest)

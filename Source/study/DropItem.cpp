@@ -259,12 +259,11 @@ void ADropItem::InitDrop(float InWeightKg, float InGoldContent, float TargetSize
 	WeightKg = InWeightKg;
 	if (GoldMeshComp && InOreVolumeCm3 > 0.f)
 	{
-		// Numerical value and physical weight use the whole excavated gold-ore volume.
-		// Only the silhouette volume is clamped; clamping it must not create/destroy value.
-		WeightKg = StudyGoldDropRules::WeightKgFromOreVolume(InOreVolumeCm3);
 		GoldVisual.Seed = FMath::RandRange(1, MAX_int32 - 1);
 		GoldVisual.VolumeCm3 = StudyGoldDropRules::VisualVolumeCm3FromOreVolume(InOreVolumeCm3);
-		GoldGrams = StudyGoldDropRules::GoldGramsFromOreVolume(InOreVolumeCm3);
+		const float YieldFraction = StudyGoldDropRules::YieldFractionFromOreVolume(InOreVolumeCm3);
+		WeightKg = FMath::Lerp(.1f, 5.f, YieldFraction);
+		GoldGrams = FMath::Lerp(.01f, 2.f, YieldFraction);
 		GoldContent = 0.f;
 		bIsRubble = false;
 		VisualScale = FVector::OneVector;

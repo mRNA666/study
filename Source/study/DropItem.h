@@ -20,29 +20,28 @@ struct FProceduralGoldDropVisual
 	UPROPERTY() float VolumeCm3 = 0.f;
 };
 
-/**
- * Procedural gold drop rules. All three values are driven by the actual gold-bearing
- * volume carved from the rock (OreVolumeCm3) — not by the rock brush volume, the fixed
- * legacy size tiers, or the clamped visual mesh volume.
- */
+/** Procedural gold drop size, weight and recoverable gold. */
 namespace StudyGoldDropRules
 {
-	/** 4000 cm³ of excavated gold ore yields 1 g of recoverable gold. */
-	inline constexpr float CubicCentimetersPerGoldGram = 4000.f;
-	/** 1000 cm³ of excavated gold ore weighs 1 kg (1 g/cm³ for the game's ore). */
-	inline constexpr float CubicCentimetersPerKilogram = 1000.f;
-
-	inline float WeightKgFromOreVolume(float OreVolumeCm3)
+	inline float YieldFractionFromOreVolume(float OreVolumeCm3)
 	{
-		return FMath::Max(0.f, OreVolumeCm3) / CubicCentimetersPerKilogram;
+		// Rounded quartiles and 95th percentile from existing drop logs, with the
+		// full 35 cm brush sphere as the upper endpoint (4/3 * pi * 35^3).
+		static constexpr float Volumes[] = {0.f, 3500.f, 19000.f, 38000.f, 52000.f, 179594.38f};
+		static constexpr float Fractions[] = {0.f, .25f, .5f, .75f, .95f, 1.f};
+		for (int32 Index = 1; Index < UE_ARRAY_COUNT(Volumes); ++Index)
+		{
+			if (OreVolumeCm3 <= Volumes[Index])
+			{
+				const float Alpha = FMath::Clamp((OreVolumeCm3 - Volumes[Index - 1])
+					/ (Volumes[Index] - Volumes[Index - 1]), 0.f, 1.f);
+				return FMath::Lerp(Fractions[Index - 1], Fractions[Index], Alpha);
+			}
+		}
+		return 1.f;
 	}
 
-	inline float GoldGramsFromOreVolume(float OreVolumeCm3)
-	{
-		return FMath::Max(0.f, OreVolumeCm3) / CubicCentimetersPerGoldGram;
-	}
-
-	/** Visual-only silhouette size; clamping here must never change weight or gold value. */
+	/** Finished volume used for the drop mesh. */
 	inline float VisualVolumeCm3FromOreVolume(float OreVolumeCm3)
 	{
 		return FMath::Clamp(OreVolumeCm3 * .5f, 125.f, 8000.f);

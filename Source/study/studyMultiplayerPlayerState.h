@@ -81,6 +81,9 @@ public:
 	UPROPERTY(ReplicatedUsing = OnRep_Zone, BlueprintReadOnly, Category = "Player|State")
 	EStudyPlayerZone Zone = EStudyPlayerZone::Camp;
 
+	UPROPERTY(Replicated)
+	int32 ActiveMineIndex = INDEX_NONE;
+
 	/** 今天已经买了几次开采权（M2 共享世界当前上限 3） */
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Daily")
 	int32 RightsBoughtToday = 0;
@@ -185,7 +188,7 @@ public:
 	 * 只在服务器调用：开始一次开采会话。费用/次数/会话时间由 GameMode 校验并传入。
 	 * 传送到矿洞 spawn 点在 GameMode 里做；这里只改每个 PlayerState 自己的状态。
 	 */
-	void BeginMiningSessionOnServer(int32 Price, float DurationSeconds, float StopClockMinutes);
+	void BeginMiningSessionOnServer(int32 MineIndex, int32 Price, float DurationSeconds, float StopClockMinutes);
 
 	/** 只在服务器调用：推进这名玩家自己的开采倒计时。 */
 	void TickMiningSessionOnServer(float DeltaSeconds);

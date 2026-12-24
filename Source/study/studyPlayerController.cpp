@@ -40,7 +40,6 @@ namespace
 	{
 		return M2CanUseCampService(GS, PS)
 			&& PS->RightsBoughtToday < AstudyGameState::MaxMineRightsPerDay
-			&& PS->Cash >= AstudyGameState::MineRightPrice
 			&& GS->GetClockMinutes() < AstudyGameState::DayEndMinutes - 0.01f;
 	}
 
@@ -126,14 +125,18 @@ void AstudyPlayerController::Tick(float DeltaSeconds)
 	}
 
 	const int32 Revision = GS->M2MineRevision;
+	const int32 MineIndex = M2RequestedMineIndex;
 	if (M2MineClientStreamingRevision > 0
-		&& (!GS->bM2MineLoadRequested || M2MineClientStreamingRevision != Revision))
+		&& (GS->GetM2MineVolumeCount(M2MineClientStreamingIndex) == INDEX_NONE
+			|| M2MineClientStreamingRevision != Revision
+			|| (bM2MineEntryPending && M2MineClientStreamingIndex != MineIndex)))
 	{
-		StudyMineLevel::ReleaseSandstone(GetWorld());
+		StudyMineLevel::ReleaseMine(GetWorld(), M2MineClientStreamingIndex);
 		M2MineClientStreamingRevision = 0;
+		M2MineClientStreamingIndex = INDEX_NONE;
 	}
-	if (!GS->bM2MineLoadRequested
-		|| (!HasAuthority() && !bM2MineEntryPending && M2MineClientStreamingRevision != Revision))
+	const int32 Expected = GS->GetM2MineVolumeCount(MineIndex);
+	if (GS->GetPhase() != EGamePhase::InProgress || Expected == INDEX_NONE || !bM2MineEntryPending)
 	{
 		return;
 	}
@@ -146,16 +149,20 @@ void AstudyPlayerController::Tick(float DeltaSeconds)
 	}
 
 	if (bM2MineReadyReported) { return; }
-	if (!HasAuthority()) { M2MineClientStreamingRevision = Revision; }
+	if (!HasAuthority())
+	{
+		M2MineClientStreamingRevision = Revision;
+		M2MineClientStreamingIndex = MineIndex;
+	}
 	bool bLoadFailed = false;
-	ULevel* MineLevel = StudyMineLevel::EnsureSandstoneLoaded(GetWorld(), bLoadFailed);
+	ULevel* MineLevel = StudyMineLevel::EnsureMineLoaded(GetWorld(), MineIndex, bLoadFailed);
 	if (bLoadFailed && bM2MineEntryPending)
 	{
 		bM2MineEntryPending = false;
-		ServerRequestMineAction(false);
+		ServerRequestMineAction(false, MineIndex);
 		UE_LOG(LogTemp, Error, TEXT("[M2Mine] 本端无法加载矿洞关卡，已取消下矿请求"));
 	}
-	if (!MineLevel || GS->M2MineExpectedVolumes <= 0) { return; }
+	if (!MineLevel || Expected <= 0) { return; }
 
 	bool bFixturesReady = false;
 	for (TActorIterator<AMineGenerator> It(GetWorld()); It; ++It)
@@ -178,17 +185,17 @@ void AstudyPlayerController::Tick(float DeltaSeconds)
 		}
 	}
 
-	M2MineMeshProgress = FMath::Min(float(Ready) / GS->M2MineExpectedVolumes, .99f);
-	if (!bFixturesReady || Total != GS->M2MineExpectedVolumes || Ready != GS->M2MineExpectedVolumes)
+	M2MineMeshProgress = FMath::Min(float(Ready) / Expected, .99f);
+	if (!bFixturesReady || Total != Expected || Ready != Expected)
 	{
 		return;
 	}
 
 	bM2MineReadyReported = true;
-	ServerM2MineMeshesReady(Revision);
+	ServerM2MineMeshesReady(Revision, MineIndex);
 	UE_LOG(LogTemp, Log,
 		TEXT("[M2Mine] 客户端矿洞网格就绪：%d/%d 块，版本=%d，slot=%d，帧=%llu"),
-		Ready, GS->M2MineExpectedVolumes, Revision, LocalPS->GetSlotIndex(),
+		Ready, Expected, Revision, LocalPS->GetSlotIndex(),
 		static_cast<unsigned long long>(GFrameCounter));
 }
 
@@ -215,9 +222,15 @@ float AstudyPlayerController::GetM2MineEntryProgress(int32 Revision) const
 	return M2MineSeenRevision == Revision ? M2MineMeshProgress : 0.f;
 }
 
-void AstudyPlayerController::ClientSetM2MineEntryPending_Implementation(bool bPending, bool bEnteredMine)
+void AstudyPlayerController::ClientSetM2MineEntryPending_Implementation(bool bPending, bool bEnteredMine, int32 MineIndex)
 {
 	bM2MineEntryPending = bPending;
+	if (bPending)
+	{
+		M2RequestedMineIndex = MineIndex;
+		bM2MineReadyReported = false;
+		M2MineMeshProgress = 0.f;
+	}
 	M2MineEntryCompletedAt = bEnteredMine ? FPlatformTime::Seconds() : -1.0;
 }
 
@@ -272,16 +285,16 @@ void AstudyPlayerController::RequestSetReady(bool bWantsReady)
 	ServerSetReady(bWantsReady);
 }
 
-void AstudyPlayerController::RequestMineAction(bool bEnterMine)
+void AstudyPlayerController::RequestMineAction(bool bEnterMine, int32 MineIndex)
 {
 	UE_LOG(LogTemp, Log, TEXT("[M2World] RequestMineAction：本地请求 %s | NetMode=%d | IsLocal=%d"),
 		bEnterMine ? TEXT("下矿") : TEXT("提前回营地"), static_cast<int32>(GetNetMode()), IsLocalController() ? 1 : 0);
 
 	// 只发请求；扣钱、次数、Zone、传送全部由服务器校验后决定。
-	ServerRequestMineAction(bEnterMine);
+	ServerRequestMineAction(bEnterMine, MineIndex);
 }
 
-void AstudyPlayerController::ServerRequestMineAction_Implementation(bool bEnterMine)
+void AstudyPlayerController::ServerRequestMineAction_Implementation(bool bEnterMine, int32 MineIndex)
 {
 	AstudyMultiplayerGameMode* GM = GetWorld() ? Cast<AstudyMultiplayerGameMode>(GetWorld()->GetAuthGameMode()) : nullptr;
 	if (!GM)
@@ -290,7 +303,7 @@ void AstudyPlayerController::ServerRequestMineAction_Implementation(bool bEnterM
 		return;
 	}
 
-	GM->HandleMineActionRequest(this, bEnterMine);
+	GM->HandleMineActionRequest(this, bEnterMine, MineIndex);
 }
 
 void AstudyPlayerController::RequestUnload()
@@ -420,11 +433,11 @@ void AstudyPlayerController::ServerSetReady_Implementation(bool bWantsReady)
 	GM->HandleReadyRequest(this, bWantsReady);
 }
 
-void AstudyPlayerController::ServerM2MineMeshesReady_Implementation(int32 Revision)
+void AstudyPlayerController::ServerM2MineMeshesReady_Implementation(int32 Revision, int32 MineIndex)
 {
 	const UWorld* World = GetWorld();
 	const AstudyGameState* GS = World ? World->GetGameState<AstudyGameState>() : nullptr;
-	if (!GS || !GS->bM2MineLoadRequested || GS->M2MineRevision != Revision || GS->M2MineExpectedVolumes <= 0)
+	if (!GS || GS->M2MineRevision != Revision || GS->GetM2MineVolumeCount(MineIndex) <= 0)
 	{
 		UE_LOG(LogTemp, Log, TEXT("[M2Mine] 忽略过期的客户端矿洞就绪 ACK：Revision=%d，当前=%d（%s）"),
 			Revision, GS ? GS->M2MineRevision : -1, *GetNameSafe(this));
@@ -432,9 +445,10 @@ void AstudyPlayerController::ServerM2MineMeshesReady_Implementation(int32 Revisi
 	}
 
 	M2MineReadyRevision = Revision;
+	M2ReadyMineIndex = MineIndex;
 	const AstudyMultiplayerPlayerState* StudyPS = GetPlayerState<AstudyMultiplayerPlayerState>();
 	UE_LOG(LogTemp, Log, TEXT("[M2Mine] 服务器收到客户端矿洞就绪：%s slot=%d 版本=%d 矿块=%d"),
-		*GetNameSafe(this), StudyPS ? StudyPS->GetSlotIndex() : -1, Revision, GS->M2MineExpectedVolumes);
+		*GetNameSafe(this), StudyPS ? StudyPS->GetSlotIndex() : -1, Revision, GS->GetM2MineVolumeCount(MineIndex));
 }
 
 void AstudyPlayerController::StudyReady()
@@ -730,18 +744,17 @@ void AstudyPlayerController::OpenM2MerchantPage(EStudyM2DialogPage Page, const F
 		return;
 	case EMerchantKind::BuyMineRight:
 	{
-		FString Body = StudyMerchantDialog::MineBody(PS->Cash, PS->RightsBoughtToday, AstudyGameState::MaxMineRightsPerDay, AstudyGameState::MineRightPrice) + TEXT("\n\n");
+		FString Body = StudyMerchantDialog::MineBody(PS->Cash, PS->RightsBoughtToday, AstudyGameState::MaxMineRightsPerDay) + TEXT("\n\n");
 		if (M2CanUseMineManager(GS, PS))
 		{
 			Body += TEXT("要现在买开采权下矿吗？");
 			AppendWarning(Body);
-			OpenOptions(Body, { TEXT("买开采权并下矿（4,000 币）"), TEXT("离开") });
+			OpenOptions(Body, StudyMerchantDialog::MineOptions());
 		}
 		else
 		{
 			if (PS->IsInMine()) { Body += TEXT("你已经在矿洞里了。"); }
 			else if (PS->RightsBoughtToday >= AstudyGameState::MaxMineRightsPerDay) { Body += TEXT("今天的开采权已经用完了，明天再来。"); }
-			else if (PS->Cash < AstudyGameState::MineRightPrice) { Body += TEXT("手头现金不足 4,000 币。"); }
 			else { Body += TEXT("已经到 20:00 收工时间了，明天再来。"); }
 			AppendWarning(Body);
 			OpenOptions(Body, { TEXT("离开") });
@@ -921,10 +934,10 @@ bool AstudyPlayerController::HandleM2DialogOption(AMerchant* Merchant, int32 Ind
 		if (Index == 0 && PS->IsInMine()) { RequestMineAction(false); }
 		return true;
 	case EMerchantKind::BuyMineRight:
-		if (Index == 0 && M2CanUseMineManager(GS, PS))
+		if (StudyMineLevel::IsValidMineIndex(Index) && M2CanUseMineManager(GS, PS))
 		{
 			CloseM2MerchantState();
-			RequestMineAction(true);
+			RequestMineAction(true, Index);
 		}
 		else
 		{

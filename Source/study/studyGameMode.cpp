@@ -61,7 +61,7 @@ AstudyGameMode::AstudyGameMode()
 void AstudyGameMode::InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage)
 {
 	Super::InitGame(MapName, Options, ErrorMessage);
-	if (!StudyMineLevel::IsSandstoneWorld(GetWorld())) { return; }
+	if (!StudyMineLevel::IsProceduralMineWorld(GetWorld())) { return; }
 	for (TActorIterator<APlayerStart> It(GetWorld()); It; ++It) { return; }
 	// A newly created empty level has no PlayerStart. Provide a safe prototype
 	// start without writing anything into the user's level asset.
@@ -363,9 +363,10 @@ void AstudyGameMode::EnsureWorldBasics()
 	}
 
 	const FString MapName = World->GetMapName();
-	if (StudyMineLevel::IsSandstoneWorld(World))
+	const int32 MineIndex = StudyMineLevel::FindMineIndex(World);
+	if (MineIndex != INDEX_NONE)
 	{
-		// The official sandstone mine uses the continuous procedural generator.
+		// All four mines share the continuous generator and use their own rock material.
 		FVector Origin = FVector::ZeroVector;
 		for (TActorIterator<APlayerStart> It(World); It; ++It)
 		{
@@ -379,6 +380,7 @@ void AstudyGameMode::EnsureWorldBasics()
 		if (AMineGenerator* Mine = World->SpawnActor<AMineGenerator>(AMineGenerator::StaticClass(), Transform, Params))
 		{
 			Mine->bContinuousMine = true;
+			Mine->RockMaterial = StudyMineLevel::LoadRockMaterial(MineIndex);
 			Mine->FinishSpawning(Transform);
 		}
 		return;
@@ -445,7 +447,7 @@ void AstudyGameMode::Tick(float DeltaSeconds)
 	{
 		return;
 	}
-	if (StudyMineLevel::IsSandstoneWorld(GetWorld()))
+	if (StudyMineLevel::IsProceduralMineWorld(GetWorld()))
 	{
 		for (TActorIterator<AMineGenerator> It(GetWorld()); It; ++It)
 		{

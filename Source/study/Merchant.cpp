@@ -158,7 +158,7 @@ bool AMerchant::Interact(AstudyCharacter* Character)
 	}
 
 	Character->SetDialogMerchant(this);
-	bBuyFailed = false;
+	FailedMinePrice = 0;
 	SellFlow = 0;
 	PendingBrass = 0.f;
 
@@ -451,20 +451,17 @@ void AMerchant::BuildDialog(AstudyCharacter* Character)
 	}
 	else
 	{
-		Options.Add(FString::Printf(TEXT("买开采权（%d 币）"), MineRightPrice));
-		Options.Add(TEXT("不买了"));
+		Options = StudyMerchantDialog::MineOptions();
 	}
 
 	// 钱不够的提示写在正文最前面，一眼能看到
 	FString BuyBody;
-	if (bBuyFailed)
+	if (FailedMinePrice > GI->Cash)
 	{
-		const int32 Short_ = FMath::Max(MineRightPrice - GI->Cash, 0);
-		BuyBody = FString::Printf(TEXT("⚠ 金钱不够！要 %d 币，你只有 %d 币（还差 %d）\n\n"),
-			MineRightPrice, GI->Cash, Short_);
+		BuyBody = FString::Printf(TEXT("现金不足，还差 %d 币。\n\n"), FailedMinePrice - GI->Cash);
 	}
 
-	BuyBody += StudyMerchantDialog::MineBody(GI->Cash, GI->RightsBoughtToday, UstudyGameInstance::MaxMineRightsPerDay, MineRightPrice);
+	BuyBody += StudyMerchantDialog::MineBody(GI->Cash, GI->RightsBoughtToday, UstudyGameInstance::MaxMineRightsPerDay);
 
 	Character->OpenOptionDialog(DisplayName, BuyBody, Options);
 }
@@ -695,7 +692,7 @@ void AMerchant::OnDialogOption(AstudyCharacter* Character, int32 Index)
 	}
 
 	// ---- 卖开采权 ----
-	if (Index != 0)
+	if (!StudyMineLevel::IsValidMineIndex(Index))
 	{
 		return;
 	}
@@ -707,9 +704,9 @@ void AMerchant::OnDialogOption(AstudyCharacter* Character, int32 Index)
 	}
 
 	// 钱不够：标一下，让对话框弹提示
-	if (!BuyMineRight())
+	if (!BuyMineRight(Index))
 	{
-		bBuyFailed = true;
+		FailedMinePrice = StudyMineLevel::MinePrice(Index);
 		BuildDialog(Character);
 	}
 }
@@ -1491,7 +1488,7 @@ void AMerchant::SettleGoldSale(AstudyCharacter* Character, float SellGrams, floa
 	ShowResult(Character, Body);
 }
 
-bool AMerchant::BuyMineRight()
+bool AMerchant::BuyMineRight(int32 MineIndex)
 {
 	UstudyGameInstance* GI = GetRun(this);
 	if (!GI)
@@ -1499,20 +1496,21 @@ bool AMerchant::BuyMineRight()
 		return false;
 	}
 
-	if (GI->Cash < MineRightPrice)
+	const int32 Price = StudyMineLevel::MinePrice(MineIndex);
+	if (GI->Cash < Price)
 	{
-		UE_LOG(LogTemp, Log, TEXT("[Merchant] %s：金钱不够（要 %d，只有 %d）"), *DisplayName, MineRightPrice, GI->Cash);
+		UE_LOG(LogTemp, Log, TEXT("[Merchant] %s：金钱不够（要 %d，只有 %d）"), *DisplayName, Price, GI->Cash);
 		return false;
 	}
 
-	GI->Cash -= MineRightPrice;
+	GI->Cash -= Price;
 	GI->RightsBoughtToday++;
 	GI->MyTrips++;
 
 	// 2D：柜台就在面前，不需要衰减定位
 	UGameplayStatics::PlaySound2D(this, StudySounds::Cash(), 0.9f);
 
-	EnterMine();
+	EnterMine(MineIndex);
 
 	const int32 StartH = FMath::FloorToInt(GI->ClockMinutes / 60.f);
 	const int32 StartM = FMath::FloorToInt(GI->ClockMinutes) % 60;
@@ -1520,13 +1518,13 @@ bool AMerchant::BuyMineRight()
 	const int32 StopM = FMath::FloorToInt(GI->MineStopClockMinutes) % 60;
 
 	UE_LOG(LogTemp, Log, TEXT("[Merchant] %s：开采权买到（今天第 %d/%d 次，花了 %d 币），%02d:%02d 采到 %02d:%02d"),
-		*DisplayName, GI->RightsBoughtToday, UstudyGameInstance::MaxMineRightsPerDay, MineRightPrice,
+		*DisplayName, GI->RightsBoughtToday, UstudyGameInstance::MaxMineRightsPerDay, Price,
 		StartH, StartM, StopH, StopM);
 
 	return true;
 }
 
-void AMerchant::EnterMine()
+void AMerchant::EnterMine(int32 MineIndex)
 {
 	UstudyGameInstance* GI = GetRun(this);
 	if (!GI)
@@ -1546,7 +1544,7 @@ void AMerchant::EnterMine()
 		GI->ClockMinutes + UstudyGameInstance::MineDurationSeconds * GameMinutesPerSecond,
 		UstudyGameInstance::DayEndMinutes);
 
-	UGameplayStatics::OpenLevel(this, FName(StudyMineLevel::SandstoneMapPackage));
+	UGameplayStatics::OpenLevel(this, FName(StudyMineLevel::MapPackage(MineIndex)));
 }
 
 bool AMerchant::GoMineOnLoan(AstudyCharacter* Character)
@@ -1577,7 +1575,7 @@ bool AMerchant::GoMineOnLoan(AstudyCharacter* Character)
 
 	UGameplayStatics::PlaySound2D(this, StudySounds::Cash(), 0.9f);
 
-	EnterMine();
+	EnterMine(StudyMineLevel::SandstoneIndex);
 	return true;
 }
 

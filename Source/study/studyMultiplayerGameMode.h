@@ -50,9 +50,9 @@ public:
 
 	/**
 	 * 服务器权威入口：下矿 / 提前回营地请求（原型阶段由 HUD 按钮或 G 键触发）。
-	 * 传送到哪个坐标由服务器的地图 spawn 标记决定；客户端只传一个 bool。
+	 * 客户端选择矿洞，报价、次数和传送位置由服务器决定。
 	 */
-	bool HandleMineActionRequest(APlayerController* Requester, bool bEnterMine);
+	bool HandleMineActionRequest(APlayerController* Requester, bool bEnterMine, int32 MineIndex = 0);
 
 	/** 服务器权威入口：在营地把背上的石头卸下，含金转入每人的库存黄金 GoldGrams。 */
 	bool HandleUnloadRequest(APlayerController* Requester);
@@ -112,32 +112,29 @@ private:
 	void TickMiningSessions(float DeltaSeconds);
 
 	/**
-	 * 每日共享矿洞（当前只实现一种矿洞，类型由后续版本接入）：
-	 * - 当天第一次有效的下矿请求触发加载；
-	 * - 同一天所有人进的是同一座矿洞，挖洞/掉落共享；
-	 * - 全员睡觉换日时清除旧矿洞。
+	 * 每种矿洞当天首次有人购买时加载，选同一矿洞的玩家共享挖掘进度。
 	 */
-	AMineGenerator* EnsureSharedMineForToday(bool& bLoadFailed);
+	AMineGenerator* EnsureSharedMineForToday(int32 MineIndex, bool& bLoadFailed);
 	void TickPendingMineEntries();
-	void CancelPendingMineEntries();
+	void CancelPendingMineEntries(int32 MineIndex = INDEX_NONE);
 	void TickMinePreparation();
 	double NextDayMineResetAt = -1.0;
-	bool CompleteMineEntry(APlayerController* Requester);
+	bool CompleteMineEntry(APlayerController* Requester, int32 MineIndex);
 	bool RemovePendingMineEntry(APlayerController* Requester);
 	void ResetSharedMineForNewDay();
 
 	/** 已通过下矿校验、正在等待矿洞生成 / 本端矿块网格就绪的请求。 */
-	TArray<TWeakObjectPtr<APlayerController>> PendingMineEntries;
+	TMap<TWeakObjectPtr<APlayerController>, int32> PendingMineEntries;
 
 	/** 服务器当前这一天的共享矿洞生成器；换日清理后置空，下次有人下矿再创建。 */
 	UPROPERTY(Transient)
-	TObjectPtr<AMineGenerator> SharedMineGenerator;
+	TArray<TObjectPtr<AMineGenerator>> SharedMineGenerators;
 
 	/** 从地图标记里找某座位、某区域的传送目标（没找到时给安全兜底）。 */
-	FTransform FindM2SpawnTransform(EStudyPlayerZone Zone, int32 Slot) const;
+	FTransform FindM2SpawnTransform(EStudyPlayerZone Zone, int32 Slot, int32 MineIndex) const;
 
 	/** 只传送这一名玩家的 Pawn 到目标区域（不切关卡，不影响其他玩家）。 */
-	bool TeleportPlayerToZone(AstudyMultiplayerPlayerState* PS, EStudyPlayerZone Zone) const;
+	bool TeleportPlayerToZone(AstudyMultiplayerPlayerState* PS, EStudyPlayerZone Zone, int32 MineIndex = 0) const;
 
 	/** 服务器把一名在矿洞的玩家送回营地并清除其开采会话。 */
 	void ReturnPlayerToCampOnServer(AstudyMultiplayerPlayerState* PS, const FString& Reason);

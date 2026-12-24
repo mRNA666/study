@@ -1784,19 +1784,14 @@ void ADigVolume::SpawnDropForRemovedVolume(float RemovedVolumeIn, float SphereVo
 	const double RemovedVolume = RemovedVolumeIn;
 	const double SphereVolume = SphereVolumeIn;
 
-	// ② 旧矿按岩石体积比例分档并给固定重量；程序化矿按实际挖下的金矿体积算重量。
+	// 旧矿按岩石体积比例分档；程序化金块在 InitDrop 里按挖下的金矿体积计量。
 	EDropSize Size = ClassifyDropSize(RemovedVolume, SphereVolume);
 	if (bContinuousMine && OreVolumeCm3 > 0.f && Size == EDropSize::None) { Size = EDropSize::Small; }
 	const double Ratio = (SphereVolume > 0.0) ? (RemovedVolume / SphereVolume) : 0.0;
 
 	const TCHAR* SizeName = TEXT("不掉（碎屑）");
 	double WeightKg = 0.0;
-	if (bContinuousMine)
-	{
-		WeightKg = StudyGoldDropRules::WeightKgFromOreVolume(OreVolumeCm3);
-		SizeName = TEXT("金矿");
-	}
-	else
+	if (!bContinuousMine)
 	{
 		switch (Size)
 		{
@@ -1815,17 +1810,7 @@ void ADigVolume::SpawnDropForRemovedVolume(float RemovedVolumeIn, float SphereVo
 		Grade = MinGrade + (MaxGrade - MinGrade) * FMath::Pow(FMath::FRand(), GradeSkew);
 	}
 
-	if (bContinuousMine)
-	{
-		UE_LOG(LogDig, Warning,
-			TEXT("[Drop] 金矿体积=%.1f cm³ → 重量=%.3f kg（%.0f cm³/kg） | 黄金=%.4f g（%.0f cm³/g） | 外观=%.1f cm³ | 位置=%.1f,%.1f,%.1f"),
-			OreVolumeCm3, WeightKg, StudyGoldDropRules::CubicCentimetersPerKilogram,
-			StudyGoldDropRules::GoldGramsFromOreVolume(OreVolumeCm3),
-			StudyGoldDropRules::CubicCentimetersPerGoldGram,
-			StudyGoldDropRules::VisualVolumeCm3FromOreVolume(OreVolumeCm3),
-			WorldLocation.X, WorldLocation.Y, WorldLocation.Z);
-	}
-	else
+	if (!bContinuousMine)
 	{
 		UE_LOG(LogDig, Warning,
 			TEXT("[Drop] 实心比=%.0f%% 挖掉=%.0f/%.0f cm³ → %s | 重量=%.2f kg | %s | 位置=%.1f,%.1f,%.1f"),
@@ -1864,7 +1849,13 @@ void ADigVolume::SpawnDropForRemovedVolume(float RemovedVolumeIn, float SphereVo
 
 				Drop->InitDrop(WeightKg, Grade, TargetSizeCm, DropMat, LegacyGoldGrams, bContinuousMine,
 					bContinuousMine ? OreVolumeCm3 : 0.f);
-				if (bContinuousMine) { PlaceContinuousMiningDrop(*this, *Drop, WorldLocation, SafeSide); }
+				if (bContinuousMine)
+				{
+					PlaceContinuousMiningDrop(*this, *Drop, WorldLocation, SafeSide);
+					UE_LOG(LogDig, Warning,
+						TEXT("[Drop] 金矿体积=%.1f cm³ | 重量=%.3f kg | 黄金=%.4f g"),
+						OreVolumeCm3, Drop->WeightKg, Drop->GoldGrams);
+				}
 
 				// 石头落地音的"碎块"感（这个素材开头有 100ms 静音，跳过去）
 				if (UWorld* DropWorld = GetWorld())
@@ -1875,7 +1866,7 @@ void ADigVolume::SpawnDropForRemovedVolume(float RemovedVolumeIn, float SphereVo
 				}
 
 				UE_LOG(LogDig, Warning, TEXT("[Drop] 已生成 %s（%.3f kg，%s，值 %.4f g）"),
-					*GetNameSafe(Drop), WeightKg,
+					*GetNameSafe(Drop), Drop->WeightKg,
 					bIsOre ? TEXT("矿石") : TEXT("废石"), Drop->GoldGrams);
 			}
 		}

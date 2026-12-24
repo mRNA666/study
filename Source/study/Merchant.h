@@ -205,7 +205,7 @@ protected:
 	bool GoMineOnLoan(AstudyCharacter* Character);
 
 	/** 下矿：设好计时并切到矿洞（调用前该扣的钱/该记的债已经处理完） */
-	void EnterMine();
+	void EnterMine(int32 MineIndex);
 
 	/** 打开「卖黄金」入口页（三个选项） */
 	void OpenGoldSellPage(AstudyCharacter* Character);
@@ -227,11 +227,11 @@ protected:
 	void ShowResult(AstudyCharacter* Character, const FString& Body);
 
 	/** 尝试买一次开采权并传送进矿洞。返回 false = 钱不够 */
-	bool BuyMineRight();
+	bool BuyMineRight(int32 MineIndex);
 
 	/** 上一次买开采权是不是因为"钱不够"失败（用来在对话框上提示） */
 	UPROPERTY(Transient)
-	bool bBuyFailed = false;
+	int32 FailedMinePrice = 0;
 
 	/** 矿洞向导：玩家是不是刚点过"查看已存放"（点了才把数字写进正文） */
 	UPROPERTY(Transient)
