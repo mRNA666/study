@@ -117,10 +117,11 @@ public:
 	 * @param InGoldGrams     旧版矿石由 ADigVolume 计算的黄金克数
 	 * @param InOreVolumeCm3  实际从岩壁切下的含金矿体积；决定重量、黄金克数，
 	 *                        并单独控制外观网格体积（外观的限幅不影响数值）
+	 * @param InProceduralGoldMaxGrams 矿种对应的单块程序化掉落黄金上限
 	 */
 	void InitDrop(float InWeightKg, float InGoldContent, float TargetSizeCm,
 		UMaterialInterface* InMaterial = nullptr, float InGoldGrams = 0.0f, bool bDeferLaunch = false,
-		float InOreVolumeCm3 = 0.f);
+		float InOreVolumeCm3 = 0.f, float InProceduralGoldMaxGrams = 1.f);
 	UPrimitiveComponent* GetDropPhysicsComponent() const;
 	void ActivateDropPhysics(const FVector& AirDirection);
 	void ShowPendingDrop();

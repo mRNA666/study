@@ -59,6 +59,7 @@ void AstudyMultiplayerPlayerState::InitializeForMatch(int32 InSlot)
 	MineStopClockMinutes = 0.f;
 	Zone = EStudyPlayerZone::Camp;
 	ActiveMineIndex = INDEX_NONE;
+	MiningToolLevel = StudyRules::StartingMiningToolLevel;
 
 	MyTrips = 0;
 	RouletteProfit = 0;
@@ -273,6 +274,7 @@ void AstudyMultiplayerPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimePr
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, MineStopClockMinutes);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, Zone);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, ActiveMineIndex);
+	DOREPLIFETIME(AstudyMultiplayerPlayerState, MiningToolLevel);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, MyTrips);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, RouletteProfit);
 

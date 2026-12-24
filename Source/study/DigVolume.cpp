@@ -2,6 +2,7 @@
 
 #include "DigVolume.h"
 #include "StudyProceduralMine.h"
+#include "StudyMineLevel.h"
 #include "StudyDigMeshComponent.h"
 #include "Async/Async.h"
 #include "UDynamicMesh.h"
@@ -1848,7 +1849,7 @@ void ADigVolume::SpawnDropForRemovedVolume(float RemovedVolumeIn, float SphereVo
 				const float LegacyGoldGrams = bContinuousMine ? 0.f : static_cast<float>(WeightKg) * Grade * GramsPerKgOre * RockMultiplier;
 
 				Drop->InitDrop(WeightKg, Grade, TargetSizeCm, DropMat, LegacyGoldGrams, bContinuousMine,
-					bContinuousMine ? OreVolumeCm3 : 0.f);
+					bContinuousMine ? OreVolumeCm3 : 0.f, StudyMineLevel::GoldDropMaxGrams(MineIndex));
 				if (bContinuousMine)
 				{
 					PlaceContinuousMiningDrop(*this, *Drop, WorldLocation, SafeSide);

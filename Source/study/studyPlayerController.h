@@ -18,6 +18,7 @@ enum class EStudyM2DialogPage : uint8
 {
 	None,
 	MerchantMain,
+	MineConfirm,
 	RouletteAmount,
 	RouletteColor,
 	BankerBorrowAmount,
@@ -250,6 +251,9 @@ protected:
 	UFUNCTION(Server, Reliable)
 	void ServerRequestMineAction(bool bEnterMine, int32 MineIndex);
 
+	UFUNCTION(Server, Reliable)
+	void ServerRequestMiningToolUpgrade(int32 TargetLevel);
+
 	/** 客户端 -> 服务器：本端当前版本的共享矿洞已全部建好网格并烘焙碰撞，可以传送了。 */
 	UFUNCTION(Server, Reliable)
 	void ServerM2MineMeshesReady(int32 Revision, int32 MineIndex);
@@ -303,6 +307,7 @@ protected:
 	TWeakObjectPtr<AMerchant> M2DialogMerchant;
 	EStudyM2DialogPage M2DialogPage = EStudyM2DialogPage::None;
 	int32 M2DialogPendingStake = 0;
+	int32 M2DialogPendingMine = INDEX_NONE;
 	FTimerHandle M2RouletteResultTimer;
 	bool bM2RouletteSpinning = false;
 

@@ -111,7 +111,7 @@ namespace
 	float CarveStudyDigHit(const FStudyDigHit& Hit, float Radius, int32& OutCarved)
 	{
 		OutCarved = 0;
-		if (!Hit.Primary) { return 0.f; }
+		if (!Hit.Primary || Radius <= 0.f) { return 0.f; }
 		float Total = 0.f;
 		float TotalOre = 0.f;
 		ADigVolume* DropSource = nullptr;
@@ -124,7 +124,7 @@ namespace
 			// Allocate previously implicit rock only where this brush needs it.
 			for (TActorIterator<AMineGenerator> It(World); It; ++It)
 			{
-				if (It->bContinuousMine)
+				if (It->bContinuousMine && It->GetLevel() == Hit.Primary->GetLevel())
 				{
 					if (!It->IsEntryReady()) { return 0.f; }
 					It->EnsureContinuousChunksForBrush(Hit.Point, Radius);
@@ -133,6 +133,10 @@ namespace
 			}
 			const FVector Reach(Radius + 160.f);
 			ADigVolume::QueryContinuousChunks(World, FBox(Hit.Point - Reach, Hit.Point + Reach), Neighbors);
+			Neighbors.RemoveAll([&Hit](const ADigVolume* Volume)
+			{
+				return Volume->GetLevel() != Hit.Primary->GetLevel();
+			});
 			// Snapshot the visible ore across every relevant chunk before the
 			// first carve. Gold uncovered by this swing can only yield on a later swing.
 			Hit.Primary->CollectMineableGold(Hit.Point, Radius, ExposedGoldBeforeDig);
@@ -1323,10 +1327,14 @@ void AstudyCharacter::PerformDig()
 	}
 	const FStudyDigHit Hit = FindStudyDigHit(World, this, Start, End);
 	if (!Hit.Primary) { return; }
+	const UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
+	const int32 ToolLevel = GI ? GI->MiningToolLevel : StudyRules::StartingMiningToolLevel;
+	const float Radius = StudyMineLevel::DigRadiusCm(Hit.Primary->MineIndex, ToolLevel, DigRadiusCm);
+	if (Radius <= 0.f) { return; }
 	UGameplayStatics::SpawnSound2D(this, StudySounds::Dig(),
 		0.85f, FMath::FRandRange(0.88f, 1.12f), DigSoundStartTime);
 	int32 Carved = 0;
-	if (CarveStudyDigHit(Hit, DigRadiusCm, Carved) > 0.f)
+	if (CarveStudyDigHit(Hit, Radius, Carved) > 0.f)
 	{
 		TriggerDigShake();
 	}
@@ -1394,9 +1402,11 @@ void AstudyCharacter::ServerRequestDig_Implementation(FVector_NetQuantize Impact
 		return;
 	}
 	LastServerDigTime = Now;
+	const float Radius = StudyMineLevel::DigRadiusCm(Primary->MineIndex, PS->MiningToolLevel, DigRadiusCm);
+	if (Radius <= 0.f) { return; }
 	const FVector ServerImpact = Hit.Point;
 	int32 CarvedVolumes = 0;
-	const float TotalRemovedCm3 = CarveStudyDigHit(Hit, DigRadiusCm, CarvedVolumes);
+	const float TotalRemovedCm3 = CarveStudyDigHit(Hit, Radius, CarvedVolumes);
 	if (Primary->bContinuousMine && TotalRemovedCm3 > 0.f)
 	{
 		ClientPlayMineDigFeedback();

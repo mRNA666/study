@@ -46,6 +46,9 @@ public:
 	// 0 = 单人；多人每次实例化时由服务器设置，避免换日时把旧矿块误计为新矿块。
 	UPROPERTY(Replicated)
 	int32 MineRevision = 0;
+
+	/** 服务端为本矿生成的矿块设置矿种。 */
+	int32 MineIndex = INDEX_NONE;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	bool AreFixturesReady() const { return bFixturesReady; }
 

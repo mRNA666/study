@@ -381,6 +381,7 @@ void AstudyGameMode::EnsureWorldBasics()
 		{
 			Mine->bContinuousMine = true;
 			Mine->RockMaterial = StudyMineLevel::LoadRockMaterial(MineIndex);
+			Mine->MineIndex = MineIndex;
 			Mine->FinishSpawning(Transform);
 		}
 		return;

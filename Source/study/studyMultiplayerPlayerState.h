@@ -84,6 +84,9 @@ public:
 	UPROPERTY(Replicated)
 	int32 ActiveMineIndex = INDEX_NONE;
 
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Mining")
+	int32 MiningToolLevel = StudyRules::StartingMiningToolLevel;
+
 	/** 今天已经买了几次开采权（M2 共享世界当前上限 3） */
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Daily")
 	int32 RightsBoughtToday = 0;

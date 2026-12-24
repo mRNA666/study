@@ -245,7 +245,8 @@ void ADropItem::ApplyDropVisual()
 }
 
 void ADropItem::InitDrop(float InWeightKg, float InGoldContent, float TargetSizeCm,
-	UMaterialInterface* InMaterial, float InGoldGrams, bool bDeferLaunch, float InOreVolumeCm3)
+	UMaterialInterface* InMaterial, float InGoldGrams, bool bDeferLaunch, float InOreVolumeCm3,
+	float InProceduralGoldMaxGrams)
 {
 	if (bDeferLaunch)
 	{
@@ -263,7 +264,7 @@ void ADropItem::InitDrop(float InWeightKg, float InGoldContent, float TargetSize
 		GoldVisual.VolumeCm3 = StudyGoldDropRules::VisualVolumeCm3FromOreVolume(InOreVolumeCm3);
 		const float YieldFraction = StudyGoldDropRules::YieldFractionFromOreVolume(InOreVolumeCm3);
 		WeightKg = FMath::Lerp(.1f, 5.f, YieldFraction);
-		GoldGrams = FMath::Lerp(.01f, 2.f, YieldFraction);
+		GoldGrams = FMath::Lerp(.1f, InProceduralGoldMaxGrams, YieldFraction);
 		GoldContent = 0.f;
 		bIsRubble = false;
 		VisualScale = FVector::OneVector;

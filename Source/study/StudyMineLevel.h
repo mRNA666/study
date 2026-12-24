@@ -16,6 +16,8 @@ namespace StudyMineLevel
 	inline FVector SharedMineOrigin(int32 MineIndex = SandstoneIndex) { return FVector(0.f, 20000.f + 30000.f * MineIndex, 0.f); }
 	const TCHAR* MineName(int32 MineIndex);
 	int32 MinePrice(int32 MineIndex);
+	float GoldDropMaxGrams(int32 MineIndex);
+	float DigRadiusCm(int32 MineIndex, int32 ToolLevel, float BaseRadiusCm);
 	int32 FindMineIndex(const UWorld* World);
 	inline bool IsProceduralMineWorld(const UWorld* World) { return FindMineIndex(World) != INDEX_NONE; }
 	const TCHAR* MapPackage(int32 MineIndex);

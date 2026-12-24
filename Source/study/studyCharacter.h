@@ -64,6 +64,7 @@ protected:
 public:
 	AstudyCharacter();
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	float GetBaseDigRadiusCm() const { return DigRadiusCm; }
 
 	/** 当前负重（kg）。HUD / 蓝图都能读 */
 	UFUNCTION(BlueprintPure, Category = "Bag")

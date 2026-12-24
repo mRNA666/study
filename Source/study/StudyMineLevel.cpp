@@ -13,13 +13,15 @@ namespace
 		const TCHAR* RockMaterial;
 		const TCHAR* Name;
 		int32 Price;
+		float GoldDropMaxGrams;
+		float DigRadiusByToolCm[StudyRules::MaxMiningToolLevel];
 	};
 	constexpr FMineDefinition Mines[StudyMineLevel::MineCount] =
 	{
-		{ TEXT("/Game/Maps/newMine1"), TEXT("/Game/Rock/Texture/M_Rock_Sanst.M_Rock_Sanst"), TEXT("砂岩"), StudyRules::MineRightPrice },
-		{ TEXT("/Game/Maps/newMine2"), TEXT("/Game/Rock/Texture/M_Rock_Pale.M_Rock_Pale"), TEXT("石灰岩"), 8000 },
-		{ TEXT("/Game/Maps/newMine3"), TEXT("/Game/Rock/Texture/M_Rock_Shale.M_Rock_Shale"), TEXT("页岩"), 12000 },
-		{ TEXT("/Game/Maps/newMine4"), TEXT("/Game/Rock/Texture/M_Rock_Granite.M_Rock_Granite"), TEXT("花岗岩"), 20000 }
+		{ TEXT("/Game/Maps/newMine1"), TEXT("/Game/Rock/Texture/M_Rock_Sanst.M_Rock_Sanst"), TEXT("砂岩"), StudyRules::MineRightPrice, 1.f, { 35.f, 35.f, 35.f, 35.f } },
+		{ TEXT("/Game/Maps/newMine2"), TEXT("/Game/Rock/Texture/M_Rock_Pale.M_Rock_Pale"), TEXT("石灰岩"), 8000, 2.f, { 20.f, 35.f, 35.f, 35.f } },
+		{ TEXT("/Game/Maps/newMine3"), TEXT("/Game/Rock/Texture/M_Rock_Shale.M_Rock_Shale"), TEXT("页岩"), 12000, 3.5f, { 10.f, 20.f, 35.f, 35.f } },
+		{ TEXT("/Game/Maps/newMine4"), TEXT("/Game/Rock/Texture/M_Rock_Granite.M_Rock_Granite"), TEXT("花岗岩"), 20000, 5.f, { 0.f, 10.f, 20.f, 35.f } }
 	};
 
 	FString MineInstanceName(int32 MineIndex)
@@ -48,6 +50,18 @@ const TCHAR* StudyMineLevel::MineName(int32 MineIndex)
 int32 StudyMineLevel::MinePrice(int32 MineIndex)
 {
 	return Mines[MineIndex].Price;
+}
+
+float StudyMineLevel::GoldDropMaxGrams(int32 MineIndex)
+{
+	return IsValidMineIndex(MineIndex) ? Mines[MineIndex].GoldDropMaxGrams : Mines[SandstoneIndex].GoldDropMaxGrams;
+}
+
+float StudyMineLevel::DigRadiusCm(int32 MineIndex, int32 ToolLevel, float BaseRadiusCm)
+{
+	if (!IsValidMineIndex(MineIndex)) { return BaseRadiusCm; }
+	const int32 ToolIndex = FMath::Clamp(ToolLevel, StudyRules::StartingMiningToolLevel, StudyRules::MaxMiningToolLevel) - 1;
+	return FMath::Min(BaseRadiusCm, Mines[MineIndex].DigRadiusByToolCm[ToolIndex]);
 }
 
 int32 StudyMineLevel::FindMineIndex(const UWorld* World)

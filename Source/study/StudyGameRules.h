@@ -22,6 +22,27 @@ namespace StudyRules
 	inline constexpr int32 RouletteGreenPayout = 36;
 	inline constexpr int32 BasePricePerGram = 1000;
 
+	inline constexpr int32 StartingMiningToolLevel = 1;
+	inline constexpr int32 MaxMiningToolLevel = 4;
+
+	// Cost for exactly one upgrade from the current level; 0 means unavailable.
+	inline constexpr int32 MiningToolUpgradeCost(int32 CurrentLevel)
+	{
+		constexpr int32 Costs[] = {8000, 15000, 50000};
+		static_assert(UE_ARRAY_COUNT(Costs) == MaxMiningToolLevel - StartingMiningToolLevel);
+		return CurrentLevel >= StartingMiningToolLevel && CurrentLevel < MaxMiningToolLevel
+			? Costs[CurrentLevel - StartingMiningToolLevel] : 0;
+	}
+
+	inline const TCHAR* MiningToolName(int32 Level)
+	{
+		constexpr const TCHAR* Names[MaxMiningToolLevel] =
+		{
+			TEXT("铁镐"), TEXT("钢镐"), TEXT("合金钻"), TEXT("金刚石钻")
+		};
+		return Names[FMath::Clamp(Level, StartingMiningToolLevel, MaxMiningToolLevel) - 1];
+	}
+
 	struct FFenceTerms
 	{
 		float FavorFactor;

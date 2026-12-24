@@ -499,6 +499,7 @@ ADigVolume* AMineGenerator::SpawnBlock(const FBlockSpec& Spec, bool bDeferInitia
 	Vol->SizeCm = BlockSizeCm + BlockOverlapCm;
 	Vol->SampleStepCm = BlockSampleStepCm;
 	Vol->bContinuousMine = bContinuousMine;
+	Vol->MineIndex = MineIndex;
 	Vol->ProceduralSeed = ProceduralSeed;
 	Vol->ProceduralScale = ProceduralScale;
 	Vol->bDeferInitialMesh = bDeferInitialMesh;

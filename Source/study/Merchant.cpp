@@ -71,6 +71,10 @@ void AMerchant::OnConstruction(const FTransform& Transform)
 	{
 		DisplayName = TEXT("黑社会");
 	}
+	if (Kind == EMerchantKind::Blacksmith && (DisplayName.IsEmpty() || DisplayName == TEXT("商人")))
+	{
+		DisplayName = TEXT("铁匠");
+	}
 }
 
 void AMerchant::BeginPlay()
@@ -159,6 +163,7 @@ bool AMerchant::Interact(AstudyCharacter* Character)
 
 	Character->SetDialogMerchant(this);
 	FailedMinePrice = 0;
+	MineAwaitingConfirmation = INDEX_NONE;
 	SellFlow = 0;
 	PendingBrass = 0.f;
 
@@ -234,6 +239,16 @@ void AMerchant::BuildDialog(AstudyCharacter* Character)
 	// 然后才回调 OnDialogOption → 里面可能又调 BuildDialog 重刷对话框。
 	// 不重新认领的话，重刷出来的对话框是"没有主人"的，之后点任何选项都没反应。
 	Character->SetDialogMerchant(this);
+
+	if (Kind == EMerchantKind::Blacksmith)
+	{
+		Character->SetDialogNumberEnabled(0.f);
+		const int32 Level = GI->MiningToolLevel;
+		Character->OpenOptionDialog(DisplayName,
+			StudyMerchantDialog::BlacksmithBody(Level),
+			StudyMerchantDialog::BlacksmithOptions(Level));
+		return;
+	}
 
 	// 工艺品卖货列表（自己一套选项，不和其他商人的菜单混）
 	if (CraftFlow != 0)
@@ -474,6 +489,24 @@ void AMerchant::OnDialogOption(AstudyCharacter* Character, int32 Index)
 		return;
 	}
 
+	if (Kind == EMerchantKind::Blacksmith)
+	{
+		if (GetNetMode() == NM_Standalone && Index == 0 && GI->MiningToolLevel < StudyRules::MaxMiningToolLevel)
+		{
+			const int32 Cost = StudyRules::MiningToolUpgradeCost(GI->MiningToolLevel);
+			if (Cost <= 0) { return; }
+			if (GI->Cash < Cost)
+			{
+				ShowResult(Character, FString::Printf(TEXT("升级需要 %d 币，你还差 %d 币。"), Cost, Cost - GI->Cash));
+				return;
+			}
+			GI->Cash -= Cost;
+			const int32 Level = ++GI->MiningToolLevel;
+			ShowResult(Character, TEXT("升级完成：") + StudyMerchantDialog::MiningToolStatus(Level));
+		}
+		return;
+	}
+
 	// 黑社会：自己一套页面（贷款 / 还款）
 	if (Kind == EMerchantKind::Banker)
 	{
@@ -692,7 +725,15 @@ void AMerchant::OnDialogOption(AstudyCharacter* Character, int32 Index)
 	}
 
 	// ---- 卖开采权 ----
-	if (!StudyMineLevel::IsValidMineIndex(Index))
+	int32 MineIndex = Index;
+	const bool bConfirming = MineAwaitingConfirmation != INDEX_NONE;
+	if (bConfirming)
+	{
+		MineIndex = MineAwaitingConfirmation;
+		MineAwaitingConfirmation = INDEX_NONE;
+		if (Index != 0) { return; } // Leave: no purchase, quota use or travel.
+	}
+	if (!StudyMineLevel::IsValidMineIndex(MineIndex))
 	{
 		return;
 	}
@@ -703,10 +744,19 @@ void AMerchant::OnDialogOption(AstudyCharacter* Character, int32 Index)
 		return;
 	}
 
-	// 钱不够：标一下，让对话框弹提示
-	if (!BuyMineRight(Index))
+	const int32 Gap = StudyMerchantDialog::MineTierGap(MineIndex, GI->MiningToolLevel);
+	if (!bConfirming && Gap > 0)
 	{
-		FailedMinePrice = StudyMineLevel::MinePrice(Index);
+		MineAwaitingConfirmation = MineIndex;
+		Character->OpenOptionDialog(DisplayName, StudyMerchantDialog::MineWarning(Gap), StudyMerchantDialog::MineConfirmOptions());
+		Character->SetDialogMerchant(this);
+		return;
+	}
+
+	// 钱不够：标一下，让对话框弹提示
+	if (!BuyMineRight(MineIndex))
+	{
+		FailedMinePrice = StudyMineLevel::MinePrice(MineIndex);
 		BuildDialog(Character);
 	}
 }

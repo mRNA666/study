@@ -39,6 +39,7 @@ void UstudyGameInstance::SavePlayerIdentity(const FString& Name, int32 ColorInde
 void UstudyGameInstance::ResetRun()
 {
 	DayIndex = 1;
+	MiningToolLevel = StudyRules::StartingMiningToolLevel;
 	ClockMinutes = DayStartMinutes;
 	RightsBoughtToday = 0;
 	MineTimeLeft = 0.f;

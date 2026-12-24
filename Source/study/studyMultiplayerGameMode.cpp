@@ -7,6 +7,7 @@
 #include "DropItem.h"
 #include "MineGenerator.h"
 #include "StudyMineLevel.h"
+#include "StudyMerchantDialog.h"
 #include "Engine/Level.h"
 #include "Merchant.h"
 #include "UnloadZone.h"
@@ -842,6 +843,7 @@ AMineGenerator* AstudyMultiplayerGameMode::EnsureSharedMineForToday(int32 MineIn
 	// Share the same generator, material selection and fixtures with solo play.
 	Mine->bContinuousMine = true;
 	Mine->RockMaterial = StudyMineLevel::LoadRockMaterial(MineIndex);
+	Mine->MineIndex = MineIndex;
 	Mine->MineRevision = GS->M2MineRevision;
 	Mine->FinishSpawning(MineTransform);
 	SharedMineGenerators[MineIndex] = Mine;
@@ -952,6 +954,48 @@ void AstudyMultiplayerGameMode::ResetSharedMineForNewDay()
 		TEXT("[M2Mine] 换日清理：旧矿洞已清空（矿块 %d、洞 %d、掉落 %d、取消等待下矿 %d）| 第 %d 天首次下矿时再生成 | 版本=%d"),
 		VolumesBefore, HolesBefore, DropsBefore, CancelledRequests,
 		GS ? GS->GetDayIndex() : -1, GS ? GS->M2MineRevision : -1);
+}
+
+void AstudyMultiplayerGameMode::HandleMiningToolUpgradeRequest(APlayerController* Requester, int32 TargetLevel)
+{
+	if (!Requester || !HasAuthority()) { return; }
+	AstudyMultiplayerPlayerState* PS = Requester->GetPlayerState<AstudyMultiplayerPlayerState>();
+	const AstudyGameState* GS = GetGameState<AstudyGameState>();
+	const AstudyCharacter* Character = Cast<AstudyCharacter>(Requester->GetPawn());
+	AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(Requester);
+	if (!StudyPC || !Character || !IsActiveMatchPlayer(GS, PS) || PS->IsInMine()) { return; }
+
+	const auto Notify = MakeMerchantReply(StudyPC, TEXT("铁匠"));
+	if (TargetLevel > StudyRules::MaxMiningToolLevel || TargetLevel != PS->MiningToolLevel + 1)
+	{
+		Notify(TEXT("工具等级已变化，请重新和铁匠交谈。"));
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	const FVector ViewLocation = Character->GetPawnViewLocation();
+	for (TActorIterator<AMerchant> It(World); It; ++It)
+	{
+		if (It->Kind != EMerchantKind::Blacksmith || It->IsHidden() || It->GetLevel() != World->PersistentLevel
+			|| It->GetComponentsBoundingBox(true).ComputeSquaredDistanceToPoint(ViewLocation) > FMath::Square(AMerchant::NpcInteractionReachCm))
+		{
+			continue;
+		}
+
+		const int32 Cost = StudyRules::MiningToolUpgradeCost(PS->MiningToolLevel);
+		if (Cost <= 0) { return; }
+		if (PS->Cash < Cost)
+		{
+			Notify(FString::Printf(TEXT("升级需要 %d 币，你还差 %d 币。"), Cost, Cost - PS->Cash));
+			return;
+		}
+		PS->Cash -= Cost;
+		PS->MiningToolLevel = TargetLevel;
+		PS->ForceNetUpdate();
+		Notify(TEXT("升级完成：") + StudyMerchantDialog::MiningToolStatus(TargetLevel));
+		return;
+	}
+	Notify(TEXT("请到营地铁匠旁边再升级。"));
 }
 
 bool AstudyMultiplayerGameMode::HandleUnloadRequest(APlayerController* Requester)

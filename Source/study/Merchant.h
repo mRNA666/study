@@ -36,7 +36,10 @@ enum class EMerchantKind : uint8
 	Roulette UMETA(DisplayName = "轮盘赌台"),
 
 	/** 黑社会：借钱 / 还钱，日息 10% 利滚利（ABankerMerchant 用它） */
-	Banker UMETA(DisplayName = "黑社会")
+	Banker UMETA(DisplayName = "黑社会"),
+
+	/** 铁匠：逐级升级玩家的挖掘工具。 */
+	Blacksmith UMETA(DisplayName = "铁匠")
 };
 
 /**
@@ -232,6 +235,9 @@ protected:
 	/** 上一次买开采权是不是因为"钱不够"失败（用来在对话框上提示） */
 	UPROPERTY(Transient)
 	int32 FailedMinePrice = 0;
+
+	// Standalone dialog only: a selection is not a purchase until explicitly confirmed.
+	int32 MineAwaitingConfirmation = INDEX_NONE;
 
 	/** 矿洞向导：玩家是不是刚点过"查看已存放"（点了才把数字写进正文） */
 	UPROPERTY(Transient)

@@ -306,6 +306,14 @@ void AstudyPlayerController::ServerRequestMineAction_Implementation(bool bEnterM
 	GM->HandleMineActionRequest(this, bEnterMine, MineIndex);
 }
 
+void AstudyPlayerController::ServerRequestMiningToolUpgrade_Implementation(int32 TargetLevel)
+{
+	if (AstudyMultiplayerGameMode* GM = GetWorld()->GetAuthGameMode<AstudyMultiplayerGameMode>())
+	{
+		GM->HandleMiningToolUpgradeRequest(this, TargetLevel);
+	}
+}
+
 void AstudyPlayerController::RequestUnload()
 {
 	UE_LOG(LogTemp, Log, TEXT("[M2Gold] RequestUnload：本地请求卸货 | NetMode=%d"), static_cast<int32>(GetNetMode()));
@@ -489,6 +497,7 @@ void AstudyPlayerController::CloseM2MerchantState()
 	M2DialogMerchant = nullptr;
 	M2DialogPage = EStudyM2DialogPage::None;
 	M2DialogPendingStake = 0;
+	M2DialogPendingMine = INDEX_NONE;
 }
 
 void AstudyPlayerController::ShowM2Message(const FString& Title, const FString& Body)
@@ -601,6 +610,7 @@ bool AstudyPlayerController::BeginM2MerchantInteraction(AMerchant* Merchant, Ast
 	}
 	M2DialogMerchant = Merchant;
 	M2DialogPendingStake = 0;
+	M2DialogPendingMine = INDEX_NONE;
 	M2DialogPage = EStudyM2DialogPage::MerchantMain;
 	OpenM2MerchantPage(EStudyM2DialogPage::MerchantMain);
 	return true;
@@ -662,6 +672,23 @@ void AstudyPlayerController::OpenM2MerchantPage(EStudyM2DialogPage Page, const F
 
 	switch (Page)
 	{
+	case EStudyM2DialogPage::MineConfirm:
+	{
+		if (Merchant->Kind != EMerchantKind::BuyMineRight || !StudyMineLevel::IsValidMineIndex(M2DialogPendingMine))
+		{
+			CloseM2MerchantState();
+			return;
+		}
+		const int32 Gap = StudyMerchantDialog::MineTierGap(M2DialogPendingMine, PS->MiningToolLevel);
+		if (Gap <= 0 || !M2CanUseMineManager(GS, PS))
+		{
+			M2DialogPendingMine = INDEX_NONE;
+			OpenM2MerchantPage(EStudyM2DialogPage::MerchantMain);
+			return;
+		}
+		OpenOptions(StudyMerchantDialog::MineWarning(Gap), StudyMerchantDialog::MineConfirmOptions());
+		return;
+	}
 	case EStudyM2DialogPage::RouletteAmount:
 	{
 		if (!M2CanUseRoulette(GS, PS))
@@ -731,6 +758,13 @@ void AstudyPlayerController::OpenM2MerchantPage(EStudyM2DialogPage Page, const F
 
 	switch (Merchant->Kind)
 	{
+	case EMerchantKind::Blacksmith:
+	{
+		const int32 Level = PS->MiningToolLevel;
+		OpenOptions(StudyMerchantDialog::BlacksmithBody(Level),
+			StudyMerchantDialog::BlacksmithOptions(Level));
+		return;
+	}
 	case EMerchantKind::MineGuide:
 		if (PS->IsInMine())
 		{
@@ -905,6 +939,17 @@ bool AstudyPlayerController::HandleM2DialogOption(AMerchant* Merchant, int32 Ind
 		return false;
 	}
 
+	if (M2DialogPage == EStudyM2DialogPage::MineConfirm)
+	{
+		const int32 MineIndex = M2DialogPendingMine;
+		CloseM2MerchantState();
+		if (Index == 0 && Merchant->Kind == EMerchantKind::BuyMineRight && StudyMineLevel::IsValidMineIndex(MineIndex) && M2CanUseMineManager(GS, PS))
+		{
+			RequestMineAction(true, MineIndex);
+		}
+		return true;
+	}
+
 	if (M2DialogPage == EStudyM2DialogPage::RouletteColor)
 	{
 		if (Index >= 0 && Index <= 2)
@@ -929,6 +974,13 @@ bool AstudyPlayerController::HandleM2DialogOption(AMerchant* Merchant, int32 Ind
 
 	switch (Merchant->Kind)
 	{
+	case EMerchantKind::Blacksmith:
+		CloseM2MerchantState();
+		if (Index == 0 && PS->MiningToolLevel < StudyRules::MaxMiningToolLevel && M2CanUseCampService(GS, PS))
+		{
+			ServerRequestMiningToolUpgrade(PS->MiningToolLevel + 1);
+		}
+		return true;
 	case EMerchantKind::MineGuide:
 		CloseM2MerchantState();
 		if (Index == 0 && PS->IsInMine()) { RequestMineAction(false); }
@@ -936,6 +988,12 @@ bool AstudyPlayerController::HandleM2DialogOption(AMerchant* Merchant, int32 Ind
 	case EMerchantKind::BuyMineRight:
 		if (StudyMineLevel::IsValidMineIndex(Index) && M2CanUseMineManager(GS, PS))
 		{
+			if (StudyMerchantDialog::MineTierGap(Index, PS->MiningToolLevel) > 0)
+			{
+				M2DialogPendingMine = Index;
+				OpenM2MerchantPage(EStudyM2DialogPage::MineConfirm);
+				return true;
+			}
 			CloseM2MerchantState();
 			RequestMineAction(true, Index);
 		}

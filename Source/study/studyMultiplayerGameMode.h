@@ -54,6 +54,8 @@ public:
 	 */
 	bool HandleMineActionRequest(APlayerController* Requester, bool bEnterMine, int32 MineIndex = 0);
 
+	void HandleMiningToolUpgradeRequest(APlayerController* Requester, int32 TargetLevel);
+
 	/** 服务器权威入口：在营地把背上的石头卸下，含金转入每人的库存黄金 GoldGrams。 */
 	bool HandleUnloadRequest(APlayerController* Requester);
 

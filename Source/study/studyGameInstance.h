@@ -97,6 +97,9 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "Run")
 	int32 DayIndex = 1;
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Mining")
+	int32 MiningToolLevel = StudyRules::StartingMiningToolLevel;
+
 	/** 游戏内时间，单位：分钟。480 = 8:00，1080 = 18:00 */
 	UPROPERTY(BlueprintReadOnly, Category = "Run")
 	float ClockMinutes = 480.f;

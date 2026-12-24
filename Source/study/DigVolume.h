@@ -75,6 +75,8 @@ public:
 	UPROPERTY(Replicated)
 	int32 MineRevision = 0;
 
+	int32 MineIndex = INDEX_NONE;
+
 
 
 	/** 网络可寻址的原生组件；未被挖过的预烘焙块不注册它。 */
