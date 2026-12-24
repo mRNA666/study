@@ -7,8 +7,11 @@
 
 class AstudyGameState;
 class AstudyMultiplayerPlayerState;
+class AstudyPlayerController;
+class AMerchant;
 class ADropItem;
 class AMineGenerator;
+struct FStreamableHandle;
 
 /**
  * M2 联机 GameMode（服务器唯一的规则裁判）。
@@ -17,14 +20,14 @@ class AMineGenerator;
  *   - 使用 AstudyGameState 保存共享状态，在 InitGameState 里初始化整局；
  *   - 服务器推进共享时钟（8:00 -> 20:00，1 真实秒 = 1 游戏分钟）；
  *   - 接收客户端的“准备/取消准备”请求，以连接对应的 PlayerState 为准写状态；
- *   - 四名真人完成每日强制注并全部准备 -> 服务器清当日状态并换到下一天 08:00。
+ *   - 四名真人全部准备 -> 服务器清当日状态并换到下一天 08:00。
  *
  * M2 共享世界阶段再增加：
  *   - 使用 Camp 持久关卡和 Mine1 流送子关卡，进出矿只传送单个玩家；
  *   - 服务器按 PlayerState 维护每人独立的 180 秒开采会话、次数/扣费与回营地。
  *
  * 单机版仍走原来的 BP_FirstPersonGameMode / studyGameMode，不走本类。
- * 已接入每日闭环：20:00 晚归费/自动入库、黑市日价重掷、轮盘强制注、第 12 天操作锁定。
+ * 已接入每日闭环：20:00 晚归费/自动入库、黑市日价重掷、自愿轮盘、第 12 天操作锁定。
  * 其余市场（正规买家/工艺品/贷款借还）、银行转账与终局投票仍是后续步骤。
  */
 UCLASS()
@@ -40,6 +43,12 @@ public:
 	virtual void PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage) override;
 	virtual void PostLogin(APlayerController* NewPlayer) override;
 	virtual void Logout(AController* Exiting) override;
+	virtual FString InitNewPlayer(APlayerController* NewPlayer, const FUniqueNetIdRepl& UniqueId,
+		const FString& Options, const FString& Portal) override;
+	virtual bool MustSpectate_Implementation(APlayerController* NewPlayer) const override;
+	virtual bool PlayerCanRestart_Implementation(APlayerController* Player) override;
+	bool HandleReconnectProof(AstudyPlayerController* Requester, const FGuid& Credential);
+	bool IsAwaitingMineReconnect(APlayerController* Player) const;
 
 	/**
 	 * 服务器权威入口：处理某一台 PlayerController 的“准备 / 取消准备”请求。
@@ -52,7 +61,8 @@ public:
 	 * 服务器权威入口：下矿 / 提前回营地请求（原型阶段由 HUD 按钮或 G 键触发）。
 	 * 客户端选择矿洞，报价、次数和传送位置由服务器决定。
 	 */
-	bool HandleMineActionRequest(APlayerController* Requester, bool bEnterMine, int32 MineIndex = 0);
+	bool HandleMineActionRequest(APlayerController* Requester, bool bEnterMine, int32 MineIndex = 0,
+		bool bEmergencyLoan = false);
 
 	void HandleMiningToolUpgradeRequest(APlayerController* Requester, int32 TargetLevel);
 
@@ -64,6 +74,10 @@ public:
 
 	/** 服务器权威入口：在营地下注一次轮盘（金额与颜色只来自请求，结果由服务器随机并结算）。 */
 	bool HandleRouletteBetRequest(APlayerController* Requester, int32 BetAmount, EStudyRouletteColor Color);
+	void CompleteM2RouletteSpin(AstudyMultiplayerPlayerState* PS, int32 Bet, EStudyRouletteColor Color,
+		int32 ResultNumber, EStudyRouletteColor FinalColor, bool bFromSurface, int32 GreenMultiplier);
+	bool HandleM2EconomyTradeRequest(APlayerController* Requester, AMerchant* Merchant, EStudyTradeAction Action,
+		float Amount, float Brass, int32 ItemId, int32 ShelfDay, bool bLegacyEntry = false);
 
 	/** 服务器权威入口：把库存黄金按正规价卖给正规买家（双数日、共享配额、无掺假这一轮）。 */
 	bool HandleSellGoldToBuyerRequest(APlayerController* Requester);
@@ -71,6 +85,11 @@ public:
 	/** 服务器权威入口：向黑社会借款 / 还款。 */
 	bool HandleBorrowLoanRequest(APlayerController* Requester, int32 Amount);
 	bool HandleRepayLoanRequest(APlayerController* Requester, int32 Amount);
+	/** Server-authoritative, fee-free player cash transfer at the camp bank. */
+	bool HandleBankTransferRequest(APlayerController* Requester, AMerchant* Banker,
+		AstudyMultiplayerPlayerState* Recipient, int32 RecipientSlot, int32 Amount);
+	/** The emergency credit route pays for sandstone directly; it never grants cash. */
+	bool HandleEmergencyMineLoanRequest(APlayerController* Requester, AMerchant* Banker);
 
 	/** 仅 -M2StateSmoke 冒烟测试用：汇总客户端回传的快照校验结果。 */
 	void HandleM2SmokeAck(APlayerController* Requester, int32 Phase, bool bSnapshotOk);
@@ -89,11 +108,36 @@ protected:
 	virtual void BeginPlay() override;
 
 private:
+	// All records are scoped to this live GameMode. They are never written to a save.
+	FString ValidateReconnectAdmission(const FString& Options) const;
+	bool StartReconnectProofIfNeeded(APlayerController* NewPlayer);
+	void RejectReconnect(APlayerController* Player, const FString& Reason);
+	int32 FindFreeReconnectAwareSlot();
+	void IssueReconnectCredential(AstudyMultiplayerPlayerState* PS, APlayerController* Player);
+	bool KeepReconnectStateOnLogout(AController* Exiting);
+	void SpawnReconnectedPawn(AstudyPlayerController* Player, AstudyMultiplayerPlayerState* PS, bool bInMine);
+	void TickReconnectLifecycle();
+	TMap<TWeakObjectPtr<APlayerController>, double> PendingReconnectProofs;
+	TSet<TWeakObjectPtr<APlayerController>> PendingReconnectMines;
+
 	/** 只有服务器调用：每 Tick 把共享时钟推到 20:00 封顶。 */
 	void TickSharedClock(float DeltaSeconds);
 
 	/** 只有服务器调用：确认 4 人全准备后换天，并清每人的当日状态。 */
 	bool TryAdvanceDay();
+
+	struct FM2DailyEvent
+	{
+		TWeakObjectPtr<AstudyMultiplayerPlayerState> Subject;
+		FString SubjectName;
+		FString Event;
+	};
+	// A bounded, chronological, server-only ledger; at most 12 lines per player on average.
+	TArray<FM2DailyEvent> M2TodayEvents;
+	int32 M2OmittedDailyEvents = 0;
+	TMap<TWeakObjectPtr<AstudyMultiplayerPlayerState>, int32> M2MorningPreviousRanks;
+	void AddM2DailyEvent(AstudyMultiplayerPlayerState* Subject, const FString& Event);
+	void DispatchM2MorningReports(int32 FinishedDay, const TMap<AstudyMultiplayerPlayerState*, int32>& InterestByPlayer);
 
 	/** 准备大厅：4 名真人全部准备后，重置为第 1 天 08:00 并正式开始计时。 */
 	void StartMatchFromWaitingRoom();
@@ -121,16 +165,20 @@ private:
 	void CancelPendingMineEntries(int32 MineIndex = INDEX_NONE);
 	void TickMinePreparation();
 	double NextDayMineResetAt = -1.0;
-	bool CompleteMineEntry(APlayerController* Requester, int32 MineIndex);
+	double FinalMineCleanupAt = -1.0;
+	bool CompleteMineEntry(APlayerController* Requester, int32 MineIndex, bool bEmergencyLoan);
 	bool RemovePendingMineEntry(APlayerController* Requester);
-	void ResetSharedMineForNewDay();
+	void ResetSharedMineForNewDay(bool bFinalCleanup = false);
 
 	/** 已通过下矿校验、正在等待矿洞生成 / 本端矿块网格就绪的请求。 */
 	TMap<TWeakObjectPtr<APlayerController>, int32> PendingMineEntries;
+	// Funding mode is server-only and tied to the existing queued entry lifetime.
+	TSet<TWeakObjectPtr<APlayerController>> PendingLoanMineEntries;
 
 	/** 服务器当前这一天的共享矿洞生成器；换日清理后置空，下次有人下矿再创建。 */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<AMineGenerator>> SharedMineGenerators;
+	TSharedPtr<FStreamableHandle> SharedMineAssetPreload;
 
 	/** 从地图标记里找某座位、某区域的传送目标（没找到时给安全兜底）。 */
 	FTransform FindM2SpawnTransform(EStudyPlayerZone Zone, int32 Slot, int32 MineIndex) const;
@@ -212,7 +260,7 @@ private:
 	int32 M2DigSmokeFavorBeforeSell = 0;
 	float M2DigSmokeMultiplierBeforeSell = 1.f;
 
-	// ---------------- 仅 -M2DailySmoke 的每日重置/强制注/晚归/终局锁定开发测试 ----------------
+	// ---------------- 仅 -M2DailySmoke 的每日重置/自愿下注/晚归/终局锁定开发测试 ----------------
 	void TickM2DailySmoke(double Now);
 	void SendM2DailySmokeReports(int32 Phase);
 	void SendM2DailySmokeBet(AstudyMultiplayerPlayerState* Target, int32 BetAmount, EStudyRouletteColor Color);

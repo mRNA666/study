@@ -65,8 +65,12 @@ protected:
 	TWeakObjectPtr<class ADirectionalLight> SunLight;
 	TWeakObjectPtr<class ASkyLight> SkyLightActor;
 
-	/** 第二天 20:00：结算（没卖掉的黄金按黑市价折算进现金） */
+	/** 第12天20:00或主动收工：等真实轮盘结算，冻结最终资产清单后结清自己的账。 */
 	void EndMatch();
+
+	// Forced settlement (last night's bed or debug command) may be requested
+	// before 20:00 while a final accepted spin is still running.
+	bool bFinalSettlementRequested = false;
 
 public:
 	/** 立刻结算（床在最后一天睡觉时调用） */

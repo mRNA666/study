@@ -51,6 +51,23 @@ namespace
 		// still leaves time for mesh workers while those worlds render and tick.
 		return DeltaSeconds > .04f ? FMath::Min(Limit, bInitialBuild ? 4 : 2) : Limit;
 	}
+	// Keep initial work from every mine/world under one process-wide frame budget.
+	// Geometry computation stays asynchronous; component registration, render updates and
+	// collision submission cannot safely do that and are paced on the game thread instead.
+	struct FMineFrameBudget
+	{
+		uint64 Frame = MAX_uint64;
+		int32 Count = 0;
+		double Seconds = 0.0;
+		bool CanSpend(int32 MaxCount, double MaxSeconds)
+		{
+			if (Frame != GFrameCounter) { Frame = GFrameCounter; Count = 0; Seconds = 0.0; }
+			return Count < MaxCount && Seconds < MaxSeconds;
+		}
+		void Record(double Started) { ++Count; Seconds += FPlatformTime::Seconds() - Started; }
+	};
+	FMineFrameBudget GInitialMeshCommitBudget;
+	FMineFrameBudget GInitialCollisionSubmitBudget;
 	using FContinuousChunkBuckets = TMap<FIntVector, TArray<TWeakObjectPtr<ADigVolume>>>;
 	TMap<TWeakObjectPtr<UWorld>, FContinuousChunkBuckets> GContinuousChunkIndex;
 
@@ -975,7 +992,23 @@ void ADigVolume::EnsureDynamicMeshComponent()
 void ADigVolume::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
-	if (!bPendingClientMeshRebuild || bMeshJobRunning || bEndingPlay) { return; }
+	if (bEndingPlay) { return; }
+	if (QueuedInitialMeshResult.IsValid())
+	{
+		const bool bStale = QueuedInitialMeshVersion != MeshRequestedVersion;
+		if (!bStale && !GInitialMeshCommitBudget.CanSpend(4, .0025)) { return; }
+		TSharedPtr<FStudyDigMeshResult, ESPMode::ThreadSafe> Result = MoveTemp(QueuedInitialMeshResult);
+		bMeshJobRunning = false;
+		--GActiveDigMeshJobs;
+		if (!bStale)
+		{
+			const double Started = FPlatformTime::Seconds();
+			ApplyMeshResult(MoveTemp(*Result), QueuedInitialMeshVersion, true);
+			GInitialMeshCommitBudget.Record(Started);
+		}
+		return;
+	}
+	if (!bPendingClientMeshRebuild || bMeshJobRunning) { return; }
 	const AstudyGameState* GS = GetWorld() ? GetWorld()->GetGameState<AstudyGameState>() : nullptr;
 	if (MineRevision > 0 && (!GS || MineRevision != GS->M2MineRevision)) { return; }
 	const int32 Limit = bContinuousMine ? ContinuousMeshJobLimit(DeltaSeconds, !bClientMeshBuilt) : 2;
@@ -986,6 +1019,12 @@ void ADigVolume::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	UnregisterContinuousChunk();
 	bEndingPlay = true;
+	if (QueuedInitialMeshResult.IsValid())
+	{
+		QueuedInitialMeshResult.Reset();
+		--GActiveDigMeshJobs;
+		bMeshJobRunning = false;
+	}
 	++MeshRequestedVersion;
 	if (UWorld* World = GetWorld()) { World->GetTimerManager().ClearTimer(PhysicsTimerHandle); }
 	if (UStudyDigMeshComponent* DigMesh = Cast<UStudyDigMeshComponent>(MeshComp))
@@ -1094,9 +1133,17 @@ void ADigVolume::StartMeshJob()
 			BuildDigMesh(Field, MinSize, Center, bHasCenter, false));
 		AsyncTask(ENamedThreads::GameThread, [WeakThis, Version, Result]()
 		{
-			--GActiveDigMeshJobs;
 			ADigVolume* Volume = WeakThis.Get();
-			if (!Volume || Volume->bEndingPlay) { return; }
+			if (!Volume || Volume->bEndingPlay) { --GActiveDigMeshJobs; return; }
+			if (Volume->bContinuousMine && Volume->MineRevision > 0 && !Volume->bClientMeshBuilt && Version == Volume->MeshRequestedVersion)
+			{
+				// Retain the worker slot until submission, bounding both pending CPU work and result memory.
+				Volume->QueuedInitialMeshResult = Result;
+				Volume->QueuedInitialMeshVersion = Version;
+				Volume->SetActorTickEnabled(true);
+				return;
+			}
+			--GActiveDigMeshJobs;
 			Volume->bMeshJobRunning = false;
 			if (Version == Volume->MeshRequestedVersion)
 			{
@@ -1234,6 +1281,13 @@ void ADigVolume::FlushPhysics()
 	if (bUsingBakedBaseline || bDepleted || !MeshComp || !MeshComp->IsRegistered() || bEndingPlay || bCollisionCookInFlight ||
 		MeshAppliedVersion != MeshRequestedVersion) { return; }
 	if (bContinuousMine && !MeshComp->IsVisible()) { return; }
+	const bool bSharedInitialCook = bContinuousMine && MineRevision > 0 && DigHoles.IsEmpty() && GetWorld() && GetWorld()->IsGameWorld();
+	if (bSharedInitialCook && !GInitialCollisionSubmitBudget.CanSpend(4, .0015))
+	{
+		PhysicsTimerHandle = GetWorld()->GetTimerManager().SetTimerForNextTick(this, &ADigVolume::FlushPhysics);
+		return;
+	}
+	const double BudgetStarted = FPlatformTime::Seconds();
 	// No second cook while one is outstanding; the newest mesh is cooked after completion.
 	const bool bAsync = HasActorBegunPlay() && GetWorld() && GetWorld()->IsGameWorld() && !bCollisionCookFailed;
 	MeshComp->bUseAsyncCooking = bAsync;
@@ -1244,6 +1298,7 @@ void ADigVolume::FlushPhysics()
 	const double Started = FPlatformTime::Seconds();
 	CollisionCookStarted = Started;
 	MeshComp->UpdateCollision(false);
+	if (bSharedInitialCook) { GInitialCollisionSubmitBudget.Record(BudgetStarted); }
 	if (!bAsync)
 	{
 		bCollisionCookFailed = false;

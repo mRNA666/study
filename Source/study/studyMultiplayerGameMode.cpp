@@ -8,6 +8,9 @@
 #include "MineGenerator.h"
 #include "StudyMineLevel.h"
 #include "StudyMerchantDialog.h"
+#include "StudyDailyReport.h"
+#include "StudyAssetRanking.h"
+#include "RouletteTable.h"
 #include "Engine/Level.h"
 #include "Merchant.h"
 #include "UnloadZone.h"
@@ -37,7 +40,7 @@ namespace
 	bool IsActiveMatchPlayer(const AstudyGameState* GS, const AstudyMultiplayerPlayerState* PS)
 	{
 		return GS && PS && GS->PlayerArray.Contains(PS)
-			&& GS->GetPhase() == EGamePhase::InProgress && PS->IsAlive()
+			&& GS->GetPhase() == EGamePhase::InProgress && PS->IsAlive() && PS->bConnectedToRoom
 			&& PS->GetSlotIndex() >= 0 && PS->GetSlotIndex() < MaxStudyPlayers;
 	}
 
@@ -150,6 +153,19 @@ void AstudyMultiplayerGameMode::Tick(float DeltaSeconds)
 	TickSharedClock(DeltaSeconds);
 	TickPendingMineEntries();
 	TickMiningSessions(DeltaSeconds);
+	TickReconnectLifecycle();
+
+	// Ready may already have been pressed before the final clock cutoff, so evaluate once
+	// the server has completed the 20:00 mining/late-return processing, even without another RPC.
+	if (const AstudyGameState* GS = GetGameState<AstudyGameState>())
+	{
+		if (GS->GetPhase() == EGamePhase::InProgress && GS->GetDayIndex() >= AstudyGameState::TotalDays
+			&& GS->GetClockMinutes() >= AstudyGameState::DayEndMinutes - 0.01f
+			&& GS->GetReadyPlayerCount() == MaxStudyPlayers)
+		{
+			TryAdvanceDay();
+		}
+	}
 
 	const float Now = GetWorld()->GetTimeSeconds();
 	// Only the lobby harness can act while waiting for the match to start.
@@ -324,10 +340,10 @@ void AstudyMultiplayerGameMode::LogServerSnapshot(const TCHAR* Label) const
 		}
 
 		UE_LOG(LogTemp, Log,
-			TEXT("[M2][%s] Server：slot=%d name=%s cash=%d gold=%.1f stash=%.2f carry=%.1f/%.1f bag=%d favor=%d loan=%.1f rights=%d bets=%d betDone=%d rejected=%d ready=%d alive=%d trips=%d profit=%d zone=%s mineTime=%.1f stop=%.1f lastRoulette=%d:%d:%d/%d"),
+			TEXT("[M2][%s] Server：slot=%d name=%s cash=%d gold=%.1f stash=%.2f carry=%.1f/%.1f bag=%d favor=%d loan=%.1f rights=%d bets=%d rejected=%d ready=%d alive=%d trips=%d profit=%d zone=%s mineTime=%.1f stop=%.1f lastRoulette=%d:%d:%d/%d"),
 			Label, Slot, *PS->GetPlayerName(), PS->Cash, PS->GoldGrams, PS->StashedGoldGrams,
 			PS->CarriedWeightKg, PS->CarriedGoldGrams, PS->HandicraftBag.Num(), PS->FenceFavor, PS->LoanBalance,
-			PS->RightsBoughtToday, PS->RouletteBetsToday, PS->bMandatoryBetDone ? 1 : 0, PS->bBuyerRejectedToday ? 1 : 0,
+			PS->RightsBoughtToday, PS->RouletteBetsToday, PS->bBuyerRejectedToday ? 1 : 0,
 			PS->IsReady() ? 1 : 0, PS->IsAlive() ? 1 : 0, PS->MyTrips, PS->RouletteProfit,
 			PS->IsInMine() ? TEXT("Mine") : TEXT("Camp"), PS->MineTimeLeft, PS->MineStopClockMinutes,
 			PS->bHasRouletteResult ? 1 : 0, PS->LastRouletteNumber, PS->LastRouletteBetAmount, PS->LastRoulettePayout);
@@ -372,7 +388,7 @@ bool AstudyMultiplayerGameMode::HandleReadyRequest(APlayerController* Requester,
 		return false;
 	}
 
-	// 等待大厅：这里的准备是“准备开局”，不检查每日强制注；与正式开始后的准备换天分开。
+	// 等待大厅的准备开局与正式开始后的准备换天分开。
 	if (GS->GetPhase() == EGamePhase::WaitingToStart)
 	{
 		if (PS->IsReady() == bWantsReady)
@@ -393,19 +409,6 @@ bool AstudyMultiplayerGameMode::HandleReadyRequest(APlayerController* Requester,
 			StartMatchFromWaitingRoom();
 		}
 		return true;
-	}
-
-	if (bWantsReady)
-	{
-		// 每日强制注门槛：必须先实际完成一注（或现金为 0 自动完成），否则不能准备。
-		PS->RefreshMandatoryBetDoneOnServer();
-		if (!PS->HasCompletedMandatoryBet())
-		{
-			UE_LOG(LogTemp, Warning,
-				TEXT("[M2Daily] ReadyRequest 拒绝：%s(slot %d) 尚未完成今日强制注（已下注 %d 次，现金 %d）"),
-				*PS->GetPlayerName(), Slot, PS->RouletteBetsToday, PS->Cash);
-			return false;
-		}
 	}
 
 	if (PS->IsReady() == bWantsReady)
@@ -449,6 +452,9 @@ void AstudyMultiplayerGameMode::StartMatchFromWaitingRoom()
 		}
 	}
 
+	M2TodayEvents.Reset();
+	M2OmittedDailyEvents = 0;
+	M2MorningPreviousRanks.Reset();
 	GS->ResetForMatch();
 	GS->SetPhase(EGamePhase::InProgress);
 	GS->RefreshReadyPlayerCount();
@@ -582,7 +588,8 @@ bool AstudyMultiplayerGameMode::TeleportPlayerToZone(AstudyMultiplayerPlayerStat
 	return true;
 }
 
-bool AstudyMultiplayerGameMode::HandleMineActionRequest(APlayerController* Requester, bool bEnterMine, int32 MineIndex)
+bool AstudyMultiplayerGameMode::HandleMineActionRequest(APlayerController* Requester, bool bEnterMine, int32 MineIndex,
+	bool bEmergencyLoan)
 {
 	if (!HasAuthority() || !Requester)
 	{
@@ -653,7 +660,14 @@ bool AstudyMultiplayerGameMode::HandleMineActionRequest(APlayerController* Reque
 
 	if (!StudyMineLevel::IsValidMineIndex(MineIndex)) { return false; }
 	const int32 Price = StudyMineLevel::MinePrice(MineIndex);
-	if (PS->Cash < Price)
+	const bool bDayOver = GS->GetClockMinutes() >= AstudyGameState::DayEndMinutes - 0.01f;
+	if (bEmergencyLoan && (MineIndex != StudyMineLevel::SandstoneIndex || !PS->bConnectedToRoom
+		|| !StudyRules::CanTakeEmergencyMineLoan(PS->Cash, PS->LoanBalance, Price,
+			PS->RightsBoughtToday, bDayOver)))
+	{
+		return false;
+	}
+	if (!bEmergencyLoan && PS->Cash < Price)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[M2World] MineRequest 拒绝：%s(slot %d) 现金 %d 不足 %d"),
 			*PS->GetPlayerName(), Slot, PS->Cash, Price);
@@ -687,6 +701,14 @@ bool AstudyMultiplayerGameMode::HandleMineActionRequest(APlayerController* Reque
 
 	// 首次请求由主循环发起流送。关卡异步加载期间保留请求，等本端就绪后再传送和扣费。
 	PendingMineEntries.Add(Requester, MineIndex);
+	if (bEmergencyLoan)
+	{
+		PendingLoanMineEntries.Add(TWeakObjectPtr<APlayerController>(Requester));
+	}
+	else
+	{
+		PendingLoanMineEntries.Remove(TWeakObjectPtr<APlayerController>(Requester));
+	}
 	StudyPC->ClearM2MineReady();
 	StudyPC->ClientSetM2MineEntryPending(true, false, MineIndex);
 	UE_LOG(LogTemp, Log,
@@ -695,7 +717,7 @@ bool AstudyMultiplayerGameMode::HandleMineActionRequest(APlayerController* Reque
 	return true;
 }
 
-bool AstudyMultiplayerGameMode::CompleteMineEntry(APlayerController* Requester, int32 MineIndex)
+bool AstudyMultiplayerGameMode::CompleteMineEntry(APlayerController* Requester, int32 MineIndex, bool bEmergencyLoan)
 {
 	if (!HasAuthority() || !Requester)
 	{
@@ -705,15 +727,20 @@ bool AstudyMultiplayerGameMode::CompleteMineEntry(APlayerController* Requester, 
 	AstudyGameState* GS = GetGameState<AstudyGameState>();
 	AstudyMultiplayerPlayerState* PS = Requester->GetPlayerState<AstudyMultiplayerPlayerState>();
 	if (!GS || !PS || !GS->PlayerArray.Contains(PS) || GS->GetPhase() != EGamePhase::InProgress
-		|| !PS->IsAlive() || PS->IsInMine() || PS->GetSlotIndex() < 0 || PS->GetSlotIndex() >= MaxStudyPlayers)
+		|| !PS->IsAlive() || !PS->bConnectedToRoom || PS->IsInMine()
+		|| PS->GetSlotIndex() < 0 || PS->GetSlotIndex() >= MaxStudyPlayers)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[M2World] EnterMine 取消：%s 状态已变化，不再符合下矿条件"), *GetNameSafe(Requester));
 		return false;
 	}
+	if (!StudyMineLevel::IsValidMineIndex(MineIndex)) { return false; }
 	const int32 Price = StudyMineLevel::MinePrice(MineIndex);
-	if (PS->RightsBoughtToday >= AstudyGameState::MaxMineRightsPerDay
-		|| PS->Cash < Price
-		|| GS->GetClockMinutes() >= AstudyGameState::DayEndMinutes - 0.01f)
+	const bool bDayOver = GS->GetClockMinutes() >= AstudyGameState::DayEndMinutes - 0.01f;
+	const bool bCanFundEntry = bEmergencyLoan
+		? MineIndex == StudyMineLevel::SandstoneIndex && StudyRules::CanTakeEmergencyMineLoan(
+			PS->Cash, PS->LoanBalance, Price, PS->RightsBoughtToday, bDayOver)
+		: PS->Cash >= Price && PS->RightsBoughtToday < AstudyGameState::MaxMineRightsPerDay && !bDayOver;
+	if (!bCanFundEntry)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[M2World] EnterMine 取消：%s 在等待期间已用完次数/现金不足/到收工时间"), *PS->GetPlayerName());
 		return false;
@@ -731,13 +758,26 @@ bool AstudyMultiplayerGameMode::CompleteMineEntry(APlayerController* Requester, 
 		return false;
 	}
 
-	PS->BeginMiningSessionOnServer(MineIndex, Price, AstudyGameState::MineDurationSeconds, StopClock);
-	// 付完开采权后现金可能变成 0：按规则当天强制注自动视为完成（当天保持有效）。
-	PS->RefreshMandatoryBetDoneOnServer();
+	const int32 CashPrice = bEmergencyLoan ? 0 : Price;
+	PS->BeginMiningSessionOnServer(MineIndex, CashPrice, AstudyGameState::MineDurationSeconds, StopClock);
+	if (bEmergencyLoan)
+	{
+		// Credit applies to the already-entered trip, exactly once. If an
+		// entry was cancelled or failed to teleport, execution never reaches here.
+		if (!PS->IsInMine())
+		{
+			return false;
+		}
+		PS->LoanBalance += static_cast<float>(Price);
+		PS->ForceNetUpdate();
+		AddM2DailyEvent(PS, FString::Printf(TEXT("黑社会替你买了一趟砂岩矿开采权，欠款 +%d 币"), Price));
+		UE_LOG(LogTemp, Log, TEXT("[M2Bank] Emergency mine credit: slot=%d debt+%d cash unchanged=%d"),
+			Slot, Price, PS->Cash);
+	}
 
 	UE_LOG(LogTemp, Log,
 		TEXT("[M2World] EnterMine：%s slot=%d 扣 %d -> 现金 %d | 今日第 %d/%d 次 | 总下矿 %d 次 | 倒计时 %.0fs | 收工 %.1f | 仅传送本人"),
-		*PS->GetPlayerName(), Slot, Price, PS->Cash,
+		*PS->GetPlayerName(), Slot, CashPrice, PS->Cash,
 		PS->RightsBoughtToday, AstudyGameState::MaxMineRightsPerDay, PS->MyTrips,
 		PS->MineTimeLeft, PS->MineStopClockMinutes);
 	return true;
@@ -745,6 +785,7 @@ bool AstudyMultiplayerGameMode::CompleteMineEntry(APlayerController* Requester, 
 
 bool AstudyMultiplayerGameMode::RemovePendingMineEntry(APlayerController* Requester)
 {
+	PendingLoanMineEntries.Remove(TWeakObjectPtr<APlayerController>(Requester));
 	if (PendingMineEntries.Remove(Requester) == 0)
 	{
 		return false;
@@ -761,6 +802,7 @@ void AstudyMultiplayerGameMode::CancelPendingMineEntries(int32 MineIndex)
 	for (auto It = PendingMineEntries.CreateIterator(); It; ++It)
 	{
 		if (MineIndex != INDEX_NONE && It.Value() != MineIndex) { continue; }
+		PendingLoanMineEntries.Remove(It.Key());
 		if (AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(It.Key().Get()))
 		{
 			StudyPC->ClientSetM2MineEntryPending(false, false, INDEX_NONE);
@@ -773,6 +815,7 @@ void AstudyMultiplayerGameMode::TickPendingMineEntries()
 {
 	if (PendingMineEntries.IsEmpty())
 	{
+		PendingLoanMineEntries.Reset();
 		return;
 	}
 
@@ -788,6 +831,7 @@ void AstudyMultiplayerGameMode::TickPendingMineEntries()
 		AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(It.Key().Get());
 		if (!IsValid(StudyPC))
 		{
+			PendingLoanMineEntries.Remove(It.Key());
 			It.RemoveCurrent();
 			continue;
 		}
@@ -799,9 +843,14 @@ void AstudyMultiplayerGameMode::TickPendingMineEntries()
 			continue;
 		}
 
+		const bool bEmergencyLoan = PendingLoanMineEntries.Remove(It.Key()) > 0;
 		It.RemoveCurrent();
-		const bool bEnteredMine = CompleteMineEntry(StudyPC, MineIndex);
+		const bool bEnteredMine = CompleteMineEntry(StudyPC, MineIndex, bEmergencyLoan);
 		StudyPC->ClientSetM2MineEntryPending(false, bEnteredMine, MineIndex);
+		if (bEmergencyLoan && !bEnteredMine)
+		{
+			StudyPC->ClientM2Message(TEXT("黑社会"), TEXT("应急垫付未完成，可能已收工或条件变化。本次没有扣款或增加欠款。"));
+		}
 		if (bEnteredMine)
 		{
 			UE_LOG(LogTemp, Log, TEXT("[M2World] EnterMine 完成：%s 的客户端已就绪，矿洞版本=%d"),
@@ -824,7 +873,7 @@ AMineGenerator* AstudyMultiplayerGameMode::EnsureSharedMineForToday(int32 MineIn
 	}
 
 	AstudyGameState* GS = GetGameState<AstudyGameState>();
-	if (!GS) { return nullptr; }
+	if (!GS || !StudyMineLevel::AreMineAssetsReady(SharedMineAssetPreload)) { return nullptr; }
 
 	ULevel* MineLevel = StudyMineLevel::EnsureMineLoaded(World, MineIndex, bLoadFailed);
 	if (!MineLevel) { return nullptr; } // Asynchronous streaming; TickMinePreparation retries.
@@ -861,6 +910,17 @@ void AstudyMultiplayerGameMode::TickMinePreparation()
 {
 	AstudyGameState* GS = GetGameState<AstudyGameState>();
 	if (!GS) { return; }
+	if (GS->GetPhase() == EGamePhase::Finished)
+	{
+		// Freeze and replicate the final ledger first. Let the result overlay appear before
+		// disposing of the large procedural cave; no new day or economy update is involved.
+		if (FinalMineCleanupAt >= 0.0 && GetWorld()->GetTimeSeconds() >= FinalMineCleanupAt)
+		{
+			FinalMineCleanupAt = -1.0;
+			ResetSharedMineForNewDay(true);
+		}
+		return;
+	}
 	if (GS->GetPhase() == EGamePhase::PreparingNextDay)
 	{
 		// Give the black transition time to reach and render on host/clients before destroying the old mine.
@@ -895,7 +955,7 @@ void AstudyMultiplayerGameMode::TickMinePreparation()
 	}
 }
 
-void AstudyMultiplayerGameMode::ResetSharedMineForNewDay()
+void AstudyMultiplayerGameMode::ResetSharedMineForNewDay(bool bFinalCleanup)
 {
 	UWorld* World = GetWorld();
 	AstudyGameState* GS = GetGameState<AstudyGameState>();
@@ -950,10 +1010,18 @@ void AstudyMultiplayerGameMode::ResetSharedMineForNewDay()
 		GS->ForceNetUpdate();
 	}
 
-	UE_LOG(LogTemp, Log,
-		TEXT("[M2Mine] 换日清理：旧矿洞已清空（矿块 %d、洞 %d、掉落 %d、取消等待下矿 %d）| 第 %d 天首次下矿时再生成 | 版本=%d"),
-		VolumesBefore, HolesBefore, DropsBefore, CancelledRequests,
-		GS ? GS->GetDayIndex() : -1, GS ? GS->M2MineRevision : -1);
+	if (bFinalCleanup)
+	{
+		UE_LOG(LogTemp, Log, TEXT("[M2Mine] 终局清理：矿块 %d、洞 %d、掉落 %d、取消等待下矿 %d；保留第12天最终资产快照"),
+			VolumesBefore, HolesBefore, DropsBefore, CancelledRequests);
+	}
+	else
+	{
+		UE_LOG(LogTemp, Log,
+			TEXT("[M2Mine] 换日清理：旧矿洞已清空（矿块 %d、洞 %d、掉落 %d、取消等待下矿 %d）| 第 %d 天首次下矿时再生成 | 版本=%d"),
+			VolumesBefore, HolesBefore, DropsBefore, CancelledRequests,
+			GS ? GS->GetDayIndex() : -1, GS ? GS->M2MineRevision : -1);
+	}
 }
 
 void AstudyMultiplayerGameMode::HandleMiningToolUpgradeRequest(APlayerController* Requester, int32 TargetLevel)
@@ -991,6 +1059,7 @@ void AstudyMultiplayerGameMode::HandleMiningToolUpgradeRequest(APlayerController
 		}
 		PS->Cash -= Cost;
 		PS->MiningToolLevel = TargetLevel;
+		AddM2DailyEvent(PS, FString::Printf(TEXT("花 %d 币升级了%s"), Cost, StudyRules::MiningToolName(TargetLevel)));
 		PS->ForceNetUpdate();
 		Notify(TEXT("升级完成：") + StudyMerchantDialog::MiningToolStatus(TargetLevel));
 		return;
@@ -1043,246 +1112,104 @@ bool AstudyMultiplayerGameMode::HandleUnloadRequest(APlayerController* Requester
 
 bool AstudyMultiplayerGameMode::HandleSellAllGoldRequest(APlayerController* Requester)
 {
-	if (!HasAuthority() || !Requester)
-	{
-		return false;
-	}
-
-	AstudyGameState* GS = GetGameState<AstudyGameState>();
-	AstudyMultiplayerPlayerState* PS = Requester->GetPlayerState<AstudyMultiplayerPlayerState>();
-	AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(Requester);
-	const auto Notify = MakeMerchantReply(StudyPC, TEXT("黄金黑商"));
-	if (!IsActiveMatchPlayer(GS, PS))
-	{
-		UE_LOG(LogTemp, Warning, TEXT("[M2Gold] Sell 拒绝：请求者状态无效/不在进行中"));
-		Notify(TEXT("现在不能卖金。"));
-		return false;
-	}
-
-	if (PS->IsInMine())
-	{
-		UE_LOG(LogTemp, Warning, TEXT("[M2Gold] Sell 拒绝：%s 在矿洞，必须先回营地"), *PS->GetPlayerName());
-		Notify(TEXT("回营地再来找我。"));
-		return false;
-	}
-
-	if (GS->GetClockMinutes() >= AstudyGameState::DayEndMinutes - 0.01f)
-	{
-		UE_LOG(LogTemp, Warning, TEXT("[M2Gold] Sell 拒绝：%s 已到 20:00 收工时间，黑市已收摊（次日再卖）"),
-			*PS->GetPlayerName());
-		Notify(TEXT("已经到 20:00，黑市收摊了，明天再来。"));
-		return false;
-	}
-
-	if (PS->GoldGrams < 0.05f)
-	{
-		UE_LOG(LogTemp, Log, TEXT("[M2Gold] Sell 忽略：%s 没有库存黄金"), *PS->GetPlayerName());
-		Notify(TEXT("你身上没有库存黄金。"));
-		return false;
-	}
-
-	const float Sold = PS->GoldGrams;
-	const float UnitPrice = GS->GetFencePricePerGram(PS->FenceFavor);
-	const int32 Earned = FMath::RoundToInt(Sold * UnitPrice);
-	const int32 FavorBefore = PS->FenceFavor;
-	const float MultiplierBefore = GS->BlackMarketMultiplier;
-
-	// 与旧单机 SellGold 同一套规则：全部成交、入账、好感每 5g +1、卖量砸黑市价。
-	PS->GoldGrams = 0.f;
-	PS->Cash += Earned;
-	PS->FenceFavor = FMath::Clamp(PS->FenceFavor + FMath::FloorToInt(Sold / 5.f), 0, 100);
-	GS->ApplyBlackMarketDump(Sold);
-
-	UE_LOG(LogTemp, Log,
-		TEXT("[M2Gold] Sell OK：%s slot=%d 卖 %.2fg × %.2f币/g = +%d币 | 现金 %d | 好感 %d->%d | 砸价 %.3f->%.3f"),
-		*PS->GetPlayerName(), PS->GetSlotIndex(), Sold, UnitPrice, Earned,
-		PS->Cash, FavorBefore, PS->FenceFavor, MultiplierBefore, GS->BlackMarketMultiplier);
-	Notify(FString::Printf(
-		TEXT("这 %.1f g 按 %.0f 币/g 收了：+%d 币。\n手头现金 %d 币，好感 %d -> %d。"),
-		Sold, UnitPrice, Earned, PS->Cash, FavorBefore, PS->FenceFavor));
-	return true;
+	const auto* PS = Requester ? Requester->GetPlayerState<AstudyMultiplayerPlayerState>() : nullptr;
+	return PS && HandleM2EconomyTradeRequest(Requester, nullptr, EStudyTradeAction::SellGold,
+		PS->GoldGrams, 0.f, INDEX_NONE, 0, true);
 }
 
 bool AstudyMultiplayerGameMode::HandleRouletteBetRequest(APlayerController* Requester, int32 BetAmount, EStudyRouletteColor Color)
 {
-	if (!HasAuthority() || !Requester)
-	{
-		return false;
-	}
-
+	if (!HasAuthority() || !Requester) { return false; }
 	AstudyGameState* GS = GetGameState<AstudyGameState>();
 	AstudyMultiplayerPlayerState* PS = Requester->GetPlayerState<AstudyMultiplayerPlayerState>();
 	AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(Requester);
 	const auto Notify = MakeMerchantReply(StudyPC, TEXT("轮盘结果"));
-	if (!IsActiveMatchPlayer(GS, PS))
+	if (!IsActiveMatchPlayer(GS, PS) || PS->IsInMine() || !Requester->GetPawn())
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[M2Roulette] Bet 拒绝：请求者状态无效/不在进行中"));
-		Notify(TEXT("现在不能下注。"));
-		return false;
-	}
-
-	if (PS->IsInMine())
-	{
-		UE_LOG(LogTemp, Warning, TEXT("[M2Roulette] Bet 拒绝：%s 在矿洞，必须回营地才能下注"), *PS->GetPlayerName());
 		Notify(TEXT("回营地再来玩轮盘。"));
 		return false;
 	}
-
-	const int32 ColorIndex = static_cast<int32>(Color);
-	if (ColorIndex < 0 || ColorIndex > 2)
+	ARouletteTable* Table = nullptr;
+	for (TActorIterator<ARouletteTable> It(GetWorld()); It; ++It)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[M2Roulette] Bet 拒绝：%s 传来无效颜色 %d"), *PS->GetPlayerName(), ColorIndex);
-		Notify(TEXT("这个颜色不能押。"));
-		return false;
-	}
-
-	PS->RefreshMandatoryBetDoneOnServer();
-	const bool bAfterHours = GS->GetClockMinutes() >= AstudyGameState::DayEndMinutes - 0.01f;
-
-	// 20:00 后只允许还没完成强制注的人补做；已完成的人不能再加注。
-	if (bAfterHours && PS->RouletteBetsToday >= 1)
-	{
-		UE_LOG(LogTemp, Warning,
-			TEXT("[M2Roulette] Bet 拒绝：%s 已到 20:00 收工时间且已完成今日强制注，不能再加注"),
-			*PS->GetPlayerName());
-		Notify(TEXT("已经收工，今天已完成强制注，不能再加注了。"));
-		return false;
-	}
-
-	if (PS->RouletteBetsToday >= AstudyGameState::RouletteMaxBetsPerDay)
-	{
-		UE_LOG(LogTemp, Warning, TEXT("[M2Roulette] Bet 拒绝：%s 今日已下注 %d/%d 次，达到上限"),
-			*PS->GetPlayerName(), PS->RouletteBetsToday, AstudyGameState::RouletteMaxBetsPerDay);
-		Notify(FString::Printf(TEXT("今天的三注已经下满了（%d/%d）。"), PS->RouletteBetsToday, AstudyGameState::RouletteMaxBetsPerDay));
-		return false;
-	}
-
-	if (PS->Cash <= 0)
-	{
-		UE_LOG(LogTemp, Log, TEXT("[M2Roulette] Bet 拒绝：%s 现金为 0，已视为完成当日强制注"),
-			*PS->GetPlayerName());
-		Notify(TEXT("你身上一分钱都没有，今天强制注已自动视为完成。"));
-		return false;
-	}
-
-	const int32 MinStake = AstudyGameState::GetRouletteMinStakeForCash(PS->Cash);
-	const int32 MaxStake = AstudyGameState::GetRouletteMaxStakeForCash(PS->Cash);
-	if (BetAmount < MinStake || BetAmount > MaxStake)
-	{
-		UE_LOG(LogTemp, Warning,
-			TEXT("[M2Roulette] Bet 拒绝：%s 下注 %d 不在本注允许区间 [%d, %d]（下注前现金 %d）"),
-			*PS->GetPlayerName(), BetAmount, MinStake, MaxStake, PS->Cash);
-		Notify(FString::Printf(TEXT("这一注只能押 %d ~ %d 币。"), MinStake, MaxStake));
-		return false;
-	}
-
-	const int32 CashBefore = PS->Cash;
-	// 结果只在服务器生成；冒烟测试可临时指定号码，正式运行时始终由服务器随机。
-	int32 Number = 0;
-	if (M2DailySmokeForcedNumber >= 0 && M2DailySmokeForcedNumber <= 36)
-	{
-		Number = M2DailySmokeForcedNumber;
-	}
-	else
-	{
-		Number = StudyRules::RollRoulettePocket();
-	}
-	const EStudyRouletteColor ResultColor = StudyRouletteColorOf(Number);
-	const bool bWon = (Color == ResultColor);
-	const int32 PayoutMultiplier = (Color == EStudyRouletteColor::Green) ? 36 : 2;
-	const int32 Payout = bWon ? BetAmount * PayoutMultiplier : 0;
-
-	PS->Cash = CashBefore - BetAmount + Payout;
-	PS->RouletteProfit += (Payout - BetAmount);
-	PS->RouletteBetsToday++;
-	PS->bMandatoryBetDone = true;
-	PS->RecordRouletteResultOnServer(BetAmount, Color, Number, ResultColor, Payout);
-	PS->RefreshMandatoryBetDoneOnServer();
-
-	UE_LOG(LogTemp, Log,
-		TEXT("[M2Roulette] Spin：%s slot=%d 押%s %d币 → 开%d号%s | %s 返还%d | 现金 %d->%d | 今日第%d/%d注 | 盈亏累计%d | 强制注=完成"),
-		*PS->GetPlayerName(), PS->GetSlotIndex(), StudyRouletteColorName(Color), BetAmount,
-		Number, StudyRouletteColorName(ResultColor), bWon ? TEXT("中") : TEXT("没中"), Payout,
-		CashBefore, PS->Cash, PS->RouletteBetsToday, AstudyGameState::RouletteMaxBetsPerDay, PS->RouletteProfit);
-	// 结果已由服务器确定。先让所有客户端把轮盘转到同一号码，停稳后再给下注者弹结算文字；
-	// 不再走“立刻弹结果”的 ClientM2Message，否则会看不到转动过程。
-	if (UWorld* World = GetWorld())
-	{
-		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+		if (It->GetLevel() == GetWorld()->PersistentLevel && !It->IsHidden())
 		{
-			AstudyPlayerController* ViewerPC = Cast<AstudyPlayerController>(It->Get());
-			if (ViewerPC)
-			{
-				ViewerPC->ClientM2RouletteSpin(
-					BetAmount, Color, Number, Payout, PS->Cash, PS->RouletteBetsToday, ViewerPC == StudyPC);
-			}
+			Table = *It;
+			break;
 		}
+	}
+	bool bSmoke = false;
+#if !UE_BUILD_SHIPPING
+	bSmoke = FParse::Param(FCommandLine::Get(), TEXT("M2DailySmoke"))
+		|| FParse::Param(FCommandLine::Get(), TEXT("M2MerchantSmoke"));
+#endif
+	if (!Table || (!bSmoke && !Table->IsInRange(Requester->GetPawn())))
+	{
+		Notify(TEXT("请到轮盘旁边再下注。"));
+		return false;
+	}
+	if (Table->IsSpinning())
+	{
+		Notify(TEXT("轮子还在转。等它停稳再说。"));
+		return false;
+	}
+	if (!StudyRules::CanPlaceRouletteBet(PS->Cash, BetAmount, static_cast<int32>(Color), Table->GreenMultiplier))
+	{
+		Notify(TEXT("赌注须大于 0，且不超过现金余额和可结算金额。"));
+		return false;
+	}
+	const int32 ForceNumber = bSmoke ? M2DailySmokeForcedNumber : INDEX_NONE;
+	if (!Table->StartM2AuthoritativeSpin(PS, BetAmount, Color, ForceNumber)) { return false; }
+	const FStudyRouletteSpinPlan Plan = Table->GetSpinPlan();
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		AstudyPlayerController* ViewerPC = Cast<AstudyPlayerController>(It->Get());
+		const auto* ViewerPS = ViewerPC ? ViewerPC->GetPlayerState<AstudyMultiplayerPlayerState>() : nullptr;
+		if (ViewerPS && ViewerPS->bConnectedToRoom) { ViewerPC->ClientM2RouletteSpin(Plan); }
+	}
+	// Existing developer smoke harness uses deterministic forced outcomes. It
+	// can finish the same trajectory immediately; production always waits.
+	if (bSmoke && ForceNumber >= 0)
+	{
+		Table->FinishM2ForcedSmokeSpin();
 	}
 	return true;
 }
 
+void AstudyMultiplayerGameMode::CompleteM2RouletteSpin(AstudyMultiplayerPlayerState* PS, int32 Bet,
+	EStudyRouletteColor Color, int32 ResultNumber, EStudyRouletteColor FinalColor, bool bFromSurface, int32 GreenMultiplier)
+{
+	const AstudyGameState* GS = GetGameState<AstudyGameState>();
+	// A disconnected bettor still owns the already-paid stake; settle against the original
+	// retained PlayerState, not against its connection, but never change assets after final lock.
+	if (!HasAuthority() || !IsValid(PS) || !GS || GS->GetPhase() != EGamePhase::InProgress
+		|| !GS->PlayerArray.Contains(PS) || Bet <= 0) { return; }
+	const int32 Payout = StudyRules::SettleRoulettePayout(PS->Cash, PS->RouletteProfit, Bet,
+		static_cast<int32>(Color), static_cast<int32>(FinalColor), GreenMultiplier);
+	++PS->RouletteBetsToday;
+	PS->RecordRouletteResultOnServer(Bet, Color, ResultNumber, FinalColor, Payout);
+	PS->ForceNetUpdate();
+	AddM2DailyEvent(PS, Payout > 0
+		? FString::Printf(TEXT("在轮盘押%s %d 币，中了 %d 币"), StudyRouletteColorName(Color), Bet, Payout)
+		: FString::Printf(TEXT("在轮盘押%s %d 币，输了"), StudyRouletteColorName(Color), Bet));
+	const FString Body = StudyMerchantDialog::RouletteResultBody(bFromSurface ? INDEX_NONE : ResultNumber,
+		StudyRouletteColorName(FinalColor), StudyRouletteColorName(Color), Bet, Payout, PS->Cash);
+	if (AstudyPlayerController* PC = Cast<AstudyPlayerController>(PS->GetPlayerController()))
+	{
+		PC->ClientM2RouletteOutcome(Body, Payout > 0);
+	}
+	UE_LOG(LogTemp, Log, TEXT("[M2Roulette] Shared physical settlement slot=%d number=%d payout=%d cash=%d"),
+		PS->GetSlotIndex(), ResultNumber, Payout, PS->Cash);
+	// A pending spin must be paid and recorded in yesterday's report before
+	// four already-ready players move on to the next day.
+	TryAdvanceDay();
+}
+
 bool AstudyMultiplayerGameMode::HandleSellGoldToBuyerRequest(APlayerController* Requester)
 {
-	if (!HasAuthority() || !Requester)
-	{
-		return false;
-	}
-
-	AstudyGameState* GS = GetGameState<AstudyGameState>();
-	AstudyMultiplayerPlayerState* PS = Requester->GetPlayerState<AstudyMultiplayerPlayerState>();
-	AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(Requester);
-	const auto Notify = MakeMerchantReply(StudyPC, TEXT("正规买家"));
-
-	if (!IsActiveMatchPlayer(GS, PS))
-	{
-		Notify(TEXT("现在不能交易。"));
-		return false;
-	}
-	if (PS->IsInMine())
-	{
-		Notify(TEXT("回营地再来找我。"));
-		return false;
-	}
-	if (GS->GetDayIndex() % 2 != 0)
-	{
-		Notify(TEXT("今天我不当班，双数日再来。"));
-		return false;
-	}
-	if (GS->GetClockMinutes() >= AstudyGameState::DayEndMinutes - 0.01f)
-	{
-		Notify(TEXT("已经收工了，明天再来。"));
-		return false;
-	}
-	if (PS->bBuyerRejectedToday)
-	{
-		Notify(TEXT("今天你的货已经验过了，我不再收你的货。"));
-		return false;
-	}
-	if (PS->GoldGrams < 0.05f)
-	{
-		Notify(TEXT("你身上没有可以卖的黄金。"));
-		return false;
-	}
-	if (GS->BuyerQuotaGrams < 0.05f)
-	{
-		Notify(TEXT("这一季的额度已经被收满了。"));
-		return false;
-	}
-
-	const float Sold = FMath::Min(PS->GoldGrams, GS->BuyerQuotaGrams);
-	const int32 Earned = FMath::RoundToInt(Sold * static_cast<float>(AstudyGameState::BasePricePerGram));
-	PS->GoldGrams = FMath::Max(0.f, PS->GoldGrams - Sold);
-	PS->Cash += Earned;
-	GS->BuyerQuotaGrams = FMath::Max(0.f, GS->BuyerQuotaGrams - Sold);
-	GS->ApplyBlackMarketDump(Sold);
-
-	UE_LOG(LogTemp, Log,
-		TEXT("[M2Economy] BuyerSell OK：%s slot=%d 卖 %.2fg × 1000币/g = +%d币 | 现金=%d 剩余黄金=%.2fg 剩余额度=%.2fg"),
-		*PS->GetPlayerName(), PS->GetSlotIndex(), Sold, Earned, PS->Cash, PS->GoldGrams, GS->BuyerQuotaGrams);
-	Notify(FString::Printf(
-		TEXT("按申报重量收了 %.1f g，以 1,000 币/g 结算：+%d 币。\n本季剩余额度 %.1f g。"),
-		Sold, Earned, GS->BuyerQuotaGrams));
-	return true;
+	const auto* PS = Requester ? Requester->GetPlayerState<AstudyMultiplayerPlayerState>() : nullptr;
+	return PS && HandleM2EconomyTradeRequest(Requester, nullptr, EStudyTradeAction::SellGoldToBuyer,
+		PS->GoldGrams, 0.f, INDEX_NONE, 0, true);
 }
 
 bool AstudyMultiplayerGameMode::HandleBorrowLoanRequest(APlayerController* Requester, int32 Amount)
@@ -1311,8 +1238,13 @@ bool AstudyMultiplayerGameMode::HandleBorrowLoanRequest(APlayerController* Reque
 		Notify(FString::Printf(TEXT("最多还能借 %d 币。\n当前欠款 %d 币。"), Room, FMath::RoundToInt(PS->LoanBalance)));
 		return false;
 	}
-	PS->Cash += Amount;
-	PS->LoanBalance += static_cast<float>(Amount);
+	if (!StudyRules::TryBorrowLoan(PS->Cash, PS->LoanBalance, Amount))
+	{
+		Notify(TEXT("借款金额超过当前可记账上限或账户状态无效，本次未借款。"));
+		return false;
+	}
+	PS->ForceNetUpdate();
+	AddM2DailyEvent(PS, FString::Printf(TEXT("找黑社会借了 %d 币"), Amount));
 	UE_LOG(LogTemp, Log, TEXT("[M2Economy] Borrow OK：%s slot=%d 借 %d 币 | 现金=%d 欠款=%.1f"),
 		*PS->GetPlayerName(), PS->GetSlotIndex(), Amount, PS->Cash, PS->LoanBalance);
 	Notify(FString::Printf(
@@ -1347,14 +1279,14 @@ bool AstudyMultiplayerGameMode::HandleRepayLoanRequest(APlayerController* Reques
 		Notify(TEXT("还款至少要是正数。"));
 		return false;
 	}
-	const int32 Pay = StudyRules::RepaymentAmount(Amount, PS->Cash, PS->LoanBalance);
+	const int32 Pay = StudyRules::TryRepayLoan(PS->Cash, PS->LoanBalance, Amount);
 	if (Pay <= 0)
 	{
 		Notify(TEXT("你现在的现金不够还钱。"));
 		return false;
 	}
-	PS->Cash -= Pay;
-	PS->LoanBalance = StudyRules::BalanceAfterRepayment(PS->LoanBalance, Pay);
+	PS->ForceNetUpdate();
+	AddM2DailyEvent(PS, FString::Printf(TEXT("还了黑社会 %d 币"), Pay));
 	UE_LOG(LogTemp, Log, TEXT("[M2Economy] Repay OK：%s slot=%d 还 %d 币 | 现金=%d 欠款=%.1f"),
 		*PS->GetPlayerName(), PS->GetSlotIndex(), Pay, PS->Cash, PS->LoanBalance);
 	Notify(FString::Printf(TEXT("收了 %d 币，还剩欠款 %d 币。\n手头现金：%d 币。"),
@@ -1387,6 +1319,10 @@ void AstudyMultiplayerGameMode::ReturnPlayerToCampOnServer(AstudyMultiplayerPlay
 	const float SettledStash = FMath::Max(0.f, PS->StashedGoldGrams);
 	PS->GoldGrams += SettledStash;
 	PS->StashedGoldGrams = 0.f;
+	if (SettledStash >= 0.05f)
+	{
+		AddM2DailyEvent(PS, FString::Printf(TEXT("从矿洞带回 %.1f g 黄金"), SettledStash));
+	}
 
 	UE_LOG(LogTemp, Log,
 		TEXT("[M2World] ReturnToCamp：%s slot=%d 原因=%s | 剩余%.1fs | 传送=%d | 不退款 rights=%d cash=%d | 自动收金 %.1fkg/%.2fg → 库存 %.2fg（暂存清零）"),
@@ -1413,13 +1349,13 @@ void AstudyMultiplayerGameMode::HandleLateReturnOnServer(AstudyMultiplayerPlayer
 	PS->CarriedWeightKg = 0.f;
 
 	ReturnPlayerToCampOnServer(PS, TEXT("20:00 收工时间到（晚归）"));
+	AddM2DailyEvent(PS, FString::Printf(TEXT("20:00 晚归，被扣了 %d 币"), Fee));
 
-	PS->RefreshMandatoryBetDoneOnServer();
 
 	UE_LOG(LogTemp, Log,
-		TEXT("[M2Daily] LateReturn：%s slot=%d 20:00 仍在矿洞 | 晚归费=%d 现金 %d->%d | 随身 %.2fkg/%.2fg 自动暂存并回营入库 -> 库存黄金 %.2fg 暂存=0 | 强制注完成=%d"),
+		TEXT("[M2Daily] LateReturn：%s slot=%d 20:00 仍在矿洞 | 晚归费=%d 现金 %d->%d | 随身 %.2fkg/%.2fg 自动暂存并回营入库 -> 库存黄金 %.2fg 暂存=0"),
 		*PS->GetPlayerName(), PS->GetSlotIndex(), Fee, CashBefore, PS->Cash,
-		CarriedWeight, CarriedGold, PS->GoldGrams, PS->HasCompletedMandatoryBet() ? 1 : 0);
+		CarriedWeight, CarriedGold, PS->GoldGrams);
 }
 
 void AstudyMultiplayerGameMode::TickMiningSessions(float DeltaSeconds)
@@ -1455,6 +1391,104 @@ void AstudyMultiplayerGameMode::TickMiningSessions(float DeltaSeconds)
 	}
 }
 
+void AstudyMultiplayerGameMode::AddM2DailyEvent(AstudyMultiplayerPlayerState* Subject, const FString& Event)
+{
+	const AstudyGameState* GS = GetGameState<AstudyGameState>();
+	if (!HasAuthority() || !Subject || !GS || GS->GetPhase() != EGamePhase::InProgress || Event.IsEmpty())
+	{
+		return;
+	}
+	constexpr int32 MaxM2DailyEntries = 12 * AstudyGameState::MaxPlayers;
+	if (M2TodayEvents.Num() >= MaxM2DailyEntries)
+	{
+		++M2OmittedDailyEvents;
+		return;
+	}
+	FM2DailyEvent& Entry = M2TodayEvents.AddDefaulted_GetRef();
+	Entry.Subject = Subject;
+	Entry.SubjectName = Subject->GetPlayerName();
+	if (Entry.SubjectName.IsEmpty())
+	{
+		Entry.SubjectName = FString::Printf(TEXT("玩家%d"), Subject->GetSlotIndex() + 1);
+	}
+	Entry.Event = Event;
+}
+
+void AstudyMultiplayerGameMode::DispatchM2MorningReports(int32 FinishedDay,
+	const TMap<AstudyMultiplayerPlayerState*, int32>& InterestByPlayer)
+{
+	AstudyGameState* GS = GetGameState<AstudyGameState>();
+	if (!HasAuthority() || !GS || GS->GetDayIndex() != FinishedDay + 1)
+	{
+		return;
+	}
+
+	struct FSnapshot
+	{
+		AstudyMultiplayerPlayerState* Player = nullptr;
+		int64 AssetTotal = 0;
+	};
+	TArray<FSnapshot> Players;
+	TArray<int64> AllAssets;
+	for (APlayerState* State : GS->PlayerArray)
+	{
+		AstudyMultiplayerPlayerState* PS = Cast<AstudyMultiplayerPlayerState>(State);
+		if (!PS || PS->GetSlotIndex() < 0 || PS->GetSlotIndex() >= MaxStudyPlayers || !PS->IsAlive())
+		{
+			continue;
+		}
+		const int64 Assets = StudyAssetRanking::NetAssetTotal(PS->Cash, PS->GoldGrams, PS->StashedGoldGrams,
+			PS->CarriedGoldGrams, UstudyGameInstance::SumCraftValue(PS->HandicraftBag), PS->LoanBalance,
+			GS->GetFencePricePerGram(PS->FenceFavor));
+		Players.Add({ PS, Assets });
+		AllAssets.Add(Assets);
+	}
+
+	const int32 Today = GS->GetDayIndex();
+	FString TodayOutlook = FString::Printf(TEXT("\n今天（第 %d 天）："), Today);
+	TodayOutlook += Today % 2 == 0
+		? FString::Printf(TEXT("正规商人开窗口，收购额还剩 %d g；黑市换新货"), FMath::RoundToInt(GS->BuyerQuotaGrams))
+		: FString(TEXT("黑市换新货；正规商人明天才来"));
+	TodayOutlook += FString::Printf(TEXT("。黑市基础收购价 %.0f 币/g。"),
+		GS->BlackMarketDailyRate * AstudyGameState::BasePricePerGram);
+
+	for (const FSnapshot& Snapshot : Players)
+	{
+		AstudyMultiplayerPlayerState* PS = Snapshot.Player;
+		const int32 Rank = StudyAssetRanking::RankForAssets(Snapshot.AssetTotal, AllAssets);
+
+		TArray<FString> Events;
+		Events.Reserve(M2TodayEvents.Num() + 1);
+		for (const FM2DailyEvent& Entry : M2TodayEvents)
+		{
+			Events.Add((Entry.Subject.Get() == PS ? FString(TEXT("你")) : Entry.SubjectName) + Entry.Event);
+		}
+		// Current balance and overnight interest only appear in the owner's report.
+		const int32 Interest = InterestByPlayer.FindRef(PS);
+		const int32 Owed = FMath::RoundToInt(PS->LoanBalance);
+		if (Interest > 0)
+		{
+			Events.Add(FString::Printf(TEXT("利滚利 +%d 币，现在欠 %d 币"), Interest, Owed));
+		}
+
+		const TWeakObjectPtr<AstudyMultiplayerPlayerState> RankKey(PS);
+		const int32 Yesterday = M2MorningPreviousRanks.FindRef(RankKey);
+		const FString Body = StudyDailyReport::Compose(FinishedDay, Events, M2OmittedDailyEvents,
+			Snapshot.AssetTotal, Rank, Yesterday, Owed, StudyRules::LoanInterest(PS->LoanBalance),
+			FMath::RoundToInt(AstudyGameState::LoanDailyRate * 100.f), TodayOutlook);
+		M2MorningPreviousRanks.Add(RankKey, Rank);
+		if (AstudyPlayerController* PC = Cast<AstudyPlayerController>(PS->GetPlayerController()))
+		{
+			PC->ClientM2MorningReport(FinishedDay, Body);
+			UE_LOG(LogTemp, Log, TEXT("[M2Report] Published day=%d slot=%d events=%d rank=%d previous=%d chars=%d"),
+				FinishedDay, PS->GetSlotIndex(), Events.Num(), Rank, Yesterday, Body.Len());
+		}
+	}
+
+	M2TodayEvents.Reset();
+	M2OmittedDailyEvents = 0;
+}
+
 bool AstudyMultiplayerGameMode::TryAdvanceDay()
 {
 	AstudyGameState* GS = GetGameState<AstudyGameState>();
@@ -1469,38 +1503,41 @@ bool AstudyMultiplayerGameMode::TryAdvanceDay()
 		return false;
 	}
 
-	for (APlayerState* PlayerState : GS->PlayerArray)
+	const bool bLastDay = GS->GetDayIndex() >= AstudyGameState::TotalDays;
+	if (bLastDay && GS->GetClockMinutes() < AstudyGameState::DayEndMinutes - 0.01f) { return false; }
+
+	for (TActorIterator<ARouletteTable> It(GetWorld()); It; ++It)
 	{
-		const AstudyMultiplayerPlayerState* PS = Cast<AstudyMultiplayerPlayerState>(PlayerState);
-		if (!PS || !PS->HasCompletedMandatoryBet())
-		{
-			UE_LOG(LogTemp, Warning, TEXT("[M2Daily] 拒绝换天/锁定：仍有玩家未完成当日强制注"));
-			return false;
-		}
+		if (It->IsSpinning()) { return false; }
 	}
 
-	if (GS->GetDayIndex() >= AstudyGameState::TotalDays)
+	if (bLastDay)
 	{
 		if (!bFinalDayReadyLogged)
 		{
-			bFinalDayReadyLogged = true;
-
-			// 第 12 天全准备 = 终局锁定。先把还在矿洞的人送回营地（非晚归，不收晚归费），
-			// 然后把阶段切到 Finished，所有玩法请求（挖矿/卖金/下注/准备）会统一拒绝。
+			// At the final 20:00 cutoff, cancel unpaid entries (including emergency credit),
+			// then apply the same late-return cash/gold settlement as every other day.
+			CancelPendingMineEntries();
+			PendingLoanMineEntries.Reset();
 			for (APlayerState* PlayerState : GS->PlayerArray)
 			{
 				if (AstudyMultiplayerPlayerState* PS = Cast<AstudyMultiplayerPlayerState>(PlayerState))
 				{
-					if (PS->IsInMine())
-					{
-						ReturnPlayerToCampOnServer(PS, TEXT("第 12 天终局锁定，统一回营地"));
-					}
+					if (PS->IsInMine()) { HandleLateReturnOnServer(PS); }
 				}
 			}
 
+			// All four authoritative seat states remain in PlayerArray, including disconnected
+			// players. Publish a single exact ledger only after all outstanding settlements.
+			TArray<FStudyFinalStanding> Standings = StudyAssetRanking::BuildMultiplayerStandings(GS);
+			if (!ensureMsgf(Standings.Num() == MaxStudyPlayers, TEXT("Final ledger must contain all four seats."))) { return false; }
+			GS->SetFinalStandings(MoveTemp(Standings));
+			bFinalDayReadyLogged = true;
 			GS->SetPhase(EGamePhase::Finished);
-			LogServerSnapshot(TEXT("第 12 天全员准备"));
-			UE_LOG(LogTemp, Log, TEXT("[M2Daily] FinalLock：第 %d 天全员完成强制注并准备，进入已结束/锁定阶段；不生成第 13 天（清盘/小黑屋/暗投待终局模块）"),
+			GS->ForceNetUpdate();
+			FinalMineCleanupAt = GetWorld()->GetTimeSeconds() + 0.25;
+			LogServerSnapshot(TEXT("第 12 天20:00终局"));
+			UE_LOG(LogTemp, Log, TEXT("[M2Daily] FinalLock：第 %d 天20:00、全员准备并完成轮盘/矿洞结算，已发布最终资产快照；不生成第 13 天"),
 				GS->GetDayIndex());
 		}
 		return false;
@@ -1509,7 +1546,8 @@ bool AstudyMultiplayerGameMode::TryAdvanceDay()
 	const int32 FromDay = GS->GetDayIndex();
 	LogServerSnapshot(TEXT("换天前"));
 
-	// 先清每人的准备与当日状态，再推进共享日期。跨天资产（现金/金重/背包/好感/贷款）保留。
+	// 先收尾当日矿洞、滚利息，再推进共享日期；播报只读已经权威结算的结果。
+	TMap<AstudyMultiplayerPlayerState*, int32> InterestByPlayer;
 	for (APlayerState* PlayerState : GS->PlayerArray)
 	{
 		if (AstudyMultiplayerPlayerState* PS = Cast<AstudyMultiplayerPlayerState>(PlayerState))
@@ -1519,7 +1557,9 @@ bool AstudyMultiplayerGameMode::TryAdvanceDay()
 				// 任何人点准备换天都不能把别人留在旧一天：全员回营地，再由 BeginNewDay 清当日状态。
 				ReturnPlayerToCampOnServer(PS, TEXT("全员换天，统一回营地"));
 			}
+			const float LoanBefore = PS->LoanBalance;
 			PS->BeginNewDayOnServer();
+			InterestByPlayer.Add(PS, FMath::Max(0, FMath::RoundToInt(PS->LoanBalance - LoanBefore)));
 		}
 	}
 
@@ -1529,6 +1569,7 @@ bool AstudyMultiplayerGameMode::TryAdvanceDay()
 	GS->ForceNetUpdate();
 	NextDayMineResetAt = GetWorld()->GetTimeSeconds() + 0.25;
 	bFinalDayReadyLogged = false;
+	DispatchM2MorningReports(FromDay, InterestByPlayer);
 
 	UE_LOG(LogTemp, Log, TEXT("[M2] 换天：第 %d 天 -> 第 %d 天 %02d:%02d | ReadyCount=%d/%d"),
 		FromDay, GS->GetDayIndex(),
@@ -1550,7 +1591,9 @@ void AstudyMultiplayerGameMode::PreLogin(const FString& Options, const FString& 
 			return;
 		}
 	}
-	if (GetNumPlayers() >= MaxStudyPlayers)
+	ErrorMessage = ValidateReconnectAdmission(Options);
+	if (!ErrorMessage.IsEmpty()) { return; }
+	if (GetNumPlayers() + PendingReconnectProofs.Num() >= MaxStudyPlayers)
 	{
 		ErrorMessage = TEXT("房间已满（最多 4 人）");
 		UE_LOG(LogTemp, Warning, TEXT("[NetTest] 拒绝连接：%s（已有 %d 人）"), *Address, GetNumPlayers());
@@ -1565,6 +1608,7 @@ void AstudyMultiplayerGameMode::PostLogin(APlayerController* NewPlayer)
 	// 基类会创建 PlayerState 并调用 HandleStartingNewPlayer（生成 Pawn）。
 	Super::PostLogin(NewPlayer);
 
+	if (StartReconnectProofIfNeeded(NewPlayer)) { return; }
 	if (!NewPlayer)
 	{
 		return;
@@ -1579,41 +1623,16 @@ void AstudyMultiplayerGameMode::PostLogin(APlayerController* NewPlayer)
 
 	AstudyGameState* GS = GetGameState<AstudyGameState>();
 
-	// 找 0-3 里还没被占用的座位号。
-	bool bUsed[MaxStudyPlayers] = { false, false, false, false };
-	if (GS)
-	{
-		for (APlayerState* ExistingPS : GS->PlayerArray)
-		{
-			if (const AstudyMultiplayerPlayerState* Existing = Cast<AstudyMultiplayerPlayerState>(ExistingPS))
-			{
-				const int32 Slot = Existing->GetSlotIndex();
-				if (Slot >= 0 && Slot < MaxStudyPlayers)
-				{
-					bUsed[Slot] = true;
-				}
-			}
-		}
-	}
-
-	int32 FreeSlot = INDEX_NONE;
-	for (int32 i = 0; i < MaxStudyPlayers; ++i)
-	{
-		if (!bUsed[i])
-		{
-			FreeSlot = i;
-			break;
-		}
-	}
-
+	const int32 FreeSlot = FindFreeReconnectAwareSlot();
 	if (FreeSlot == INDEX_NONE)
 	{
-		UE_LOG(LogTemp, Error, TEXT("[NetTest] PostLogin：没有空座位，但 PreLogin 已经放行了 %s"), *NewPlayer->GetName());
+		RejectReconnect(NewPlayer, TEXT("没有可用席位，请等待原房间。"));
 		return;
 	}
 
 	NewPS->SetPlayerName(FString::Printf(TEXT("Player%d"), FreeSlot + 1));
 	NewPS->InitializeForMatch(FreeSlot);
+	IssueReconnectCredential(NewPS, NewPlayer);
 
 	if (GS)
 	{
@@ -1637,15 +1656,19 @@ void AstudyMultiplayerGameMode::Logout(AController* Exiting)
 	const FString LeavingName = Exiting && Exiting->PlayerState ? Exiting->PlayerState->GetPlayerName() : TEXT("?");
 	AstudyMultiplayerPlayerState* LeavingPS = Exiting ? Cast<AstudyMultiplayerPlayerState>(Exiting->PlayerState) : nullptr;
 
-	// Logout 发生在 PlayerController::CleanupPlayerState 之前：此刻离场者的 PlayerState
-	// 还在 GameState->PlayerArray 里。先把他的准备状态清掉再重算，避免 ReadyCount
-	// 继续把已经掉线的人算进去（PlayerState 随后销毁时会从 PlayerArray 移除）。
-	if (LeavingPS)
-	{
-		LeavingPS->SetReadyOnServer(false);
-	}
+	const bool bKeepForReconnect = KeepReconnectStateOnLogout(Exiting);
+	if (LeavingPS && !bKeepForReconnect) { LeavingPS->SetReadyOnServer(false); }
 
+	// Keep the original PC's state attached until GameSession finishes unregistering its connection.
 	Super::Logout(Exiting);
+	if (bKeepForReconnect && IsValid(LeavingPS) && Exiting)
+	{
+		// APlayerController::CleanupPlayerState destroys its PlayerState by default.
+		// Detach only now; the original replicated actor remains part of the live match in GameState.
+		Exiting->SetPlayerState(nullptr);
+		LeavingPS->SetOwner(nullptr);
+		LeavingPS->ForceNetUpdate();
+	}
 
 	int32 ReadyCount = 0;
 	if (AstudyGameState* GS = GetGameState<AstudyGameState>())
@@ -1660,6 +1683,7 @@ void AstudyMultiplayerGameMode::Logout(AController* Exiting)
 void AstudyMultiplayerGameMode::BeginPlay()
 {
 	Super::BeginPlay();
+	SharedMineAssetPreload = StudyMineLevel::PreloadMineAssets();
 
 	// Camp 联机是在原单人营地上启动的：只关闭旧 GameInstance 里的 AI 对手名单和主菜单标记，
 	// 不调用 ResetRun、不把任何单人玩法状态当成联机真值。所有联机真值仍在 GameState/PlayerState。

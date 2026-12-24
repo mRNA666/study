@@ -26,6 +26,38 @@ enum class EStudyRouletteColor : uint8
 	Green	UMETA(DisplayName = "绿")
 };
 
+/** Server chooses an identical physical trajectory for every viewer. */
+USTRUCT()
+struct FStudyRouletteSpinPlan
+{
+	GENERATED_BODY()
+	UPROPERTY() int32 Number = 0;
+	UPROPERTY() float StartYaw = 0.f;
+	UPROPERTY() float TotalSpin = 0.f;
+	UPROPERTY() float BallStartYaw = 0.f;
+	UPROPERTY() float BallSweep = 0.f;
+	UPROPERTY() float BallLandingYaw = 0.f;
+	UPROPERTY() float LandingLocalYaw = 0.f;
+	UPROPERTY() float Duration = 5.f;
+};
+
+/** Immutable, authoritative season ledger. All amounts are exact coins, not live estimates. */
+USTRUCT(BlueprintType)
+struct FStudyFinalStanding
+{
+	GENERATED_BODY()
+	UPROPERTY(BlueprintReadOnly, Category="Settlement") int32 SlotIndex = INDEX_NONE;
+	UPROPERTY(BlueprintReadOnly, Category="Settlement") FString Name;
+	UPROPERTY(BlueprintReadOnly, Category="Settlement") int64 Cash = 0;
+	UPROPERTY(BlueprintReadOnly, Category="Settlement") int64 GoldValue = 0;
+	UPROPERTY(BlueprintReadOnly, Category="Settlement") int64 CraftValue = 0;
+	UPROPERTY(BlueprintReadOnly, Category="Settlement") int64 LoanDebt = 0;
+	UPROPERTY(BlueprintReadOnly, Category="Settlement") int64 NetAssets = 0;
+	UPROPERTY(BlueprintReadOnly, Category="Settlement") int32 Rank = 0;
+	UPROPERTY(BlueprintReadOnly, Category="Settlement") FString Title;
+	UPROPERTY(BlueprintReadOnly, Category="Settlement") bool bConnected = true;
+};
+
 /** 欧式轮盘号码 -> 颜色；与单人轮盘模型及 AI 共用真实红黑号码表。 */
 inline EStudyRouletteColor StudyRouletteColorOf(int32 Number)
 {
@@ -70,6 +102,18 @@ enum class EHandicraftCategory : uint8
 	Count
 };
 
+/** Unified economy action sent from the existing merchant/shelf UI. */
+UENUM(BlueprintType)
+enum class EStudyTradeAction : uint8
+{
+	SellGold,
+	SellGoldToBuyer,
+	BuyCraft,
+	AppraiseCraft,
+	SellCraftToFence,
+	SellCraftToBuyer
+};
+
 /** 一件工艺品 */
 USTRUCT(BlueprintType)
 struct FHandicraftItem
@@ -84,9 +128,17 @@ struct FHandicraftItem
 	UPROPERTY(BlueprintReadOnly, Category = "Handicraft")
 	float NominalGrams = 0.f;
 
-	/** 真实含金量 0~1（玩家看不到，除非花 500 鉴定） */
+	/** 唯一货架编号（天数+品类）；旧选择不能误买/卖另一件。 */
 	UPROPERTY(BlueprintReadOnly, Category = "Handicraft")
+	int32 ItemId = INDEX_NONE;
+
+	/** 真值只存在于单人状态和服务器，未鉴定时绝不复制给客户端。 */
+	UPROPERTY(NotReplicated, BlueprintReadOnly, Category = "Handicraft")
 	float RealPurity = 0.f;
+
+	/** 鉴定后才由服务器复制的真实含金量。 */
+	UPROPERTY(BlueprintReadOnly, Category = "Handicraft")
+	float AppraisedPurity = 0.f;
 
 	/** 黑商报的含金量 0~1（可能吹高） */
 	UPROPERTY(BlueprintReadOnly, Category = "Handicraft")
@@ -103,6 +155,8 @@ struct FHandicraftItem
 	/** 老板话术 */
 	UPROPERTY(BlueprintReadOnly, Category = "Handicraft")
 	FString SalesPitch;
+
+	float GetKnownPurity() const { return bAppraised ? (AppraisedPurity > 0.f ? AppraisedPurity : RealPurity) : DeclaredPurity; }
 };
 
 /** 货架上的一格（含"被谁买走了"） */

@@ -6,6 +6,8 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Components/SpotLightComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "EnhancedInputComponent.h"
@@ -450,9 +452,35 @@ void AstudyCharacter::UpdateFocus()
 					FocusedMerchant = Merchant;
 				}
 			}
-			else if (Merchant->IsNpc() && !Merchant->IsHidden() && Hit.Distance <= AMerchant::NpcInteractionReachCm)
+			else if (!Merchant->IsHidden() && (Merchant->IsNpc()
+				? Hit.Distance <= AMerchant::NpcInteractionReachCm
+				: Merchant->IsInRange(this)))
 			{
 				FocusedMerchant = Merchant;
+			}
+		}
+		else if (const UStaticMeshComponent* HitStaticMesh = Cast<UStaticMeshComponent>(Hit.GetComponent()))
+		{
+			// Camp's MinerCot is an independent visual actor beside the AMerchant Bed.
+			// A hit on that exact prop belongs to the bed, even inside the roulette
+			// table's overlapping proximity radius. Resolve the matching bed by location.
+			const UStaticMesh* Asset = HitStaticMesh->GetStaticMesh();
+			if (Asset && Asset->GetPathName() == TEXT("/Game/MineCamp/Props/Bed/SM_MinerCot.SM_MinerCot"))
+			{
+				double NearestBedDistance = FMath::Square(150.0);
+				for (TActorIterator<AMerchant> It(World); It; ++It)
+				{
+					if (It->Kind != EMerchantKind::Bed || !It->IsInRange(this))
+					{
+						continue;
+					}
+					const double Dist = FVector::DistSquared2D(It->GetActorLocation(), HitStaticMesh->GetComponentLocation());
+					if (Dist < NearestBedDistance)
+					{
+						NearestBedDistance = Dist;
+						FocusedMerchant = *It;
+					}
+				}
 			}
 		}
 
@@ -534,9 +562,10 @@ float AstudyCharacter::UnloadAll(){
 
 void AstudyCharacter::RequestRestart()
 {
-	// 只在结算之后才允许重开
+	// R only restarts a finished solo run; never sever or restart a multiplayer room.
 	const UWorld* World = GetWorld();
-	const AstudyGameState* GS = World ? World->GetGameState<AstudyGameState>() : nullptr;
+	if (!World || World->GetNetMode() != NM_Standalone || !IsLocallyControlled()) { return; }
+	const AstudyGameState* GS = World->GetGameState<AstudyGameState>();
 	if (!GS || GS->GetPhase() != EGamePhase::Finished)
 	{
 		return;
@@ -654,6 +683,14 @@ void AstudyCharacter::OpenOptionDialog(const FString& Title, const FString& Body
 	bDialogBodyScrollable = false;
 }
 
+void AstudyCharacter::OpenMorningReport(const FString& Body)
+{
+	// A report never retains a merchant target or number-entry widgets.
+	CloseDialog();
+	OpenOptionDialog(TEXT("醒 了"), Body, { TEXT("知道了") });
+	SetDialogBodyScrollable(true);
+}
+
 void AstudyCharacter::OpenNumberDialog(const FString& Title, const FString& Body, const FString& Prompt, float MaxValue)
 {
 	DialogMode = EDialogMode::NumberInput;
@@ -673,6 +710,8 @@ void AstudyCharacter::CloseDialog()
 	DialogPrompt.Reset();
 	DialogInput.Reset();
 	DialogOptions.Reset();
+	DialogMaxValue = 0.f;
+	DialogMaxValue2 = 0.f;
 	DialogMerchant = nullptr;
 	bDialogBodyScrollable = false;
 }
@@ -725,7 +764,7 @@ void AstudyCharacter::DialogConfirm()
 
 	if (M && Value >= 0.f)
 	{
-		if (GetPlayerState<AstudyMultiplayerPlayerState>())
+		if (GetPlayerState<AstudyMultiplayerPlayerState>() && !M->UsesSharedEconomyDialog())
 		{
 			if (AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(GetController()))
 			{
@@ -747,7 +786,7 @@ void AstudyCharacter::DialogSubmitNumber(float Value)
 		return;
 	}
 
-	if (GetPlayerState<AstudyMultiplayerPlayerState>())
+	if (GetPlayerState<AstudyMultiplayerPlayerState>() && !M->UsesSharedEconomyDialog())
 	{
 		if (AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(GetController()))
 		{
@@ -767,7 +806,7 @@ void AstudyCharacter::DialogSubmitNumber2(float Value)
 		return;
 	}
 
-	if (GetPlayerState<AstudyMultiplayerPlayerState>())
+	if (GetPlayerState<AstudyMultiplayerPlayerState>() && !M->UsesSharedEconomyDialog())
 	{
 		if (AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(GetController()))
 		{
@@ -826,7 +865,7 @@ void AstudyCharacter::DialogChoose(int32 Index)
 
 	if (M)
 	{
-		if (GetPlayerState<AstudyMultiplayerPlayerState>())
+		if (GetPlayerState<AstudyMultiplayerPlayerState>() && !M->UsesSharedEconomyDialog())
 		{
 			if (AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(GetController()))
 			{
@@ -978,11 +1017,7 @@ void AstudyCharacter::StudyInputState()
 
 void AstudyCharacter::OnBagPressed()
 {
-	// 工艺品背包仍依赖旧 GameInstance 单人数据；M2 尚未迁移前不打开错误面板。
-	if (GetPlayerState<AstudyMultiplayerPlayerState>())
-	{
-		return;
-	}
+	// Both modes read the same inventory presentation; networked mode never falls back to solo.
 	if (APlayerController* PC = Cast<APlayerController>(GetController()))
 	{
 		if (ABagHUD* HUD = Cast<ABagHUD>(PC->GetHUD()))
@@ -994,11 +1029,7 @@ void AstudyCharacter::OnBagPressed()
 
 void AstudyCharacter::OnRankPressed()
 {
-	// M2 不显示旧单机“自己 + 三个 AI”的排行。
-	if (GetPlayerState<AstudyMultiplayerPlayerState>())
-	{
-		return;
-	}
+	// 两种模式共用 HUD 的 Tab 面板，数据源由面板根据当前世界选择。
 	if (APlayerController* PC = Cast<APlayerController>(GetController()))
 	{
 		if (ABagHUD* HUD = Cast<ABagHUD>(PC->GetHUD()))
@@ -1124,15 +1155,23 @@ AMerchant* AstudyCharacter::FindNearbyMerchant() const
 		return nullptr;
 	}
 
+	// Furniture proximity volumes may overlap; pick the actual nearest target rather
+	// than whichever actor the iterator happens to return first.
+	AMerchant* Nearest = nullptr;
+	double NearestDistSquared = TNumericLimits<double>::Max();
 	for (TActorIterator<AMerchant> It(World); It; ++It)
 	{
 		if (!It->IsNpc() && It->IsInRange(this))
 		{
-			return *It;
+			const double DistanceSquared = FVector::DistSquared2D(GetActorLocation(), It->GetActorLocation());
+			if (DistanceSquared < NearestDistSquared)
+			{
+				Nearest = *It;
+				NearestDistSquared = DistanceSquared;
+			}
 		}
 	}
-
-	return nullptr;
+	return Nearest;
 }
 
 void AstudyCharacter::OnPickupReleased()

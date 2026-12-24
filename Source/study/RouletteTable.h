@@ -6,6 +6,8 @@
 #include "Merchant.h"
 #include "RouletteTable.generated.h"
 
+class AstudyMultiplayerPlayerState;
+
 class UStaticMesh;
 
 /**
@@ -46,7 +48,14 @@ public:
 	 * M2 表现层：服务器已定下结果后，让本地这张轮盘同步转到对应号码。
 	 * 只播动画，不改金币/不结算（M2 的结算由服务器权威状态完成）。
 	 */
-	void PlayM2ResultSpin(int32 InResultNumber);
+	void PlayM2ResultSpin(const FStudyRouletteSpinPlan& Plan);
+	bool StartM2AuthoritativeSpin(AstudyMultiplayerPlayerState* Bettor, int32 Bet, EStudyRouletteColor Color, int32 ForcedNumber = INDEX_NONE);
+	FStudyRouletteSpinPlan GetSpinPlan() const;
+	bool IsSpinning() const { return bSpinning; }
+	float GetRemainingSpinSeconds() const { return bSpinning ? FMath::Max(0.f, ActiveSpinDuration - SpinTime) : 0.f; }
+	/** For a forced-number developer smoke scenario only; runs the same completion path. */
+	void FinishM2ForcedSmokeSpin();
+
 
 	// ---------------- 网格（默认从 /Game/Roulette/ 取，可在关卡里改） ----------------
 
@@ -193,6 +202,7 @@ protected:
 	virtual void BeginPlay() override;
 	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void BuildDialog(AstudyCharacter* Character) override;
+	virtual void ResetSharedDialogState() override;
 	virtual void OnDialogOption(AstudyCharacter* Character, int32 Index) override;
 	virtual void OnDialogNumber(AstudyCharacter* Character, float Value) override;
 
@@ -274,11 +284,15 @@ private:
 
 	/** 转盘停下来要给谁弹结算（玩家可能中途跑开，但钱照给） */
 	TWeakObjectPtr<AstudyCharacter> SpinningChar;
+	TWeakObjectPtr<AstudyMultiplayerPlayerState> M2SpinningPlayer;
+	bool bM2AuthoritativeSpin = false;
 
 	void AskBet(AstudyCharacter* Character, const FString& Warning = FString());
 	void StartSpin(AstudyCharacter* Character, int32 Color);
 	/** 公用：从号码开始倒推球落点/转子总转角，并启动转动计时。 */
 	void BeginSpinToNumber(int32 Number, float InDuration, bool bInVisualOnly);
+	void ApplySpinPlan(const FStudyRouletteSpinPlan& Plan, bool bInVisualOnly);
+	int32 ResolveLandingColor(bool& bFromSurface) const;
 	void FinishSpin();
 	void UpdateSpinVisual(float Ease);
 	void RecomputeBallOrbit();

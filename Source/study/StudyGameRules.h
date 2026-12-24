@@ -21,6 +21,7 @@ namespace StudyRules
 	inline constexpr int32 LoanLimit = 20000;
 	inline constexpr int32 RouletteGreenPayout = 36;
 	inline constexpr int32 BasePricePerGram = 1000;
+	inline constexpr int32 BrassPricePerGram = 40;
 
 	inline constexpr int32 StartingMiningToolLevel = 1;
 	inline constexpr int32 MaxMiningToolLevel = 4;
@@ -96,6 +97,49 @@ namespace StudyRules
 		// Both modes forgive the original sub-unit rounding remainder.
 		const float Remaining = FMath::Max(0.f, Balance - static_cast<float>(Paid));
 		return Remaining < 1.f ? 0.f : Remaining;
+	}
+
+	inline bool TryBorrowLoan(int32& Cash, float& Balance, int32 Amount)
+	{
+		if (Amount <= 0 || !FMath::IsFinite(Balance) || Amount > LoanRoom(Balance)
+			|| static_cast<int64>(Cash) + Amount > MAX_int32) { return false; }
+		Cash += Amount;
+		Balance += static_cast<float>(Amount);
+		return true;
+	}
+
+	inline int32 TryRepayLoan(int32& Cash, float& Balance, int32 Requested)
+	{
+		if (Requested <= 0 || !FMath::IsFinite(Balance) || Balance <= 0.f) { return 0; }
+		const int32 Paid = RepaymentAmount(Requested, Cash, Balance);
+		if (Paid <= 0) { return 0; }
+		Cash -= Paid;
+		Balance = BalanceAfterRepayment(Balance, Paid);
+		return Paid;
+	}
+
+	inline bool CanTakeEmergencyMineLoan(int32 Cash, float Balance, int32 Price, int32 RightsToday, bool bDayOver)
+	{
+		return Price > 0 && Cash < Price && FMath::IsFinite(Balance) && LoanRoom(Balance) <= 0
+			&& RightsToday < MaxMineRightsPerDay && !bDayOver;
+	}
+
+	// The normal single-player wager rules are shared in both modes. Only the
+	// network authority and result delivery differ.
+	inline bool CanPlaceRouletteBet(int32 Cash, int32 Bet, int32 Color, int32 GreenMultiplier)
+	{
+		if (Bet <= 0 || Bet > Cash || Color < 0 || Color > 2) { return false; }
+		const int64 MaximumPayout = static_cast<int64>(Bet) * (Color == 2 ? FMath::Max(1, GreenMultiplier) : 2);
+		return static_cast<int64>(Cash) - Bet + MaximumPayout <= MAX_int32;
+	}
+
+	inline int32 SettleRoulettePayout(int32& Cash, int32& Profit, int32 Bet, int32 Color, int32 FinalColor, int32 GreenMultiplier)
+	{
+		const int64 RawPayout = Color == FinalColor ? static_cast<int64>(Bet) * (Color == 2 ? FMath::Max(1, GreenMultiplier) : 2) : 0;
+		const int32 Payout = static_cast<int32>(FMath::Clamp<int64>(RawPayout, 0, static_cast<int64>(MAX_int32) - Cash));
+		Cash += Payout;
+		Profit = static_cast<int32>(FMath::Clamp<int64>(static_cast<int64>(Profit) + Payout - Bet, MIN_int32, MAX_int32));
+		return Payout;
 	}
 
 	inline int32 RollRoulettePocket()

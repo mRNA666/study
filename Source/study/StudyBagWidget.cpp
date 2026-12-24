@@ -3,6 +3,7 @@
 #include "StudyBagWidget.h"
 #include "UI/StudyUIFactory.h"
 #include "studyGameInstance.h"
+#include "StudyEconomy.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -11,6 +12,9 @@
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "Components/ScrollBox.h"
+#include "Components/ScrollBoxSlot.h"
+#include "Components/SizeBox.h"
 #include "Styling/CoreStyle.h"
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
@@ -63,17 +67,26 @@ void UStudyBagWidget::BuildLayout()
 		S->SetPadding(FMargin(0.f, 0.f, 0.f, 4.f));
 		S->SetHorizontalAlignment(HAlign_Left);
 	}
-	if (UVerticalBoxSlot* S = ListBox->AddChildToVerticalBox(StudyUI::Text(WidgetTree, TEXT("按 B 关闭"), 18, Dim)))
+	if (UVerticalBoxSlot* S = ListBox->AddChildToVerticalBox(StudyUI::Text(WidgetTree, TEXT("滚轮查看全部 · 按 B 关闭"), 18, Dim)))
 	{
 		S->SetPadding(FMargin(0.f, 0.f, 0.f, 12.f));
 		S->SetHorizontalAlignment(HAlign_Left);
 	}
 
-	for (int32 i = 0; i < 14; ++i)
+	// All 8 daily items can be collected for 12 days. Keep the original
+	// appearance but let the same list scroll instead of hiding item 15 onward.
+	USizeBox* Bounds = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	Bounds->SetMaxDesiredHeight(420.f);
+	Bounds->SetMinDesiredWidth(610.f);
+	ListBox->AddChildToVerticalBox(Bounds);
+	UScrollBox* ScrollList = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass());
+	Bounds->AddChild(ScrollList);
+	for (int32 i = 0; i < StudyRules::TotalDays * 8; ++i)
 	{
 		UTextBlock* Line = StudyUI::Text(WidgetTree, TEXT(""), 22, White);
+		Line->SetVisibility(ESlateVisibility::Collapsed);
 		Lines.Add(Line);
-		if (UVerticalBoxSlot* S = ListBox->AddChildToVerticalBox(Line))
+		if (UScrollBoxSlot* S = Cast<UScrollBoxSlot>(ScrollList->AddChild(Line)))
 		{
 			S->SetPadding(FMargin(0.f, 3.f));
 			S->SetHorizontalAlignment(HAlign_Left);
@@ -161,13 +174,13 @@ FReply UStudyBagWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyE
 
 void UStudyBagWidget::Refresh()
 {
-	UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
-	if (!GI)
+	const StudyEconomy::FView View = StudyEconomy::Read(GetOwningPlayer());
+	if (!View.bValid)
 	{
 		return;
 	}
 
-	const int32 Count = GI->HandicraftBag.Num();
+	const int32 Count = View.Bag().Num();
 	int32 AppraisedCount = 0;
 	double RealSum = 0.0;
 
@@ -178,25 +191,25 @@ void UStudyBagWidget::Refresh()
 			continue;
 		}
 
-		if (!GI->HandicraftBag.IsValidIndex(i))
+		if (!View.Bag().IsValidIndex(i))
 		{
 			Lines[i]->SetVisibility(ESlateVisibility::Collapsed);
 			continue;
 		}
 
-		const FHandicraftItem& It = GI->HandicraftBag[i];
+		const FHandicraftItem& It = View.Bag()[i];
 		Lines[i]->SetVisibility(ESlateVisibility::Visible);
 
 		if (It.bAppraised)
 		{
 			++AppraisedCount;
-			RealSum += It.NominalGrams * It.RealPurity * 1000.0;
+			RealSum += It.NominalGrams * It.GetKnownPurity() * 1000.0;
 
 			Lines[i]->SetText(FText::FromString(FString::Printf(
 				TEXT("· %-6s  标称 %.0f g   真实 %.0f%%   ≈ %d 币"),
 				*UstudyGameInstance::GetCategoryName(It.Category), It.NominalGrams,
-				It.RealPurity * 100.f,
-				FMath::RoundToInt(It.NominalGrams * It.RealPurity * 1000.f))));
+				It.GetKnownPurity() * 100.f,
+				FMath::RoundToInt(It.NominalGrams * It.GetKnownPurity() * 1000.f))));
 			Lines[i]->SetColorAndOpacity(FSlateColor(StudyUI::Theme().Text));
 		}
 		else

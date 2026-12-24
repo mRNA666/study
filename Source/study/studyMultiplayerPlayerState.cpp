@@ -48,7 +48,6 @@ void AstudyMultiplayerPlayerState::InitializeForMatch(int32 InSlot)
 
 	RightsBoughtToday = 0;
 	RouletteBetsToday = 0;
-	bMandatoryBetDone = false;
 	bHasRouletteResult = false;
 	LastRouletteBetAmount = 0;
 	LastRouletteBetColor = EStudyRouletteColor::Red;
@@ -96,7 +95,6 @@ void AstudyMultiplayerPlayerState::BeginNewDayOnServer()
 	RightsBoughtToday = 0;
 	RouletteBetsToday = 0;
 	bBuyerRejectedToday = false;
-	bMandatoryBetDone = false;
 	bHasRouletteResult = false;
 	LastRouletteBetAmount = 0;
 	LastRouletteBetColor = EStudyRouletteColor::Red;
@@ -107,11 +105,10 @@ void AstudyMultiplayerPlayerState::BeginNewDayOnServer()
 	MineStopClockMinutes = 0.f;
 	Zone = EStudyPlayerZone::Camp;
 	ActiveMineIndex = INDEX_NONE;
-	RefreshMandatoryBetDoneOnServer();
 
 	UE_LOG(LogTemp, Log,
-		TEXT("[M2] PlayerState NewDay：%s slot=%d ready=%d->0 rights=0 bets=0 betDone=%d mineTime=0 rejected=0 | 保留 cash=%d gold=%.1f bag=%d favor=%d | 贷款 %.1f +利息%.1f -> %.1f"),
-		*GetPlayerName(), SlotIndex, bWasReady ? 1 : 0, bMandatoryBetDone ? 1 : 0, Cash, GoldGrams,
+		TEXT("[M2] PlayerState NewDay：%s slot=%d ready=%d->0 rights=0 bets=0 mineTime=0 rejected=0 | 保留 cash=%d gold=%.1f bag=%d favor=%d | 贷款 %.1f +利息%.1f -> %.1f"),
+		*GetPlayerName(), SlotIndex, bWasReady ? 1 : 0, Cash, GoldGrams,
 		HandicraftBag.Num(), FenceFavor, LoanBefore, LoanInterest, LoanBalance);
 
 	if (bWasReady)
@@ -122,19 +119,6 @@ void AstudyMultiplayerPlayerState::BeginNewDayOnServer()
 	{
 		OnRep_Zone();
 	}
-}
-
-void AstudyMultiplayerPlayerState::RefreshMandatoryBetDoneOnServer()
-{
-	if (!HasAuthority() || bMandatoryBetDone || Cash > 0)
-	{
-		return;
-	}
-
-	// 当天现金为 0 就无法下注，按 v4.0 视为已经完成强制注；当天内一直有效。
-	bMandatoryBetDone = true;
-	UE_LOG(LogTemp, Log, TEXT("[M2Daily] BetRequirement：%s slot=%d 现金为 0，视为已完成当日强制注"),
-		*GetPlayerName(), SlotIndex);
 }
 
 void AstudyMultiplayerPlayerState::RecordRouletteResultOnServer(int32 BetAmount, EStudyRouletteColor BetColor,
@@ -247,6 +231,7 @@ void AstudyMultiplayerPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimePr
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, NameColorIndex);
 
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, SlotIndex);
+	DOREPLIFETIME(AstudyMultiplayerPlayerState, bConnectedToRoom);
 
 	// 每人经济 / 成长
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, Cash);
@@ -263,7 +248,6 @@ void AstudyMultiplayerPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimePr
 	// 每人当日次数 / 开采会话 / 赛季统计
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, RightsBoughtToday);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, RouletteBetsToday);
-	DOREPLIFETIME(AstudyMultiplayerPlayerState, bMandatoryBetDone);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, bHasRouletteResult);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, LastRouletteBetAmount);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, LastRouletteBetColor);

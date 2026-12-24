@@ -5,6 +5,7 @@
 #include "StudyLanRoomSubsystem.generated.h"
 
 class FOnlineSessionSearch;
+class FOnlineSessionSearchResult;
 class IOnlineSession;
 
 /**
@@ -26,6 +27,9 @@ public:
 	void FindRoom(const FString& Code, FCompletion Completion);
 	void CancelSearch();
 	void CloseHostedRoom();
+	// After direct room travel succeeds, register the locally joined Null session for VOIP.
+	bool EnsureJoinedVoiceRoom(const FString& RoomCode);
+	void CloseJoinedVoiceRoom();
 
 	virtual void Deinitialize() override;
 
@@ -38,6 +42,10 @@ private:
 	FCompletion FindCompletion;
 	FString SearchingCode;
 	bool bOwnsHostSession = false;
+	TSharedPtr<FOnlineSessionSearchResult> PendingVoiceRoom;
+	FString PendingVoiceRoomCode;
+	bool bOwnsJoinedVoiceRoom = false;
+	bool bVoiceJoinAttempted = false;
 
 	void OnCreateComplete(FName SessionName, bool bSuccess);
 	void OnFindComplete(bool bSuccess);

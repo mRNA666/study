@@ -2,6 +2,9 @@
 
 
 #include "studyGameInstance.h"
+#include "StudyEconomy.h"
+#include "StudyDailyReport.h"
+#include "StudyAssetRanking.h"
 #include "studyCharacter.h"
 #include "studyGameState.h"
 #include "Kismet/GameplayStatics.h"
@@ -80,6 +83,7 @@ void UstudyGameInstance::ResetRun()
 	InitRivals();
 
 	// 工艺品货架也重刷
+	HandicraftBag.Reset();
 	ShelfDay = 0;
 	RefillShelfIfNeeded();
 
@@ -638,7 +642,7 @@ int32 UstudyGameInstance::GetRealValue(const FHandicraftItem& Item)
 int32 UstudyGameInstance::GetCraftAssetValue(const FHandicraftItem& Item)
 {
 	// 账面口径：没鉴定过就只有黑商那句报价，按它估；鉴定过才用真实含金量
-	const float Purity = Item.bAppraised ? Item.RealPurity : Item.DeclaredPurity;
+	const float Purity = Item.GetKnownPurity();
 	return FMath::RoundToInt(Item.NominalGrams * Purity * 1000.f);
 }
 
@@ -657,7 +661,9 @@ void UstudyGameInstance::GenerateShelf(int32 InDay, int32 Seed, TArray<FShelfSlo
 	OutShelf.Reset();
 
 	// 固定种子（同一局同一天刷出同一张货架）
-	FRandomStream Rng(Seed * 7919 + InDay * 104729 + 1);
+	// Unsigned mixing preserves existing solo seeds and avoids signed overflow for server-only random seeds.
+	const uint32 MixedSeed = static_cast<uint32>(Seed) * 7919u + static_cast<uint32>(InDay) * 104729u + 1u;
+	FRandomStream Rng(static_cast<int32>(MixedSeed));
 
 	const int32 Count = UE_ARRAY_COUNT(GCategoryRanges);
 
@@ -670,6 +676,7 @@ void UstudyGameInstance::GenerateShelf(int32 InDay, int32 Seed, TArray<FShelfSlo
 	{
 		FHandicraftItem& It = OutShelf[i].Item;
 		It.Category = i;
+		It.ItemId = InDay * 8 + i;
 		It.NominalGrams = FMath::RoundToFloat(
 			Rng.FRandRange(GCategoryRanges[i].MinGrams, GCategoryRanges[i].MaxGrams));
 
@@ -838,40 +845,12 @@ void UstudyGameInstance::RollDailyStrictness()
 
 FString UstudyGameInstance::GetStrictnessHint() const
 {
-	if (FenceStrictness < 0.10f) { return TEXT("他今天在打瞌睡，称得松"); }
-	if (FenceStrictness < 0.40f) { return TEXT("跟平时一样，称得不算细"); }
-	if (FenceStrictness < 0.75f) { return TEXT("他今天手挺勤，翻来覆去地看"); }
-	return TEXT("他今天一直盯着秤，眼睛没离开过");
+	return StudyEconomy::StrictnessHint(FenceStrictness);
 }
 
 FString UstudyGameInstance::GetFenceMoodLine() const
 {
-	// 分段用的是"实际到手单价"（已经过 460 的硬地板），
-	// 所以最后一档就是地板价本身 —— 玩家听到这句话，就知道再等也不会更好了。
-	//   ≥720  极热（早期/刚回血）
-	//   640~  好价
-	//   560~  平常
-	//   500~  偏低
-	//   <500  地板（460 上下）
-	const float Unit = GetFencePricePerGram();
-
-	if (Unit >= 720.f)
-	{
-		return TEXT("「高价回收，急需黄金。」他把铜盘往前一推，「有多少拿多少来。」");
-	}
-	if (Unit >= 640.f)
-	{
-		return TEXT("「今天行情好。」他敲了两下秤沿，「要出手就趁现在。」");
-	}
-	if (Unit >= 560.f)
-	{
-		return TEXT("「老价钱。」他连头都没抬，「卖就快点，后面还排着人。」");
-	}
-	if (Unit >= 500.f)
-	{
-		return TEXT("「这两天送货的人多。」他掂了掂你的袋子，「价我压一点，你也别嫌。」");
-	}
-	return TEXT("「就这个价，你爱卖不卖。」他把秤往柜台上一搁，不再看你。");
+	return StudyEconomy::FenceMoodLine(GetFencePricePerGram());
 }
 
 float UstudyGameInstance::GetAdulterationCatchChance(float BrassGrams) const
@@ -881,30 +860,7 @@ float UstudyGameInstance::GetAdulterationCatchChance(float BrassGrams) const
 
 float UstudyGameInstance::GetAdulterationCatchChanceEx(float SellGrams, float BrassGrams) const
 {
-	const float G = FMath::Max(SellGrams, 0.f);
-	if (BrassGrams <= 0.f || G <= 0.f)
-	{
-		return 0.f;
-	}
-
-	// 掺入比例 r = 黄铜 / (真实金重 + 黄铜)。他掂的是"这一包"的手感
-	const float R = BrassGrams / (G + BrassGrams);
-
-	// ---- 第一层：掂量（必做，免费）----
-	// PRD 的锚点：≤15% 掂不出、30% 约四成、>40% 必定被掂出。
-	// 用一条连续曲线穿过这三个点，而不是硬切四档 ——
-	// 这样"掺 18% 和 22%"的体感是连续的，玩家会自己摸出那条线在哪。
-	//   t = (r - 0.15) / 0.25  ，P掂 = t²
-	//   r=0.15 → 0     r=0.30 → 0.36     r=0.40 → 1.0
-	const float T = FMath::Clamp((R - 0.15f) / 0.25f, 0.f, 1.f);
-	const float PWeigh = T * T;
-
-	// ---- 第二层：抽查（按当天严格度）----
-	// PRD 原公式：基础概率 = 严格度 × 掺假比例
-	const float PSpot = FMath::Clamp(FenceStrictness * R, 0.f, 1.f);
-
-	// 两层是"或"的关系，不能直接相加（否则会超过 1）
-	return 1.f - (1.f - PWeigh) * (1.f - PSpot);
+	return StudyEconomy::AdulterationCatchChance(SellGrams, BrassGrams, FenceStrictness);
 }
 
 FString UstudyGameInstance::GetAdulterationHint(float BrassGrams) const
@@ -914,12 +870,7 @@ FString UstudyGameInstance::GetAdulterationHint(float BrassGrams) const
 
 FString UstudyGameInstance::GetAdulterationHintEx(float SellGrams, float BrassGrams) const
 {
-	const float P = GetAdulterationCatchChanceEx(SellGrams, BrassGrams);
-
-	if (P < 0.10f) { return TEXT("很可能发现不了"); }
-	if (P < 0.30f) { return TEXT("可能被抓"); }
-	if (P < 0.60f) { return TEXT("这很容易被抓"); }
-	return TEXT("这一掂量就能分出来");
+	return StudyEconomy::AdulterationHint(SellGrams, BrassGrams, FenceStrictness);
 }
 
 void UstudyGameInstance::PushFeed(const FString& Line)
@@ -936,32 +887,83 @@ void UstudyGameInstance::PushFeed(const FString& Line)
 	}
 }
 
-int32 UstudyGameInstance::GetMyAssetTotal() const
+TArray<FStudyFinalStanding> UstudyGameInstance::BuildAssetStandings() const
 {
-	int32 Total = Cash + FMath::RoundToInt(
-		(GoldGrams + StashedGoldGrams) * static_cast<float>(AstudyGameState::BasePricePerGram));
-	// 身上背着的金（挖出来还没交回营地）也算资产 ——
-	// 不算的话 Tab 和每日播报会差一截，人在矿洞里的时候尤其明显
+	float CarriedGrams = 0.f;
 	if (const UWorld* W = GetWorld())
 	{
 		if (const APlayerController* PC = W->GetFirstPlayerController())
 		{
 			if (const AstudyCharacter* C = Cast<AstudyCharacter>(PC->GetPawn()))
 			{
-				Total += FMath::RoundToInt(
-					C->GetCarriedGoldGrams() * static_cast<float>(AstudyGameState::BasePricePerGram));
+				CarriedGrams = C->GetCarriedGoldGrams();
 			}
 		}
 	}
+	TArray<FStudyFinalStanding> Rows;
+	Rows.Add(StudyAssetRanking::MakeStanding(0, TEXT("你"), Cash, GoldGrams, StashedGoldGrams,
+		CarriedGrams, SumCraftValue(HandicraftBag), LoanBalance, GetFencePricePerGram()));
+	// Simulated rivals have no separate goodwill field; use the shared default goodwill.
+	const float RivalFencePrice = StudyRules::FencePricePerGram(BlackMarketDailyRate, BlackMarketMultiplier, 60);
+	for (int32 i = 0; i < Rivals.Num(); ++i)
+	{
+		const FRivalState& R = Rivals[i];
+		Rows.Add(StudyAssetRanking::MakeStanding(i + 1, R.Name, R.Cash, R.StashGrams, 0.f, 0.f,
+			SumCraftValue(R.Handicraft), R.LoanBalance, RivalFencePrice));
+	}
+	StudyAssetRanking::SortAndRank(Rows);
+	const int32 ChampionCount = Rows.FilterByPredicate([](const FStudyFinalStanding& Row) { return Row.Rank == 1; }).Num();
+	for (FStudyFinalStanding& Row : Rows)
+	{
+		if (Row.Rank == 1) { Row.Title = ChampionCount > 1 ? TEXT("并列本季第一") : TEXT("本季第一"); }
+	}
+	// Preserve the original solo settlement's honorary titles as descriptive extras.
+	auto GiveLeaderTitle = [&Rows](auto Getter, const TCHAR* Title)
+	{
+		FStudyFinalStanding* Best = nullptr;
+		int64 BestValue = 0;
+		for (FStudyFinalStanding& Row : Rows)
+		{
+			if (!Row.Title.IsEmpty()) { continue; }
+			const int64 Value = Getter(Row);
+			if (Value > BestValue) { Best = &Row; BestValue = Value; }
+		}
+		if (Best) { Best->Title = Title; }
+	};
+	GiveLeaderTitle([this](const FStudyFinalStanding& E) { return E.SlotIndex == 0 ? MyTrips : Rivals[E.SlotIndex - 1].TripsDone; }, TEXT("挖得最多的那个"));
+	GiveLeaderTitle([this](const FStudyFinalStanding& E) { return E.SlotIndex == 0 ? HandicraftBag.Num() : Rivals[E.SlotIndex - 1].Handicraft.Num(); }, TEXT("柜台前的捡漏王"));
+	GiveLeaderTitle([](const FStudyFinalStanding& E) { return E.Cash; }, TEXT("现金最多的那个"));
+	GiveLeaderTitle([this](const FStudyFinalStanding& E)
+	{
+		const int32 Profit = E.SlotIndex == 0 ? RouletteProfit : Rivals[E.SlotIndex - 1].RouletteProfit;
+		return Profit >= 3000 ? Profit : 0;
+	}, TEXT("赌桌上的赢家"));
+	for (FStudyFinalStanding& Row : Rows)
+	{
+		if (!Row.Title.IsEmpty()) { continue; }
+		if (Row.SlotIndex == 0)
+		{
+			Row.Title = Row.LoanDebt > 0 ? TEXT("债台高筑") : FenceFavor >= 80 ? TEXT("黑市的老主顾") : TEXT("坚持到最后的人");
+		}
+		else
+		{
+			switch (Rivals[Row.SlotIndex - 1].Style)
+			{
+			case 0: Row.Title = TEXT("只买便宜货的铁头"); break;
+			case 1: Row.Title = TEXT("敢下注的独眼"); break;
+			case 2: Row.Title = TEXT("囤大件的疤脸"); break;
+			default: Row.Title = TEXT("陪跑到最后"); break;
+			}
+		}
+	}
+	return Rows;
+}
 
-	// 工艺品按账面价（没鉴定过 = 黑商报的含金量）
-	Total += SumCraftValue(HandicraftBag);
-
-	// 欠黑社会的钱是**负债**，必须从资产里扣掉。
-	// 不扣的话"借钱"就等于凭空变资产，Tab 排名和赛季结算都会被刷。
-	Total -= GetLoanOwed();
-
-	return Total;
+int64 UstudyGameInstance::GetMyAssetTotal() const
+{
+	const TArray<FStudyFinalStanding> Rows = BuildAssetStandings();
+	const FStudyFinalStanding* Row = Rows.FindByPredicate([](const FStudyFinalStanding& E) { return E.SlotIndex == 0; });
+	return Row ? Row->NetAssets : 0;
 }
 
 // ==================== 轮盘（玩家和 AI 共用同一套规则） ====================
@@ -985,19 +987,7 @@ FString UstudyGameInstance::RouletteColorText(int32 Color)
 
 bool UstudyGameInstance::TakeLoan(int32 Amount)
 {
-	if (Amount <= 0)
-	{
-		return false;
-	}
-
-	// 额度按"欠款总额"算（含已经滚出来的利息）
-	if (Amount > GetLoanRoom())
-	{
-		return false;
-	}
-
-	Cash += Amount;
-	LoanBalance += static_cast<float>(Amount);
+	if (!StudyRules::TryBorrowLoan(Cash, LoanBalance, Amount)) { return false; }
 
 	UE_LOG(LogTemp, Log, TEXT("[Loan] 借了 %d 币 → 欠款 %d（现金 %d）"),
 		Amount, GetLoanOwed(), Cash);
@@ -1008,20 +998,8 @@ bool UstudyGameInstance::TakeLoan(int32 Amount)
 
 bool UstudyGameInstance::RepayLoan(int32 Amount)
 {
-	if (Amount <= 0 || !HasLoan())
-	{
-		return false;
-	}
-
-	// 三个上限取最小：想还的 / 手上的现金 / 实际欠款
-	const int32 Pay = StudyRules::RepaymentAmount(Amount, Cash, LoanBalance);
-	if (Pay <= 0)
-	{
-		return false;
-	}
-
-	Cash -= Pay;
-	LoanBalance = StudyRules::BalanceAfterRepayment(LoanBalance, Pay);
+	const int32 Pay = StudyRules::TryRepayLoan(Cash, LoanBalance, Amount);
+	if (Pay <= 0) { return false; }
 
 	UE_LOG(LogTemp, Log, TEXT("[Loan] 还了 %d 币 → 欠款 %d（现金 %d）"),
 		Pay, GetLoanOwed(), Cash);
@@ -1063,30 +1041,19 @@ void UstudyGameInstance::ApplyDailyInterest()
 	PushFeed(FString::Printf(TEXT("利滚利 +%d 币，现在欠 %d 币"), Interest, GetLoanOwed()));
 }
 
-int32 UstudyGameInstance::GetRivalAssetTotal(int32 Index) const
+int64 UstudyGameInstance::GetRivalAssetTotal(int32 Index) const
 {
-	if (!Rivals.IsValidIndex(Index))
-	{
-		return 0;
-	}
-
-	const FRivalState& R = Rivals[Index];
-	return R.GetAssetTotal() + SumCraftValue(R.Handicraft);
+	if (!Rivals.IsValidIndex(Index)) { return 0; }
+	const TArray<FStudyFinalStanding> Rows = BuildAssetStandings();
+	const FStudyFinalStanding* Row = Rows.FindByPredicate([Index](const FStudyFinalStanding& E) { return E.SlotIndex == Index + 1; });
+	return Row ? Row->NetAssets : 0;
 }
 
 int32 UstudyGameInstance::GetMyRank() const
 {
-	const int32 Me = GetMyAssetTotal();
-
-	int32 Rank = 1;
-	for (int32 i = 0; i < Rivals.Num(); ++i)
-	{
-		if (GetRivalAssetTotal(i) > Me)
-		{
-			++Rank;
-		}
-	}
-	return Rank;
+	const TArray<FStudyFinalStanding> Rows = BuildAssetStandings();
+	const FStudyFinalStanding* Row = Rows.FindByPredicate([](const FStudyFinalStanding& E) { return E.SlotIndex == 0; });
+	return Row ? Row->Rank : 1;
 }
 
 void UstudyGameInstance::ComposeMorningReport()
@@ -1094,67 +1061,29 @@ void UstudyGameInstance::ComposeMorningReport()
 	const int32 FinishedDay = DayIndex;
 	const int32 MyRank = GetMyRank();
 
-	FString Body = FString::Printf(TEXT("第 %d 天 · 收工\n\n"), FinishedDay);
+	// 保留单机原有事件上限、次日提示及排名口径；只复用正文排版。
+	const int32 MaxLines = 12;
+	TArray<FString> VisibleEvents = TodayFeed;
+	const int32 Omitted = FMath::Max(0, VisibleEvents.Num() - MaxLines);
+	VisibleEvents.SetNum(FMath::Min(VisibleEvents.Num(), MaxLines));
 
-	if (TodayFeed.Num() == 0)
-	{
-		Body += TEXT("· 今天没什么动静，柜台冷冷清清。\n");
-	}
-	else
-	{
-		// 播报面板可以滚，所以不用再砍条数：一天最多留 12 条全给玩家看
-		const int32 MaxLines = 12;
-		for (int32 i = 0; i < TodayFeed.Num() && i < MaxLines; ++i)
-		{
-			Body += FString::Printf(TEXT("· %s\n"), *TodayFeed[i]);
-		}
-
-		if (TodayFeed.Num() > MaxLines)
-		{
-			Body += FString::Printf(TEXT("· …还有 %d 条\n"), TodayFeed.Num() - MaxLines);
-		}
-	}
-
-	// 名次（金额精确是为了自己看着有底，别人的金额在 Tab 里是区间）
-	Body += FString::Printf(TEXT("\n资产 %d 币 · 第 %d 名"), GetMyAssetTotal(), MyRank);
-
-	if (RankYesterday > 0)
-	{
-		if (MyRank < RankYesterday)
-		{
-			Body += FString::Printf(TEXT("（↑%d）"), RankYesterday - MyRank);
-		}
-		else if (MyRank > RankYesterday)
-		{
-			Body += FString::Printf(TEXT("（↓%d）"), MyRank - RankYesterday);
-		}
-		else
-		{
-			Body += TEXT("（没变）");
-		}
-	}
-
-	// 欠黑社会的钱单独提一句：早上看一眼就知道今天有多少压力
-	if (HasLoan())
-	{
-		Body += FString::Printf(TEXT("\n欠黑社会 %d 币（日息 %d%%，明天还会 +%d）"),
-			GetLoanOwed(), FMath::RoundToInt(LoanDailyRate * 100.f), GetLoanDailyInterest());
-	}
-
-	// 播报是"睡醒之后"看的，所以这里说的是【今天】会发生什么
+	FString TodayOutlook;
 	const int32 Today = FinishedDay + 1;
 	if (Today <= TotalDays)
 	{
-		Body += FString::Printf(TEXT("\n今天（第 %d 天）："), Today);
-		Body += (Today % 2 == 0)
+		TodayOutlook = FString::Printf(TEXT("\n今天（第 %d 天）："), Today);
+		TodayOutlook += (Today % 2 == 0)
 			? FString::Printf(TEXT("正规商人开窗口，收购额还剩 %d g；黑市换新货"),
 				FMath::RoundToInt(FMath::Max(BuyerQuotaGrams, BuyerQuotaMinPerWindow)))
 			: FString(TEXT("黑市换新货；正规商人明天才来"));
 	}
 	else
 	{
-		Body += TEXT("\n今天是最后一天了。");
+		TodayOutlook = TEXT("\n今天是最后一天了。");
 	}
+	const FString Body = StudyDailyReport::Compose(FinishedDay, VisibleEvents, Omitted, GetMyAssetTotal(),
+		MyRank, RankYesterday, HasLoan() ? GetLoanOwed() : 0,
+		GetLoanDailyInterest(), FMath::RoundToInt(LoanDailyRate * 100.f), TodayOutlook);
 
 	PendingReport = Body;
 	TodayFeed.Reset();

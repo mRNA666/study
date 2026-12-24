@@ -5,6 +5,8 @@
 #include "StudyHUDWidget.h"
 #include "StudyMenuWidget.h"
 #include "StudyRankWidget.h"
+#include "StudySettlementWidget.h"
+#include "studyMultiplayerPlayerState.h"
 #include "StudyShelfWidget.h"
 #include "StudyBagWidget.h"
 #include "studyGameInstance.h"
@@ -26,7 +28,7 @@ void ABagHUD::BeginPlay()
 	Super::BeginPlay();
 
 	// M2 联机（Listen Server / Client）复用同一套 HUD 与对话界面；
-	// 货架、工艺品背包、排行仍依赖旧单机 GameInstance 和 AI 名单，尚未迁移前只在单人创建。
+	// 货架、工艺品背包、排行和最终账本均由同一套本地 UMG 呈现。
 	const bool bM2Client = GetWorld() && GetWorld()->GetNetMode() != NM_Standalone;
 	if (bM2Client)
 	{
@@ -76,7 +78,7 @@ void ABagHUD::BeginPlay()
 	}
 
 	// 黑市货架 + 工艺品背包（ZOrder 25：盖住 HUD 和排行）
-	if (!bM2Client && PlayerOwner && !ShelfWidget)
+	if (PlayerOwner && !ShelfWidget)
 	{
 		ShelfWidget = CreateWidget<UStudyShelfWidget>(PlayerOwner, UStudyShelfWidget::StaticClass());
 		if (ShelfWidget)
@@ -84,7 +86,7 @@ void ABagHUD::BeginPlay()
 			ShelfWidget->AddToViewport(25);
 		}
 	}
-	if (!bM2Client && PlayerOwner && !BagPanel)
+	if (PlayerOwner && !BagPanel)
 	{
 		BagPanel = CreateWidget<UStudyBagWidget>(PlayerOwner, UStudyBagWidget::StaticClass());
 		if (BagPanel)
@@ -94,7 +96,7 @@ void ABagHUD::BeginPlay()
 	}
 
 	// Tab 资产排行（ZOrder 15：在 HUD 之上、菜单之下）
-	if (!bM2Client && PlayerOwner && !RankWidget)
+	if (PlayerOwner && !RankWidget)
 	{
 		RankWidget = CreateWidget<UStudyRankWidget>(PlayerOwner, UStudyRankWidget::StaticClass());
 		if (RankWidget)
@@ -102,6 +104,66 @@ void ABagHUD::BeginPlay()
 			RankWidget->AddToViewport(15);
 		}
 	}
+}
+
+void ABagHUD::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (SettlementWidget) { SettlementWidget->RemoveFromParent(); }
+	Super::EndPlay(EndPlayReason);
+}
+
+bool ABagHUD::IsSettlementLocked() const
+{
+	const AstudyGameState* GS = GetWorld() ? GetWorld()->GetGameState<AstudyGameState>() : nullptr;
+	return GS && GS->GetPhase() == EGamePhase::Finished;
+}
+
+bool ABagHUD::IsSettlementOpen() const
+{
+	return SettlementWidget && SettlementWidget->IsPresented();
+}
+
+void ABagHUD::UpdateSettlementPanel()
+{
+	if (IsSettlementOpen() || bSettlementCreateAttempted || !IsSettlementLocked() || !PlayerOwner
+		|| !PlayerOwner->IsLocalController()) { return; }
+	const UWorld* World = GetWorld();
+	const AstudyGameState* GS = World ? World->GetGameState<AstudyGameState>() : nullptr;
+	if (!GS || GS->GetFinalStandings().IsEmpty()) { return; }
+	const bool bSolo = World->GetNetMode() == NM_Standalone;
+	const AstudyMultiplayerPlayerState* PS = PlayerOwner->GetPlayerState<AstudyMultiplayerPlayerState>();
+	if (!bSolo && (!PS || PS->GetSlotIndex() == INDEX_NONE)) { return; }
+	const int32 LocalSlot = bSolo ? 0 : PS->GetSlotIndex();
+	const bool bHost = World->GetNetMode() == NM_ListenServer;
+
+	bSettlementCreateAttempted = true;
+	SettlementWidget = CreateWidget<UStudySettlementWidget>(PlayerOwner, UStudySettlementWidget::StaticClass());
+	if (!SettlementWidget)
+	{
+		UE_LOG(LogTemp, Error, TEXT("[Settlement] Failed to create final ledger widget"));
+		return;
+	}
+	if (RankWidget) { RankWidget->Hide(); }
+	CloseHandicraftPanels();
+	if (MenuWidget && MenuWidget->IsMenuOpen()) { MenuWidget->CloseMenu(); }
+	if (AstudyCharacter* Character = Cast<AstudyCharacter>(PlayerOwner->GetPawn()))
+	{
+		if (Character->IsDialogOpen()) { Character->CloseDialog(); }
+		Character->SetGameplayInputBlocked(true);
+	}
+	SettlementWidget->AddToViewport(50);
+	SettlementWidget->Present(GS->GetFinalStandings(), LocalSlot, bSolo, bHost);
+	// Explicitly reapply once after menus close; the ordinary HUD thereafter owns the
+	// absolute move/look lock and does not fight the selected ledger row's focus.
+	PlayerOwner->SetShowMouseCursor(true);
+	FInputModeGameAndUI Mode;
+	Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+	Mode.SetHideCursorDuringCapture(false);
+	PlayerOwner->SetInputMode(Mode);
+	PlayerOwner->ResetIgnoreMoveInput();
+	PlayerOwner->ResetIgnoreLookInput();
+	PlayerOwner->SetIgnoreMoveInput(true);
+	PlayerOwner->SetIgnoreLookInput(true);
 }
 
 void ABagHUD::ShowMainMenuIfNeeded()
@@ -132,6 +194,7 @@ void ABagHUD::ShowMainMenuIfNeeded()
 
 void ABagHUD::TogglePauseMenu()
 {
+	if (IsSettlementLocked()) { return; }
 	const UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
 	const AstudyGameState* GS = GetWorld() ? GetWorld()->GetGameState<AstudyGameState>() : nullptr;
 	const AstudyPlayerController* PC = Cast<AstudyPlayerController>(PlayerOwner);
@@ -146,6 +209,8 @@ void ABagHUD::TogglePauseMenu()
 void ABagHUD::DrawHUD()
 {
 	Super::DrawHUD();
+	UpdateSettlementPanel();
+	if (IsSettlementOpen()) { return; }
 
 	// UMG 接管之后，Canvas 不再画 HUD 文字 —— 但卸货区的"地面红框 + 卸货区"仍然用 Canvas 画：
 	// 那需要把世界坐标投影到屏幕上、再逐点做射线遮挡测试，UMG 做不了这件事。
@@ -370,9 +435,6 @@ void ABagHUD::DrawHUD()
 	DrawText(CashLabel, LabelColor, CurX, CurY, nullptr, LabelScale, false);
 	DrawText(CashVal, GoldColor, PanelX + PanelW - Pad - SzCV.X, CurY + SzCL.Y + 2.f, nullptr, ValueScale, false);
 
-	// ---------------- 结算面板 ----------------
-	DrawSettlement();
-
 	// ---------------- 商人对话框 ----------------
 	DrawDialog();
 
@@ -501,97 +563,6 @@ void ABagHUD::DrawDialog()
 	// ---- 底部提示 ----
 	DrawText(Hint, FLinearColor(0.55f, 0.58f, 0.64f, 1.f),
 		PanelX + Pad, CurY + 2.f, nullptr, BodyScale * 0.9f, false);
-}
-
-void ABagHUD::DrawSettlement()
-{
-	UWorld* World = GetWorld();
-	if (!World || !Canvas)
-	{
-		return;
-	}
-
-	const AstudyGameState* GS = World->GetGameState<AstudyGameState>();
-	if (!GS || GS->GetPhase() != EGamePhase::Finished)
-	{
-		return;
-	}
-
-	const float TitleScale = FontScale * 1.2f;
-	const float GoldScale = FontScale * 1.8f;
-	const float InfoScale = FontScale * 0.8f;
-	const float HintScale = FontScale * 0.75f;
-
-	const FString TitleText = TEXT("本局结束");
-	const FString GoldLabel = TEXT("最终现金");
-	const FString GoldText = FText::AsNumber(GS->GetFinalCash()).ToString();
-	const UstudyGameInstance* Run = Cast<UstudyGameInstance>(UGameplayStatics::GetGameInstance(World));
-	const int32 UnloadCount = Run ? Run->UnloadCount : 0;
-	const FString InfoText = FString::Printf(TEXT("卸货 %d 趟   ·   未卖黄金已按 65%% 折算"),
-		UnloadCount);
-	const FString HintText = TEXT("按  R  再来一局");
-
-	auto Measure = [this](const FString& S, float Scale) -> FVector2D
-	{
-		float MW = 0.f, MH = 0.f;
-		GetTextSize(S, MW, MH, nullptr, Scale);
-		return FVector2D(MW, MH);
-	};
-
-	const FVector2D SzTitle = Measure(TitleText, TitleScale);
-	const FVector2D SzGoldLabel = Measure(GoldLabel, GoldScale * 0.55f);
-	const FVector2D SzGold = Measure(GoldText, GoldScale);
-	const FVector2D SzInfo = Measure(InfoText, InfoScale);
-	const FVector2D SzHint = Measure(HintText, HintScale);
-
-	const float PadX = 60.f;
-	const float PadY = 28.f;
-	const float GoldRowW = SzGoldLabel.X + 18.f + SzGold.X;
-
-	const float ContentW = FMath::Max3(
-		static_cast<float>(SzTitle.X),
-		GoldRowW,
-		static_cast<float>(FMath::Max(SzInfo.X, SzHint.X)));
-	const float ContentH =
-		SzTitle.Y + 18.f +
-		FMath::Max(SzGold.Y, SzGoldLabel.Y) + 12.f +
-		SzInfo.Y + 26.f +
-		SzHint.Y;
-
-	const float PanelW = ContentW + PadX * 2.f;
-	const float PanelH = ContentH + PadY * 2.f;
-	const float PanelX = (Canvas->SizeX - PanelW) * 0.5f;
-	const float PanelY = (Canvas->SizeY - PanelH) * 0.5f;
-
-	// 背板 + 上下两条金线
-	DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.72f), PanelX, PanelY, PanelW, PanelH);
-	DrawRect(FLinearColor(1.f, 0.84f, 0.30f, 0.9f), PanelX, PanelY, PanelW, 3.f);
-	DrawRect(FLinearColor(1.f, 0.84f, 0.30f, 0.9f), PanelX, PanelY + PanelH - 3.f, PanelW, 3.f);
-
-	float CurY = PanelY + PadY;
-
-	// 标题
-	DrawText(TitleText, FLinearColor(0.92f, 0.95f, 1.f, 1.f),
-		PanelX + (PanelW - SzTitle.X) * 0.5f, CurY, nullptr, TitleScale, false);
-	CurY += SzTitle.Y + 18.f;
-
-	// 黄金：标签 + 金色大数字
-	const float GoldRowX = PanelX + (PanelW - GoldRowW) * 0.5f;
-	DrawText(GoldLabel, FLinearColor(0.68f, 0.72f, 0.78f, 1.f),
-		GoldRowX, CurY + (SzGold.Y - SzGoldLabel.Y) * 0.5f, nullptr, GoldScale * 0.55f, false);
-	DrawText(GoldText, FLinearColor(1.f, 0.84f, 0.30f, 1.f),
-		GoldRowX + SzGoldLabel.X + 18.f, CurY, nullptr, GoldScale, false);
-	CurY += SzGold.Y + 12.f;
-
-	// 卸货趟数
-	DrawText(InfoText, FLinearColor(0.80f, 0.84f, 0.90f, 1.f),
-		PanelX + (PanelW - SzInfo.X) * 0.5f, CurY, nullptr, InfoScale, false);
-	CurY += SzInfo.Y + 26.f;
-
-	// 提示：缓慢呼吸闪烁
-	const float Blink = 0.55f + 0.45f * FMath::Sin(World->GetTimeSeconds() * 3.0);
-	DrawText(HintText, FLinearColor(1.f, 1.f, 1.f, Blink),
-		PanelX + (PanelW - SzHint.X) * 0.5f, CurY, nullptr, HintScale, false);
 }
 
 void ABagHUD::DrawUnloadZones()
@@ -800,6 +771,7 @@ void ABagHUD::DrawUnloadZones()
 
 void ABagHUD::ToggleRank()
 {
+	if (IsSettlementLocked()) { return; }
 	// 暂停菜单开着的时候不响应 Tab，免得两个面板叠在一起
 	if (MenuWidget && MenuWidget->IsMenuOpen())
 	{
@@ -814,14 +786,21 @@ void ABagHUD::ToggleRank()
 
 void ABagHUD::OpenShelf(AMerchant* InOwner)
 {
+	if (IsSettlementLocked()) { return; }
 	if (ShelfWidget)
 	{
 		ShelfWidget->Open(InOwner);
 	}
 }
 
+bool ABagHUD::HandleShelfPurchaseResult(int32 ItemId, bool bSuccess, const FString& Body)
+{
+	return ShelfWidget && ShelfWidget->HandlePurchaseResult(ItemId, bSuccess, Body);
+}
+
 void ABagHUD::ToggleBag()
 {
+	if (IsSettlementLocked()) { return; }
 	// 货架开着的时候不许开背包，免得两个面板叠一起
 	if (ShelfWidget && ShelfWidget->IsOpen())
 	{

@@ -416,6 +416,9 @@ public:
 	/** 商人调用：弹一个"选项列表"对话框 */
 	void OpenOptionDialog(const FString& Title, const FString& Body, const TArray<FString>& Options);
 
+	/** Single- and multiplayer use the same dismissible, scrollable morning report. */
+	void OpenMorningReport(const FString& Body);
+
 	/** 商人调用：弹一个"输入数字"对话框 */
 	void OpenNumberDialog(const FString& Title, const FString& Body, const FString& Prompt, float MaxValue);
 

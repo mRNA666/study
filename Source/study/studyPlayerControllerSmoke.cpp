@@ -70,10 +70,10 @@ void AstudyPlayerController::LogM2ClientSnapshot(const FString& Label) const
 		}
 
 		UE_LOG(LogTemp, Log,
-			TEXT("[M2][%s] Client：slot=%d name=%s cash=%d gold=%.1f stash=%.2f carry=%.1f/%.1f bag=%d favor=%d loan=%.1f rights=%d bets=%d betDone=%d rejected=%d ready=%d alive=%d trips=%d profit=%d zone=%s mineTime=%.1f stop=%.1f lastRoulette=%d:%d:%d/%d"),
+			TEXT("[M2][%s] Client：slot=%d name=%s cash=%d gold=%.1f stash=%.2f carry=%.1f/%.1f bag=%d favor=%d loan=%.1f rights=%d bets=%d rejected=%d ready=%d alive=%d trips=%d profit=%d zone=%s mineTime=%.1f stop=%.1f lastRoulette=%d:%d:%d/%d"),
 			*Label, Slot, *PS->GetPlayerName(), PS->Cash, PS->GoldGrams, PS->StashedGoldGrams,
 			PS->CarriedWeightKg, PS->CarriedGoldGrams, PS->HandicraftBag.Num(), PS->FenceFavor, PS->LoanBalance,
-			PS->RightsBoughtToday, PS->RouletteBetsToday, PS->bMandatoryBetDone ? 1 : 0, PS->bBuyerRejectedToday ? 1 : 0,
+			PS->RightsBoughtToday, PS->RouletteBetsToday, PS->bBuyerRejectedToday ? 1 : 0,
 			PS->IsReady() ? 1 : 0, PS->IsAlive() ? 1 : 0, PS->MyTrips, PS->RouletteProfit,
 			PS->IsInMine() ? TEXT("Mine") : TEXT("Camp"), PS->MineTimeLeft, PS->MineStopClockMinutes,
 			PS->bHasRouletteResult ? 1 : 0, PS->LastRouletteNumber, PS->LastRouletteBetAmount, PS->LastRoulettePayout);
@@ -136,7 +136,7 @@ bool AstudyPlayerController::ValidateM2ClientSnapshot(int32 Phase) const
 		Expect(FMath::IsNearlyEqual(GS->FenceStrictness, 0.f, 0.0001f), TEXT("第 1 天 FenceStrictness 应为 0"));
 	}
 	Expect(FMath::IsNearlyEqual(GS->BuyerQuotaGrams, 2000.f, 0.0001f), TEXT("共享 BuyerQuotaGrams 初始值不符"));
-	Expect(GS->ShelfDay == 0 && GS->Shelf.Num() == 0, TEXT("共享 Shelf 应为空且 ShelfDay=0"));
+	Expect(GS->ShelfDay == GS->GetDayIndex() && GS->Shelf.Num() == 8, TEXT("共享货架与当日未正确复制"));
 
 	// ---------------- 四名玩家的独立状态 ----------------
 	const AstudyMultiplayerPlayerState* BySlot[AstudyGameState::MaxPlayers] = { nullptr, nullptr, nullptr, nullptr };
@@ -210,7 +210,7 @@ bool AstudyPlayerController::ValidateM2ClientSnapshot(int32 Phase) const
 				const FHandicraftItem& Item = PS->HandicraftBag[0];
 				Expect(Item.Category == 2, TEXT("背包道具 Category 复制不符"));
 				Expect(FMath::IsNearlyEqual(Item.NominalGrams, 10.f, 0.001f), TEXT("背包道具 NominalGrams 复制不符"));
-				Expect(FMath::IsNearlyEqual(Item.RealPurity, 0.5f, 0.001f), TEXT("背包道具 RealPurity 复制不符"));
+				Expect(FMath::IsNearlyEqual(Item.GetKnownPurity(), 0.5f, 0.001f), TEXT("背包已鉴定成色复制不符"));
 				Expect(FMath::IsNearlyEqual(Item.DeclaredPurity, 0.75f, 0.001f), TEXT("背包道具 DeclaredPurity 复制不符"));
 				Expect(Item.Price == 4321, TEXT("背包道具 Price 复制不符"));
 				Expect(Item.bAppraised, TEXT("背包道具 bAppraised 复制不符"));
@@ -720,7 +720,7 @@ bool AstudyPlayerController::ValidateM2DailySnapshot(int32 Phase) const
 		&& GS->BlackMarketDailyRate <= AstudyGameState::BlackMarketDailyRateMax + 0.0001f,
 		TEXT("黑市日价不在 0.55~0.75 区间"));
 	Expect(FMath::IsNearlyEqual(GS->BlackMarketMultiplier, 1.f, 0.0001f), TEXT("市场乘数应为 1"));
-	Expect(GS->ShelfDay == 0 && GS->Shelf.Num() == 0, TEXT("货架未迁入，仍应为空"));
+	Expect(GS->ShelfDay == GS->GetDayIndex() && GS->Shelf.Num() == 8, TEXT("共享货架应为当日八件"));
 
 	const AstudyMultiplayerPlayerState* BySlot[AstudyGameState::MaxPlayers] = { nullptr, nullptr, nullptr, nullptr };
 	for (APlayerState* Candidate : GS->PlayerArray)
@@ -763,7 +763,6 @@ bool AstudyPlayerController::ValidateM2DailySnapshot(int32 Phase) const
 
 		Expect(S0->Cash == 4500, TEXT("[首注] slot0 Cash 应为 4500"));
 		Expect(S0->RouletteBetsToday == 1, TEXT("[首注] slot0 RouletteBetsToday 应为 1"));
-		Expect(S0->bMandatoryBetDone, TEXT("[首注] slot0 强制注应已完成"));
 		Expect(S0->RouletteProfit == 500, TEXT("[首注] slot0 RouletteProfit 应为 +500"));
 		Expect(S0->bHasRouletteResult && S0->LastRouletteNumber == 1, TEXT("[首注] slot0 最近结果应为 1 号"));
 		Expect(S0->LastRouletteBetAmount == 500 && S0->LastRouletteBetColor == EStudyRouletteColor::Red,
@@ -778,12 +777,12 @@ bool AstudyPlayerController::ValidateM2DailySnapshot(int32 Phase) const
 			&& FMath::IsNearlyEqual(S1->CarriedGoldGrams, 25.f, 0.01f),
 			TEXT("[首注] slot1 背负/含金 5kg/25g 未正确复制"));
 		Expect(S1->GoldGrams == 0.f && S1->StashedGoldGrams == 0.f, TEXT("[首注] slot1 不应已有库存/暂存黄金"));
-		Expect(S1->RouletteBetsToday == 0 && !S1->bMandatoryBetDone, TEXT("[首注] slot1 不应已完成强制注"));
+		Expect(S1->RouletteBetsToday == 0, TEXT("[首注] slot1 不应有下注"));
 
-		Expect(S2->Cash == 4000 && S2->RouletteBetsToday == 0 && !S2->bMandatoryBetDone,
-			TEXT("[首注] slot2 初始资产/强制注不符"));
-		Expect(S3->Cash == 4000 && S3->RouletteBetsToday == 0 && !S3->bMandatoryBetDone,
-			TEXT("[首注] slot3 初始资产/强制注不符"));
+		Expect(S2->Cash == 4000 && S2->RouletteBetsToday == 0,
+			TEXT("[首注] slot2 初始资产/下注次数不符"));
+		Expect(S3->Cash == 4000 && S3->RouletteBetsToday == 0,
+			TEXT("[首注] slot3 初始资产/下注次数不符"));
 	}
 	else
 	{
@@ -800,8 +799,8 @@ bool AstudyPlayerController::ValidateM2DailySnapshot(int32 Phase) const
 		Expect(S0->Cash == 4500 && FMath::IsNearlyEqual(S0->GoldGrams, 2.f, 0.001f), TEXT("[次日] slot0 现金/库存未保留"));
 		Expect(S0->RouletteProfit == 500 && FMath::IsNearlyEqual(S0->LoanBalance, 1100.f, 0.01f),
 			TEXT("[次日] slot0 盈亏/滚息后贷款不符"));
-		Expect(S0->RouletteBetsToday == 0 && S0->RightsBoughtToday == 0 && !S0->bMandatoryBetDone && !S0->bBuyerRejectedToday,
-			TEXT("[次日] slot0 当日次数/强制注/买家拒绝标记未重置"));
+		Expect(S0->RouletteBetsToday == 0 && S0->RightsBoughtToday == 0 && !S0->bBuyerRejectedToday,
+			TEXT("[次日] slot0 当日次数/买家拒绝标记未重置"));
 		Expect(!S0->bHasRouletteResult && S0->LastRouletteNumber == -1 && S0->LastRouletteBetAmount == 0
 			&& S0->LastRoulettePayout == 0, TEXT("[次日] slot0 轮盘结果字段未清空"));
 
@@ -810,12 +809,44 @@ bool AstudyPlayerController::ValidateM2DailySnapshot(int32 Phase) const
 			TEXT("[次日] slot1 暂存/背负未清空"));
 		Expect(!S1->IsInMine() && S1->RightsBoughtToday == 0 && S1->RouletteBetsToday == 0,
 			TEXT("[次日] slot1 应回到营地且当日次数清零"));
-		Expect(S1->bMandatoryBetDone && S1->MyTrips == 1, TEXT("[次日] slot1 应因现金为 0 自动完成强制注，且下矿总数保留"));
+		Expect(S1->MyTrips == 1, TEXT("[次日] slot1 下矿总数应保留"));
 
 		Expect(S2->Cash == 21500 && S2->RouletteProfit == 17500, TEXT("[次日] slot2 现金/盈亏不符"));
-		Expect(S2->RouletteBetsToday == 0 && !S2->bMandatoryBetDone, TEXT("[次日] slot2 当日下注清零但强制注不应沿用"));
+		Expect(S2->RouletteBetsToday == 0, TEXT("[次日] slot2 当日下注次数应清零"));
 		Expect(S3->Cash == 0 && S3->RouletteProfit == -300, TEXT("[次日] slot3 现金/盈亏不符"));
-		Expect(S3->RouletteBetsToday == 0 && S3->bMandatoryBetDone, TEXT("[次日] slot3 现金为 0 应自动完成新一天强制注"));
+		Expect(S3->RouletteBetsToday == 0, TEXT("[次日] slot3 当日下注次数应清零"));
+
+		// Each real client gets exactly one personalized day-1 report. The report can
+		// still be queued if a legitimate existing dialog is preventing its display.
+		Expect(LastM2MorningReportReceivedDay == 1, TEXT("[次日] 未收到第 1 天的专属每日播报"));
+		const AstudyCharacter* ReportCharacter = Cast<AstudyCharacter>(GetPawn());
+		FString Report;
+		if (LastM2MorningReportShownDay == 1 && ReportCharacter && ReportCharacter->GetDialogTitle() == TEXT("醒 了"))
+		{
+			Report = ReportCharacter->GetDialogBody();
+			Expect(ReportCharacter->IsDialogBodyScrollable() && ReportCharacter->GetDialogOptions().Num() == 1
+				&& ReportCharacter->GetDialogOptions()[0] == TEXT("知道了"), TEXT("[次日] 每日播报没有沿用单人滚动对话"));
+			Expect(ReportCharacter->GetDialogGoldHeld() == 0.f && ReportCharacter->GetDialogGoldHeld2() == 0.f,
+				TEXT("[次日] 每日播报串入数字输入行"));
+		}
+		else if (M2PendingMorningReports.Num() == 1 && M2PendingMorningReports[0].FinishedDay == 1)
+		{
+			Report = M2PendingMorningReports[0].Body;
+		}
+		Expect(!Report.IsEmpty(), TEXT("[次日] 每日播报没有显示或排队"));
+		const int32 ExpectedAsset[] = { 5400, 25000, 21500, 0 };
+		const int32 ExpectedRank[] = { 3, 1, 2, 4 };
+		const int32 LocalSlot = LocalPS->GetSlotIndex();
+		if (LocalSlot >= 0 && LocalSlot < UE_ARRAY_COUNT(ExpectedAsset))
+		{
+			Expect(Report.Contains(FString::Printf(TEXT("资产 %d 币 · 第 %d 名"), ExpectedAsset[LocalSlot], ExpectedRank[LocalSlot])),
+				TEXT("[次日] 报告不符合本地真人净资产和真实排名"));
+			Expect(Report.Contains(TEXT("第 1 天 · 收工")) && Report.Contains(TEXT("收购额还剩 300 g"))
+				&& Report.Contains(TEXT("从矿洞带回 25.0 g 黄金")) && Report.Contains(TEXT("在轮盘押绿 500 币，中了 18000 币")),
+				TEXT("[次日] 报告缺少真实昨日事件或重置后的买家额度"));
+			Expect(Report.Contains(TEXT("欠黑社会 1100 币")) == (LocalSlot == 0)
+				&& Report.Contains(TEXT("利滚利 +100 币")) == (LocalSlot == 0), TEXT("[次日] 私有贷款或利息出现在错误客户端"));
+		}
 	}
 
 	if (!Failure.IsEmpty())
@@ -891,7 +922,20 @@ void AstudyPlayerController::ClientM2MerchantSmokeOpen_Implementation(uint8 Kind
 			UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] Client slot=%d 打开商人「%s」kind=%d"),
 				GetPlayerState<AstudyMultiplayerPlayerState>() ? GetPlayerState<AstudyMultiplayerPlayerState>()->GetSlotIndex() : -1,
 				*It->DisplayName, static_cast<int32>(KindValue));
-			BeginM2MerchantInteraction(*It, M2Char);
+			if (It->Kind == EMerchantKind::Bed)
+			{
+				// 模拟上次轮盘/借款遗留的两个数字输入框。
+				M2Char->SetDialogNumberEnabled(500.f);
+				M2Char->SetDialogNumberEnabled2(500.f);
+			}
+			if (It->UsesSharedEconomyDialog()) { It->OpenSharedDialogue(M2Char); }
+			else { BeginM2MerchantInteraction(*It, M2Char); }
+			if (It->Kind == EMerchantKind::Bed
+				&& (M2Char->GetDialogGoldHeld() > 0.f || M2Char->GetDialogGoldHeld2() > 0.f
+					|| M2Char->GetDialogOptions().Num() != 2 || M2Char->GetDialogBody().Contains(TEXT("下注"))))
+			{
+				UE_LOG(LogTemp, Error, TEXT("[M2MerchantSmoke] Bed leaked roulette/numeric UI"));
+			}
 			UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke]   对话标题=「%s」 选项=%d 正文=%s"),
 				*M2Char->GetDialogTitle(), M2Char->GetDialogOptions().Num(), *M2Char->GetDialogBody().ReplaceCharWithEscapedChar());
 			return;

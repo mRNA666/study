@@ -31,6 +31,19 @@ public:
 	UPROPERTY(Replicated)
 	uint8 NameColorIndex = 0;
 
+	/** 离线席位仍保留原资产；UI 与转账只把已认证连接标记为在线。 */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Multiplayer")
+	bool bConnectedToRoom = false;
+
+	// Server-only room credential and last pawn position. Never replicated or persisted.
+	FGuid ReconnectCredential;
+	FTransform ReconnectTransform = FTransform::Identity;
+	FRotator ReconnectViewRotation = FRotator::ZeroRotator;
+	EStudyPlayerZone ReconnectZone = EStudyPlayerZone::Camp;
+	int32 ReconnectMineIndex = INDEX_NONE;
+	int32 ReconnectDay = INDEX_NONE;
+	bool bHasReconnectTransform = false;
+
 	UFUNCTION(BlueprintPure, Category = "Multiplayer")
 	int32 GetSlotIndex() const { return SlotIndex; }
 
@@ -91,17 +104,9 @@ public:
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Daily")
 	int32 RightsBoughtToday = 0;
 
-	/** 今天已经成功结算了几注（每天上限 3，至少 1 注才可准备） */
+	/** 今天已经成功结算了几注（仅统计，完全自愿） */
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Daily")
 	int32 RouletteBetsToday = 0;
-
-	/**
-	 * 今天是否已经满足强制注门槛。
-	 * 实际完成过一注，或当天没有现金（现金为 0 无法下注）时由服务器置 true；换天清零。
-	 * 不直接用 RouletteBetsToday>0 代替，因为“0 现金自动完成”也必须算完成。
-	 */
-	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Daily")
-	bool bMandatoryBetDone = false;
 
 	/** 本日最近一次轮盘请求的结果（只用于 HUD/日志，不参与结算判定；每次换天清掉）。 */
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Roulette")
@@ -146,13 +151,9 @@ public:
 	UPROPERTY(ReplicatedUsing = OnRep_Ready, BlueprintReadOnly, Category = "Player|State")
 	bool bReady = false;
 
-	/** 是否仍在局内（被处决/淘汰后为 false；离开房间的玩家会被直接移除 PlayerState） */
+	/** 是否仍具备本局参与资格；掉线不表示淘汰，连接状态由 bConnectedToRoom 单独表示。 */
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|State")
 	bool bAlive = true;
-
-	/** 今天是否已满足强制注门槛（一注已结算，或现金为 0）。 */
-	UFUNCTION(BlueprintPure, Category = "Player|State")
-	bool HasCompletedMandatoryBet() const { return bMandatoryBetDone || Cash <= 0; }
 
 	UFUNCTION(BlueprintPure, Category = "Player|State")
 	bool IsReady() const { return bReady; }
@@ -176,9 +177,6 @@ public:
 
 	/** 只在服务器调用：新的一天开始，滚欠款利息、清准备/当日次数与轮盘结果，跨天资产保留。 */
 	void BeginNewDayOnServer();
-
-	/** 只在服务器调用：现金为 0 时把强制注标记为已完成（当天一直有效）。 */
-	void RefreshMandatoryBetDoneOnServer();
 
 	/** 只在服务器调用：记录这一笔已经由服务器结算的轮盘结果。 */
 	void RecordRouletteResultOnServer(int32 BetAmount, EStudyRouletteColor BetColor, int32 Number,

@@ -2,6 +2,7 @@
 
 
 #include "StudyHUDWidget.h"
+#include "StudyRoomVoiceSubsystem.h"
 #include "UI/StudyUIFactory.h"
 #include "studyCharacter.h"
 #include "studyGameState.h"
@@ -110,6 +111,12 @@ void UStudyHUDWidget::BuildLayout()
 			S->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
 		}
 
+		VoiceStatusText = StudyUI::Text(WidgetTree, TEXT(""), 17, Theme.Muted);
+		VoiceStatusText->SetVisibility(ESlateVisibility::Collapsed);
+		if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(Box->AddChildToVerticalBox(VoiceStatusText)))
+		{
+			S->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
+		}
 		ClockBorder->SetContent(Box);
 	}
 	Place(Root, ClockBorder, FVector2D(0.f, 0.f), FVector2D(0.f, 0.f), FVector2D(36.f, 36.f));
@@ -186,56 +193,6 @@ void UStudyHUDWidget::BuildLayout()
 	// ---------------- 一次性提示（本趟带回） ----------------
 	NoticeText = StudyUI::Text(WidgetTree, TEXT(""), 26, Gold, true);
 	Place(Root, NoticeText, FVector2D(0.5f, 0.32f), FVector2D(0.5f, 0.5f), FVector2D(0.f, 0.f));
-
-	// ---------------- 结算面板 ----------------
-	SettlementBorder = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	StudyUI::Panel(SettlementBorder, 0.98f);
-	SettlementBorder->SetPadding(FMargin(40.f, 28.f));
-	SettlementBorder->SetVisibility(ESlateVisibility::Collapsed);
-	{
-		UVerticalBox* Box = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-
-		Box->AddChildToVerticalBox(StudyUI::Text(WidgetTree, TEXT("本 局 结 束"), 34, Theme.Text, true));
-
-		// 称号（按这局的风格挑一个）
-		SettlementTitleText = StudyUI::Text(WidgetTree, TEXT(""), 26, Gold, true);
-		if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(Box->AddChildToVerticalBox(SettlementTitleText)))
-		{
-			S->SetPadding(FMargin(0.f, 2.f, 0.f, 12.f));
-		}
-
-		Box->AddChildToVerticalBox(StudyUI::Text(WidgetTree, TEXT("最终现金"), 18, Dim));
-
-		SettlementCashText = StudyUI::Text(WidgetTree, TEXT("0"), 44, Gold, true);
-		Box->AddChildToVerticalBox(SettlementCashText);
-
-		SettlementInfoText = StudyUI::Text(WidgetTree, TEXT(""), 18, Dim);
-		if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(Box->AddChildToVerticalBox(SettlementInfoText)))
-		{
-			S->SetPadding(FMargin(0.f, 10.f, 0.f, 0.f));
-		}
-
-		// 四行名次：自己 + 三个对手
-		Box->AddChildToVerticalBox(StudyUI::Text(WidgetTree, TEXT("资 产 排 行"), 18, Dim));
-		for (int32 i = 0; i < 4; ++i)
-		{
-			UTextBlock* Line = StudyUI::Text(WidgetTree, TEXT(""), 20, Theme.Text);
-			if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(Box->AddChildToVerticalBox(Line)))
-			{
-				S->SetPadding(FMargin(0.f, 1.f, 0.f, 1.f));
-			}
-			SettlementRankTexts.Add(Line);
-		}
-
-		UTextBlock* RestartHint = StudyUI::Text(WidgetTree, TEXT("按  R  再来一局"), 22, Gold, true);
-		if (UVerticalBoxSlot* S = Cast<UVerticalBoxSlot>(Box->AddChildToVerticalBox(RestartHint)))
-		{
-			S->SetPadding(FMargin(0.f, 14.f, 0.f, 0.f));
-		}
-
-		SettlementBorder->SetContent(Box);
-	}
-	Place(Root, SettlementBorder, FVector2D(0.5f, 0.5f), FVector2D(0.5f, 0.5f), FVector2D(0.f, 0.f));
 
 	// ---------------- 对话框 ----------------
 	DialogBorder = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
@@ -467,6 +424,34 @@ void UStudyHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 
 void UStudyHUDWidget::Refresh()
 {
+	if (APlayerController* PC = GetOwningPlayer())
+	{
+		if (ABagHUD* BagHud = Cast<ABagHUD>(PC->GetHUD()))
+		{
+			BagHud->UpdateSettlementPanel();
+			if (BagHud->IsSettlementOpen())
+			{
+				if (NameplateCanvas) { NameplateCanvas->SetVisibility(ESlateVisibility::Collapsed); }
+				if (DialogBorder) { DialogBorder->SetVisibility(ESlateVisibility::Collapsed); }
+				SetLoadingState(false);
+				bWasLoading = false;
+				SyncInputMode(false);
+				return;
+			}
+		}
+	}
+	if (VoiceStatusText)
+	{
+		const UStudyRoomVoiceSubsystem* Voice = GetWorld() ? GetWorld()->GetSubsystem<UStudyRoomVoiceSubsystem>() : nullptr;
+		const FString Status = Voice ? Voice->GetHudStatus() : FString();
+		VoiceStatusText->SetVisibility(Status.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+		if (Status != LastVoiceStatus)
+		{
+			LastVoiceStatus = Status;
+			VoiceStatusText->SetText(FText::FromString(Status));
+		}
+		VoiceStatusText->SetColorAndOpacity(Voice && Voice->IsMicrophoneOpen() ? StudyUI::Theme().Success : StudyUI::Theme().Muted);
+	}
 	AstudyCharacter* Character = GetStudyCharacter();
 	AstudyGameState* GS = GetStudyState();
 	const bool bProceduralMineWorld = StudyMineLevel::IsProceduralMineWorld(GetWorld());
@@ -560,7 +545,7 @@ void UStudyHUDWidget::Refresh()
 				FString M2Line;
 				if (GS->GetPhase() == EGamePhase::Finished)
 				{
-					M2Line = FString::Printf(TEXT("终局锁定 · 已准备 %d/4（结算规则待接入）"), GS->GetReadyPlayerCount());
+					M2Line = TEXT("本局结束 · 正在同步最终资产清单……");
 				}
 				else if (GS->GetPhase() == EGamePhase::WaitingToStart)
 				{
@@ -568,9 +553,8 @@ void UStudyHUDWidget::Refresh()
 				}
 				else
 				{
-					const TCHAR* BetText = M2PS->HasCompletedMandatoryBet() ? TEXT("已完成") : TEXT("未完成");
-					M2Line = FString::Printf(TEXT("已准备 %d/4 · 今日强制注：%s（%d/%d 注）"),
-						GS->GetReadyPlayerCount(), BetText, M2PS->RouletteBetsToday, AstudyGameState::RouletteMaxBetsPerDay);
+					M2Line = FString::Printf(TEXT("已准备 %d/4 · 到床边准备或取消准备"),
+						GS->GetReadyPlayerCount());
 				}
 				if (const UstudyGameInstance* RoomGI = GetGameInstance<UstudyGameInstance>())
 				{
@@ -710,193 +694,6 @@ void UStudyHUDWidget::Refresh()
 		NoticeText->SetVisibility(bShow ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
 
-	// ---- 结算面板 ----
-	if (SettlementBorder && GS)
-	{
-		// M2 第 12 天只做“终局锁定”，旧单机结算面板（含三个 AI 名次）不用于联机。
-		const bool bFinished = (GS->GetPhase() == EGamePhase::Finished) && !M2PS;
-		SettlementBorder->SetVisibility(bFinished ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-
-		if (bFinished)
-		{
-			const int32 Total = GS->GetFinalCash();
-			const int32 Unsold = GS->GetFinalUnsoldCash();
-			const int32 Sold = Total - Unsold;
-			const int32 LoanDebt = GS->GetFinalLoanDebt();
-			const UstudyGameInstance* SettlementRun = Cast<UstudyGameInstance>(UGameplayStatics::GetGameInstance(this));
-
-			SettlementCashText->SetText(FText::FromString(FText::AsNumber(Total).ToString()));
-
-			FString Info = FString::Printf(
-				TEXT("卖金所得 %d  +  未卖黄金折算 %d\n卸货 %d 趟"),
-				Sold, Unsold, SettlementRun ? SettlementRun->UnloadCount : 0);
-
-			if (LoanDebt > 0)
-			{
-				Info += FString::Printf(TEXT("\n欠黑社会 %d 币（已从最终金额里扣掉）"), LoanDebt);
-			}
-
-			SettlementInfoText->SetText(FText::FromString(Info));
-
-			// ---- 称号 + 四行名次（季末不再模糊，四个人都给准确值） ----
-			if (UstudyGameInstance* Run = Cast<UstudyGameInstance>(UGameplayStatics::GetGameInstance(this)))
-			{
-				struct FSettleEntry
-				{
-					FString Name;
-					int32 Asset = 0;
-					int32 Cash = 0;
-					int32 Crafts = 0;
-					int32 Trips = 0;
-					int32 RouletteProfit = 0;
-					int32 Style = -1;		// 对手性格；自己 = -1
-					bool bMe = false;
-					FString Title;
-				};
-
-				TArray<FSettleEntry> List;
-
-				{
-					FSettleEntry Me;
-					Me.Name = TEXT("你");
-					Me.Asset = Run->GetMyAssetTotal();
-					Me.Cash = Run->Cash;
-					Me.Crafts = Run->HandicraftBag.Num();
-					Me.Trips = Run->MyTrips;
-					Me.RouletteProfit = Run->RouletteProfit;
-					Me.bMe = true;
-					List.Add(Me);
-				}
-
-				for (int32 i = 0; i < Run->Rivals.Num(); ++i)
-				{
-					const FRivalState& R = Run->Rivals[i];
-
-					FSettleEntry E;
-					E.Name = R.Name;
-					E.Asset = Run->GetRivalAssetTotal(i);
-					E.Cash = R.Cash;
-					E.Crafts = R.Handicraft.Num();
-					E.Trips = R.TripsDone;
-					E.RouletteProfit = R.RouletteProfit;
-					E.Style = R.Style;
-					List.Add(E);
-				}
-
-				// 名次：资产高的在前
-				List.Sort([](const FSettleEntry& A, const FSettleEntry& B) { return A.Asset > B.Asset; });
-
-				// ---- 称号第一轮：四项"专项第一"，每人最多一个 ----
-				auto GiveLeaderTitle = [&List](auto Getter, const TCHAR* InTitle)
-				{
-					int32 Best = INDEX_NONE;
-					int32 BestVal = 0;
-					for (int32 i = 0; i < List.Num(); ++i)
-					{
-						if (!List[i].Title.IsEmpty())
-						{
-							continue;	// 已经有头衔了
-						}
-
-						const int32 V = Getter(List[i]);
-						if (V > BestVal)
-						{
-							BestVal = V;
-							Best = i;
-						}
-					}
-
-					if (Best != INDEX_NONE)
-					{
-						List[Best].Title = InTitle;
-					}
-				};
-
-				// 先给资产第一（名次和称号要对得上），再给三项专项第一
-				GiveLeaderTitle([](const FSettleEntry& E) { return E.Asset; }, TEXT("本季第一"));
-				GiveLeaderTitle([](const FSettleEntry& E) { return E.Trips; }, TEXT("挖得最多的那个"));
-				GiveLeaderTitle([](const FSettleEntry& E) { return E.Crafts; }, TEXT("柜台前的捡漏王"));
-				GiveLeaderTitle([](const FSettleEntry& E) { return E.Cash; }, TEXT("现金最多的那个"));
-				GiveLeaderTitle([](const FSettleEntry& E) { return E.RouletteProfit >= 3000 ? E.RouletteProfit : 0; }, TEXT("赌桌上的赢家"));
-
-				// ---- 第二轮：玩家专项（还没拿到头衔才给） ----
-				for (FSettleEntry& E : List)
-				{
-					if (!E.bMe || !E.Title.IsEmpty())
-					{
-						continue;
-					}
-
-					if (LoanDebt > 0)
-					{
-						E.Title = TEXT("债台高筑");
-					}
-					else if (Run->FenceFavor >= 80)
-					{
-						E.Title = TEXT("黑市的老主顾");
-					}
-					else
-					{
-						E.Title = TEXT("活着走到最后的人");
-					}
-				}
-
-				// ---- 第三轮：对手按性格兜底（和 AI 的行为对得上） ----
-				for (FSettleEntry& E : List)
-				{
-					if (E.bMe || !E.Title.IsEmpty())
-					{
-						continue;
-					}
-
-					switch (E.Style)
-					{
-					case 0:  E.Title = TEXT("只买便宜货的铁头"); break;
-					case 1:  E.Title = TEXT("敢下注的独眼");     break;
-					case 2:  E.Title = TEXT("囤大件的疤脸");     break;
-					default: E.Title = TEXT("陪跑到最后");       break;
-					}
-				}
-
-				// 面板顶部显示"我的称号"
-				for (const FSettleEntry& E : List)
-				{
-					if (E.bMe && SettlementTitleText)
-					{
-						SettlementTitleText->SetText(FText::FromString(
-							FString::Printf(TEXT("「%s」"), *E.Title)));
-						break;
-					}
-				}
-
-				// 四行：名次 + 名字 + **准确资产** + 称号
-				for (int32 i = 0; i < SettlementRankTexts.Num(); ++i)
-				{
-					UTextBlock* Line = SettlementRankTexts[i];
-					if (!Line)
-					{
-						continue;
-					}
-
-					if (!List.IsValidIndex(i))
-					{
-						Line->SetText(FText::GetEmpty());
-						continue;
-					}
-
-					const FSettleEntry& E = List[i];
-
-					Line->SetText(FText::FromString(FString::Printf(
-						TEXT("%d.  %-6s  %d   「%s」"), i + 1, *E.Name, E.Asset, *E.Title)));
-
-					Line->SetColorAndOpacity(FSlateColor(E.bMe
-						? Theme.Accent
-						: Theme.Text));
-				}
-			}
-		}
-	}
-
 	// ---- 加载遮罩 ----
 	// 房间与换日过渡只显示提示，下矿时显示本端生成进度。
 	{
@@ -911,6 +708,7 @@ void UStudyHUDWidget::Refresh()
 		if (bNextDay || bJoining)
 		{
 			if (Character->IsDialogOpen()) { Character->CloseDialog(); }
+			if (ABagHUD* BagHud = Cast<ABagHUD>(StudyPC ? StudyPC->GetHUD() : nullptr)) { BagHud->CloseHandicraftPanels(); }
 			bLoading = true;
 			if (LoadingText) { LoadingText->SetText(FText::FromString(bNextDay ? TEXT("睡觉中……") : TEXT("正在加入游戏……"))); }
 		}
@@ -1358,19 +1156,21 @@ void UStudyHUDWidget::SyncInputMode(bool bLoading)
 	// 会拦住玩家的六种情况：对话 / 货架 / 工艺品背包 / 暂停菜单 / 加载 / 对局结算
 	bool bPanelOpen = false;
 	bool bMenuOpen = false;
+	bool bSettlementOpen = false;
 	if (ABagHUD* BagHud = Cast<ABagHUD>(PC->GetHUD()))
 	{
 		bPanelOpen = BagHud->IsHandicraftPanelOpen();
 		bMenuOpen = BagHud->IsMenuOpen();
+		bSettlementOpen = BagHud->IsSettlementOpen();
 	}
 
 	const bool bDialogOpen = (Character && Character->IsDialogOpen());
 	const bool bMatchOver = (GS && GS->GetPhase() == EGamePhase::Finished);
 
-	// 面板/对话/菜单：要鼠标、锁移动；加载/结算：只锁移动，不弹鼠标（黑屏和结算面板不需要点）
+	// 对话、面板、菜单及最终账本都需要鼠标；加载遮罩和快照同步阶段只锁动作。
 	const bool bBlockActions = bLoading || bMatchOver || bPanelOpen || bMenuOpen;
 	const bool bLockMove = bBlockActions || bDialogOpen;
-	const bool bShowCursor = bDialogOpen || bPanelOpen || bMenuOpen;
+	const bool bShowCursor = bDialogOpen || bPanelOpen || bMenuOpen || bSettlementOpen;
 
 	// ---- ① 移动 / 视角：每帧先清零，再按当前状态加锁 ----
 	// 绝对量写回，所以任何一方漏了配对都不会把玩家永久锁死。

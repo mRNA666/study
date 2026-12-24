@@ -2,6 +2,7 @@
 
 
 #include "studyPlayerController.h"
+#include "StudyRoomVoiceSubsystem.h"
 #include "EnhancedInputSubsystems.h"
 #include "Engine/LocalPlayer.h"
 #include "InputMappingContext.h"
@@ -27,13 +28,16 @@
 #include "StudyMerchantDialog.h"
 #include "RouletteTable.h"
 #include "studyGameInstance.h"
+#include "BagHUD.h"
 #include "StudyPlayerIdentity.h"
+#include "StudySounds.h"
+#include "Kismet/GameplayStatics.h"
 
 namespace
 {
 	bool M2CanUseCampService(const AstudyGameState* GS, const AstudyMultiplayerPlayerState* PS)
 	{
-		return GS && PS && GS->GetPhase() == EGamePhase::InProgress && PS->IsAlive() && !PS->IsInMine();
+		return GS && PS && GS->GetPhase() == EGamePhase::InProgress && PS->IsAlive() && PS->bConnectedToRoom && !PS->IsInMine();
 	}
 
 	bool M2CanUseMineManager(const AstudyGameState* GS, const AstudyMultiplayerPlayerState* PS)
@@ -43,29 +47,6 @@ namespace
 			&& GS->GetClockMinutes() < AstudyGameState::DayEndMinutes - 0.01f;
 	}
 
-	bool M2CanUseFence(const AstudyGameState* GS, const AstudyMultiplayerPlayerState* PS)
-	{
-		return M2CanUseCampService(GS, PS)
-			&& PS->GoldGrams >= 0.05f && GS->GetClockMinutes() < AstudyGameState::DayEndMinutes - 0.01f;
-	}
-
-	bool M2CanUseRoulette(const AstudyGameState* GS, const AstudyMultiplayerPlayerState* PS)
-	{
-		if (!M2CanUseCampService(GS, PS))
-		{
-			return false;
-		}
-		const bool bAfterHours = GS->GetClockMinutes() >= AstudyGameState::DayEndMinutes - 0.01f;
-		return PS->Cash > 0 && PS->RouletteBetsToday < AstudyGameState::RouletteMaxBetsPerDay
-			&& (!bAfterHours || PS->RouletteBetsToday == 0);
-	}
-
-	bool M2CanUseBuyer(const AstudyGameState* GS, const AstudyMultiplayerPlayerState* PS)
-	{
-		return M2CanUseCampService(GS, PS)
-			&& GS->GetDayIndex() % 2 == 0 && GS->GetClockMinutes() < AstudyGameState::DayEndMinutes - 0.01f
-			&& !PS->bBuyerRejectedToday && PS->GoldGrams >= 0.05f && GS->BuyerQuotaGrams >= 0.05f;
-	}
 }
 
 AstudyPlayerController::AstudyPlayerController()
@@ -99,6 +80,23 @@ void AstudyPlayerController::BeginPlay()
 	}
 }
 
+void AstudyPlayerController::ToggleSpeaking(bool bInSpeaking)
+{
+	// Only the local room voice subsystem enables capture according to the chosen mode.
+	// The engine's handshake and any disable request must always remain safe.
+	if (!bInSpeaking)
+	{
+		if (IsLocalController())
+		{
+			if (UStudyRoomVoiceSubsystem* Voice = GetWorld() ? GetWorld()->GetSubsystem<UStudyRoomVoiceSubsystem>() : nullptr)
+			{
+				Voice->ForceMute();
+			}
+		}
+		Super::ToggleSpeaking(false);
+	}
+}
+
 void AstudyPlayerController::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
@@ -124,6 +122,17 @@ void AstudyPlayerController::Tick(float DeltaSeconds)
 		return;
 	}
 
+	TryShowM2MorningReport();
+	TryShowM2EconomyReceipt();
+	TryShowM2BankTransferReceipts();
+
+	// Warm only this endpoint's assets while still in the waiting room/camp.
+	// The listen host shares the server's handle; remote clients don't stream a mine until they request entry.
+	if (!HasAuthority() && !bM2MineAssetPreloadRequested)
+	{
+		bM2MineAssetPreloadRequested = true;
+		M2MineAssetPreload = StudyMineLevel::PreloadMineAssets();
+	}
 	const int32 Revision = GS->M2MineRevision;
 	const int32 MineIndex = M2RequestedMineIndex;
 	if (M2MineClientStreamingRevision > 0
@@ -148,7 +157,7 @@ void AstudyPlayerController::Tick(float DeltaSeconds)
 		M2MineMeshProgress = 0.f;
 	}
 
-	if (bM2MineReadyReported) { return; }
+	if (bM2MineReadyReported || !StudyMineLevel::AreMineAssetsReady(M2MineAssetPreload)) { return; }
 	if (!HasAuthority())
 	{
 		M2MineClientStreamingRevision = Revision;
@@ -332,6 +341,8 @@ void AstudyPlayerController::RequestRouletteBet(int32 BetAmount, EStudyRouletteC
 		StudyRouletteColorName(Color), BetAmount, static_cast<int32>(GetNetMode()), IsLocalController() ? 1 : 0);
 
 	// 客户端只发请求；金额范围、次数、是否收工、随机结果与到账全部在服务器判定。
+	// Only a roulette request may schedule its result dialog; opening another merchant cancels that presentation.
+	bM2MayShowRouletteResult = true;
 	ServerRequestRouletteBet(BetAmount, Color);
 }
 
@@ -494,9 +505,9 @@ void AstudyPlayerController::StudySellGold()
 
 void AstudyPlayerController::CloseM2MerchantState()
 {
+	ResetM2BankTransferState();
 	M2DialogMerchant = nullptr;
 	M2DialogPage = EStudyM2DialogPage::None;
-	M2DialogPendingStake = 0;
 	M2DialogPendingMine = INDEX_NONE;
 }
 
@@ -505,6 +516,8 @@ void AstudyPlayerController::ShowM2Message(const FString& Title, const FString& 
 	CloseM2MerchantState();
 	if (AstudyCharacter* M2Char = Cast<AstudyCharacter>(GetPawn()))
 	{
+		M2Char->SetDialogNumberEnabled(0.f);
+		M2Char->SetDialogNumberEnabled2(0.f);
 		M2Char->OpenOptionDialog(Title, Body, { TEXT("知道了") });
 		M2Char->SetDialogMerchant(nullptr);
 		if (Body.Len() > 220)
@@ -521,66 +534,103 @@ void AstudyPlayerController::ClientM2Message_Implementation(const FString& Title
 		return;
 	}
 	UE_LOG(LogTemp, Log, TEXT("[M2Merchant] 收到服务器消息「%s」：%s"), *Title, *Body.ReplaceCharWithEscapedChar());
+	// Even a late server rejection must not replace a bed/other merchant page.
+	if (Title == TEXT("轮盘结果"))
+	{
+		const bool bMayShow = bM2MayShowRouletteResult;
+		bM2MayShowRouletteResult = false;
+		if (!bMayShow) { return; }
+	}
 	ShowM2Message(Title, Body);
 }
 
-void AstudyPlayerController::ClientM2RouletteSpin_Implementation(int32 BetAmount, EStudyRouletteColor BetColor,
-	int32 ResultNumber, int32 Payout, int32 CashAfter, int32 BetsToday, bool bShowResult)
+void AstudyPlayerController::ClientM2MorningReport_Implementation(int32 FinishedDay, const FString& Body)
 {
-	if (!IsLocalController() || !GetWorld())
+	// Reliable per-controller RPC; network/property replication may arrive in either order.
+	// Ignore duplicate/stale days and defer UI until the matching shared day is ready.
+	if (!IsLocalController() || FinishedDay <= LastM2MorningReportReceivedDay
+		|| FinishedDay >= AstudyGameState::TotalDays || Body.IsEmpty())
+	{
+		return;
+	}
+	LastM2MorningReportReceivedDay = FinishedDay;
+	M2PendingMorningReports.Add({ FinishedDay, Body });
+	UE_LOG(LogTemp, Log, TEXT("[M2Report] Received day=%d chars=%d"), FinishedDay, Body.Len());
+}
+
+void AstudyPlayerController::TryShowM2MorningReport()
+{
+	if (M2PendingMorningReports.IsEmpty() || !GetWorld())
+	{
+		return;
+	}
+	const AstudyGameState* GS = GetWorld()->GetGameState<AstudyGameState>();
+	AstudyCharacter* ReportCharacter = Cast<AstudyCharacter>(GetPawn());
+	const ABagHUD* HUD = Cast<ABagHUD>(GetHUD());
+	const UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
+	const FM2PendingMorningReport& Pending = M2PendingMorningReports[0];
+	if (!GS || GS->GetPhase() != EGamePhase::InProgress || GS->GetDayIndex() <= Pending.FinishedDay
+		|| !ReportCharacter || !HUD || ReportCharacter->IsDialogOpen() || ReportCharacter->IsTransitioning()
+		|| ReportCharacter->IsGameplayInputBlocked() || IsM2MineEntryLoading()
+		|| HUD->IsMenuOpen() || HUD->IsHandicraftPanelOpen() || (GI && GI->bRoomTravelPending))
 	{
 		return;
 	}
 
-	ARouletteTable* Table = nullptr;
+	// Do not leave stale merchant state/timers behind. This report has just one "知道了" option.
+	CloseM2MerchantState();
+	bM2MayShowRouletteResult = false;
+	GetWorldTimerManager().ClearTimer(M2RouletteResultTimer);
+	ReportCharacter->OpenMorningReport(Pending.Body);
+	LastM2MorningReportShownDay = Pending.FinishedDay;
+	M2PendingMorningReports.RemoveAt(0);
+	UE_LOG(LogTemp, Log, TEXT("[M2Report] Shown day=%d on morning=%d"),
+		LastM2MorningReportShownDay, GS->GetDayIndex());
+}
+
+void AstudyPlayerController::ClientM2RouletteSpin_Implementation(const FStudyRouletteSpinPlan& Plan)
+{
+	if (!IsLocalController() || !GetWorld()) { return; }
 	for (TActorIterator<ARouletteTable> It(GetWorld()); It; ++It)
 	{
-		Table = *It;
+		if (It->GetLevel() == GetWorld()->PersistentLevel)
+		{
+			It->PlayM2ResultSpin(Plan);
+			break;
+		}
+	}
+}
+
+void AstudyPlayerController::ClientM2RouletteOutcome_Implementation(const FString& Body, bool bWon)
+{
+	if (!IsLocalController() || !GetWorld()) { return; }
+	FString Title = TEXT("轮盘赌台");
+	float Remaining = 0.f;
+	for (TActorIterator<ARouletteTable> It(GetWorld()); It; ++It)
+	{
+		if (It->GetLevel() != GetWorld()->PersistentLevel) { continue; }
+		Title = It->DisplayName;
+		Remaining = It->GetRemainingSpinSeconds();
 		break;
 	}
-
-	const float Duration = Table ? FMath::Max(Table->SpinDuration, 0.f) : 0.f;
-	if (Table && Duration > 0.f)
+	const AstudyGameState* State = GetWorld()->GetGameState<AstudyGameState>();
+	const int32 SpinDay = State ? State->GetDayIndex() : INDEX_NONE;
+	FTimerDelegate Display = FTimerDelegate::CreateWeakLambda(this, [this, Title, Body, SpinDay, bWon]()
 	{
-		// 服务器已经把结果定死；这里只让本地同一张盘面按同一号码演完转动。
-		Table->PlayM2ResultSpin(ResultNumber);
-	}
-
-	if (!bShowResult)
-	{
-		if (Duration > 0.f)
+		const AstudyGameState* ActualState = GetWorld() ? GetWorld()->GetGameState<AstudyGameState>() : nullptr;
+		const AstudyCharacter* Viewer = Cast<AstudyCharacter>(GetPawn());
+		const bool bOtherDialog = Viewer && Viewer->IsDialogOpen() && Viewer->GetDialogTitle() != Title;
+		const bool bMayShow = bM2MayShowRouletteResult;
+		bM2MayShowRouletteResult = false;
+		if (bWon) { UGameplayStatics::PlaySound2D(this, StudySounds::Cash(), 0.9f); }
+		if (bMayShow && !bOtherDialog && ActualState && ActualState->GetPhase() == EGamePhase::InProgress
+			&& ActualState->GetDayIndex() == SpinDay)
 		{
-			bM2RouletteSpinning = true;
-			FTimerDelegate Clear = FTimerDelegate::CreateWeakLambda(this, [this]()
-			{
-				bM2RouletteSpinning = false;
-			});
-			GetWorldTimerManager().SetTimer(M2RouletteResultTimer, Clear, Duration, false);
+			ShowM2Message(Title, Body);
 		}
-		return;
-	}
-
-	const EStudyRouletteColor ResultColor = StudyRouletteColorOf(ResultNumber);
-	const FString Body = FString::Printf(
-		TEXT("押%s %d 币 → 开 %d 号%s，%s %d 币。\n手头现金 %d 币；今日已下注 %d/%d 注。"),
-		StudyRouletteColorName(BetColor), BetAmount, ResultNumber, StudyRouletteColorName(ResultColor),
-		Payout > 0 ? TEXT("命中返还") : TEXT("未中，返还"), Payout, CashAfter,
-		BetsToday, AstudyGameState::RouletteMaxBetsPerDay);
-
-	if (Duration <= 0.f)
-	{
-		bM2RouletteSpinning = false;
-		ShowM2Message(TEXT("轮盘结果"), Body);
-		return;
-	}
-
-	bM2RouletteSpinning = true;
-	FTimerDelegate ShowResult = FTimerDelegate::CreateWeakLambda(this, [this, Body]()
-	{
-		bM2RouletteSpinning = false;
-		ShowM2Message(TEXT("轮盘结果"), Body);
 	});
-	GetWorldTimerManager().SetTimer(M2RouletteResultTimer, ShowResult, Duration, false);
+	if (Remaining > 0.01f) { GetWorldTimerManager().SetTimer(M2RouletteResultTimer, Display, Remaining, false); }
+	else { Display.ExecuteIfBound(); }
 }
 
 bool AstudyPlayerController::BeginM2MerchantInteraction(AMerchant* Merchant, AstudyCharacter* InCharacter)
@@ -595,10 +645,10 @@ bool AstudyPlayerController::BeginM2MerchantInteraction(AMerchant* Merchant, Ast
 	{
 		return false;
 	}
-	if (Merchant->Kind == EMerchantKind::Roulette && bM2RouletteSpinning)
+	if (Merchant->Kind != EMerchantKind::Roulette)
 	{
-		ShowM2Message(Merchant->DisplayName, TEXT("轮子还在转。\n\n等它停稳再说。"));
-		return true;
+		bM2MayShowRouletteResult = false;
+		GetWorldTimerManager().ClearTimer(M2RouletteResultTimer);
 	}
 	const bool bWaitingLobby = GS->GetPhase() == EGamePhase::WaitingToStart;
 	if (GS->GetPhase() != EGamePhase::InProgress && !(bWaitingLobby && Merchant->Kind == EMerchantKind::Bed))
@@ -613,8 +663,13 @@ bool AstudyPlayerController::BeginM2MerchantInteraction(AMerchant* Merchant, Ast
 		Merchant->PlayMerchantInteraction();
 		ServerPlayCampMerchantInteraction(Merchant);
 	}
+	ResetM2BankTransferState();
+	if (Merchant->UsesSharedEconomyDialog())
+	{
+		CloseM2MerchantState();
+		return Merchant->Interact(InCharacter);
+	}
 	M2DialogMerchant = Merchant;
-	M2DialogPendingStake = 0;
 	M2DialogPendingMine = INDEX_NONE;
 	M2DialogPage = EStudyM2DialogPage::MerchantMain;
 	OpenM2MerchantPage(EStudyM2DialogPage::MerchantMain);
@@ -666,6 +721,8 @@ void AstudyPlayerController::OpenM2MerchantPage(EStudyM2DialogPage Page, const F
 	const FString Title = Merchant->DisplayName.IsEmpty() ? FString(TEXT("商人")) : Merchant->DisplayName;
 	auto OpenOptions = [M2Char, Merchant, Title](const FString& Body, const TArray<FString>& Options)
 	{
+		M2Char->SetDialogNumberEnabled(0.f);
+		M2Char->SetDialogNumberEnabled2(0.f);
 		M2Char->OpenOptionDialog(Title, Body, Options);
 		M2Char->SetDialogMerchant(Merchant);
 		if (Body.Len() > 220)
@@ -679,6 +736,7 @@ void AstudyPlayerController::OpenM2MerchantPage(EStudyM2DialogPage Page, const F
 		const float SafeMax = static_cast<float>(FMath::Max(MaxValue, 0));
 		M2Char->SetDialogNumberStyle(Label, Hint, Unit);
 		M2Char->SetDialogNumberEnabled(SafeMax);
+		M2Char->SetDialogNumberEnabled2(0.f);
 		M2Char->OpenNumberDialog(Title, Body, Hint, SafeMax);
 		M2Char->SetDialogNumberPrefill(Prefill);
 		M2Char->SetDialogMerchant(Merchant);
@@ -715,38 +773,12 @@ void AstudyPlayerController::OpenM2MerchantPage(EStudyM2DialogPage Page, const F
 		OpenOptions(StudyMerchantDialog::MineWarning(Gap), StudyMerchantDialog::MineConfirmOptions());
 		return;
 	}
-	case EStudyM2DialogPage::RouletteAmount:
-	{
-		if (!M2CanUseRoulette(GS, PS))
-		{
-			ShowM2Message(Title, TEXT("现在不能下注：请确认你在营地、今日次数未满，并且 20:00 后只补尚未完成的第一注。"));
-			return;
-		}
-		const int32 MinStake = AstudyGameState::GetRouletteMinStakeForCash(PS->Cash);
-		const int32 MaxStake = AstudyGameState::GetRouletteMaxStakeForCash(PS->Cash);
-		FString Body = FString::Printf(
-			TEXT("押多少？\n手头现金 %d 币 · 今日已下注 %d/%d 注。\n本注允许 %d ~ %d 币；每天至少 1 注，单注不超过下注前现金的 50%%，现金不足 500 时只能全押。"),
-			PS->Cash, PS->RouletteBetsToday, AstudyGameState::RouletteMaxBetsPerDay, MinStake, MaxStake);
-		AppendWarning(Body);
-		const int32 DefaultStake = FMath::Clamp(PS->Cash < AstudyGameState::RouletteMinBet ? MaxStake : 1000, MinStake, MaxStake);
-		OpenNumber(Body, MaxStake, TEXT("押"), TEXT("赌注"), TEXT("币"), static_cast<float>(DefaultStake));
-		return;
-	}
-	case EStudyM2DialogPage::RouletteColor:
-	{
-		FString Body = FString::Printf(
-			TEXT("本注：%d 币。\n押红或黑命中返还 2 倍（含本金）；押绿命中返还 36 倍（含本金）。\n\n选一个颜色，买定离手。"),
-			M2DialogPendingStake);
-		AppendWarning(Body);
-		OpenOptions(Body, { TEXT("押红（2 倍）"), TEXT("押黑（2 倍）"), TEXT("押绿（36 倍）"), TEXT("算了") });
-		return;
-	}
 	case EStudyM2DialogPage::BankerBorrowAmount:
 	{
 		const int32 Room = StudyRules::LoanRoom(PS->LoanBalance);
 		if (Room <= 0)
 		{
-			ShowM2Message(Title, TEXT("你的欠款已经到 20,000 币上限，不能再借了。"));
+			OpenM2EmergencyMineLoanPage();
 			return;
 		}
 		FString Body = FString::Printf(
@@ -821,30 +853,6 @@ void AstudyPlayerController::OpenM2MerchantPage(EStudyM2DialogPage Page, const F
 		}
 		return;
 	}
-	case EMerchantKind::SellGold:
-	{
-		const float Price = GS->GetFencePricePerGram(PS->FenceFavor);
-		const int32 Estimate = FMath::RoundToInt(PS->GoldGrams * Price);
-		FString Body = FString::Printf(
-			TEXT("库存黄金 %.1f g · 今日到手价 %.0f 币/g。\n全部卖出预计 +%d 币。\n\n"),
-			PS->GoldGrams, Price, Estimate);
-		if (M2CanUseFence(GS, PS))
-		{
-			Body += TEXT("今天要卖多少？联机版这一轮先开放按当前行情整批卖出。");
-			AppendWarning(Body);
-			OpenOptions(Body, {
-				FString::Printf(TEXT("卖出全部库存黄金（%.1f g → %d 币）"), PS->GoldGrams, Estimate),
-				TEXT("离开") });
-		}
-		else
-		{
-			if (PS->GoldGrams < 0.05f) { Body += TEXT("你身上没有库存黄金。"); }
-			else { Body += TEXT("已经到 20:00 收工时间，黑市收摊了，明天再来。"); }
-			AppendWarning(Body);
-			OpenOptions(Body, { TEXT("离开") });
-		}
-		return;
-	}
 	case EMerchantKind::Bed:
 	{
 		if (GS->GetPhase() == EGamePhase::WaitingToStart)
@@ -873,52 +881,13 @@ void AstudyPlayerController::OpenM2MerchantPage(EStudyM2DialogPage Page, const F
 			Body += TEXT("你已经准备好了，正在等其他玩家。取消准备后可以继续在营地里活动。");
 			OpenOptions(Body, { TEXT("取消准备"), TEXT("离开") });
 		}
-		else if (!PS->HasCompletedMandatoryBet())
-		{
-			Body += TEXT("还没完成今天的强制注。\n每天至少下注 1 注（现金为 0 时自动视为完成），完成后再来休息。");
-			OpenOptions(Body, { TEXT("离开") });
-		}
 		else
 		{
-			Body += TEXT("今天的强制注已经完成，可以准备等待四名玩家一起进入下一天。");
-			OpenOptions(Body, { TEXT("准备（等待四人换天）"), TEXT("离开") });
+			Body += GS->GetDayIndex() >= AstudyGameState::TotalDays
+				? TEXT("今天是最后一天，四名玩家全部准备后结束本局。")
+				: TEXT("休息吧。四名玩家全部准备后进入下一天。");
+			OpenOptions(Body, { TEXT("准备休息"), TEXT("离开") });
 		}
-		return;
-	}
-	case EMerchantKind::LegitBuyer:
-	{
-		FString Body = FString::Printf(
-			TEXT("现金收购黄金：1,000 币/g（双数日营业）。\n本季剩余额度 %.1f g · 你的库存 %.1f g。\n\n"),
-			GS->BuyerQuotaGrams, PS->GoldGrams);
-		if (M2CanUseBuyer(GS, PS))
-		{
-			const float Sold = FMath::Min(PS->GoldGrams, GS->BuyerQuotaGrams);
-			const int32 Earned = FMath::RoundToInt(Sold * static_cast<float>(AstudyGameState::BasePricePerGram));
-			Body += (Sold < PS->GoldGrams)
-				? FString::Printf(TEXT("额度只够收 %.1f g，剩下 %.1f g 还留在你仓库里。"), Sold, PS->GoldGrams - Sold)
-				: FString(TEXT("按这个重量成交。"));
-			AppendWarning(Body);
-			OpenOptions(Body, {
-				FString::Printf(TEXT("卖给正规买家（%.1f g → %d 币）"), Sold, Earned),
-				TEXT("离开") });
-		}
-		else
-		{
-			if (GS->GetDayIndex() % 2 != 0) { Body += TEXT("今天我不当班，双数日再来。"); }
-			else if (GS->GetClockMinutes() >= AstudyGameState::DayEndMinutes - 0.01f) { Body += TEXT("已经收工了，明天再来。"); }
-			else if (PS->bBuyerRejectedToday) { Body += TEXT("今天你的货已经被验过了，我不再收你的货。"); }
-			else if (PS->GoldGrams < 0.05f) { Body += TEXT("你身上没有可以卖的黄金。"); }
-			else { Body += TEXT("这一季的额度已经收满了。"); }
-			AppendWarning(Body);
-			OpenOptions(Body, { TEXT("离开") });
-		}
-		return;
-	}
-	case EMerchantKind::Appraiser:
-	{
-		FString Body = PS->HandicraftBag.IsEmpty() ? StudyMerchantDialog::EmptyAppraiser() : TEXT("现在暂时无法鉴定工艺品，改天再来吧。");
-		AppendWarning(Body);
-		OpenOptions(Body, StudyMerchantDialog::Leave());
 		return;
 	}
 	case EMerchantKind::Banker:
@@ -927,22 +896,11 @@ void AstudyPlayerController::OpenM2MerchantPage(EStudyM2DialogPage Page, const F
 		const int32 Room = StudyRules::LoanRoom(PS->LoanBalance);
 		FString Body = StudyMerchantDialog::BankBody(PS->Cash, Owed, AstudyGameState::LoanLimit, Room, AstudyGameState::LoanDailyRate, StudyRules::LoanInterest(PS->LoanBalance));
 		AppendWarning(Body);
-		OpenOptions(Body, StudyMerchantDialog::BankOptions(Owed > 0));
-		return;
-	}
-	case EMerchantKind::Roulette:
-	{
-		if (!M2CanUseRoulette(GS, PS))
-		{
-			FString Reason = TEXT("现在不能下注。");
-			if (PS->IsInMine()) { Reason = TEXT("回营地再来玩轮盘。"); }
-			else if (PS->Cash <= 0) { Reason = TEXT("你身上一分钱都没有，今天强制注已经自动视为完成。"); }
-			else if (GS->GetClockMinutes() >= AstudyGameState::DayEndMinutes - 0.01f) { Reason = TEXT("已经收工，今天已完成强制注，不能再加注。"); }
-			else if (PS->RouletteBetsToday >= AstudyGameState::RouletteMaxBetsPerDay) { Reason = TEXT("今天的三注已经下满了，明天再来。"); }
-			ShowM2Message(Title, Reason);
-			return;
-		}
-		OpenM2MerchantPage(EStudyM2DialogPage::RouletteAmount, Warning);
+		Body += TEXT("\n\n银行行长也可办理玩家间现金转账，手续费 0 币。");
+		TArray<FString> Options = StudyMerchantDialog::BankOptions(Owed > 0);
+		M2BankTransferMenuIndex = Options.Num() - 1; // insert before Leave, preserve optional Repay
+		Options.Insert(TEXT("转账"), M2BankTransferMenuIndex);
+		OpenOptions(Body, Options);
 		return;
 	}
 	default:
@@ -965,6 +923,11 @@ bool AstudyPlayerController::HandleM2DialogOption(AMerchant* Merchant, int32 Ind
 		return false;
 	}
 
+	if (HandleM2BankTransferOption(Merchant, Index) || HandleM2EmergencyMineLoanOption(Merchant, Index))
+	{
+		return true;
+	}
+
 	if (M2DialogPage == EStudyM2DialogPage::MineConfirm)
 	{
 		const int32 MineIndex = M2DialogPendingMine;
@@ -972,22 +935,6 @@ bool AstudyPlayerController::HandleM2DialogOption(AMerchant* Merchant, int32 Ind
 		if (Index == 0 && Merchant->Kind == EMerchantKind::BuyMineRight && StudyMineLevel::IsValidMineIndex(MineIndex) && M2CanUseMineManager(GS, PS))
 		{
 			RequestMineAction(true, MineIndex);
-		}
-		return true;
-	}
-
-	if (M2DialogPage == EStudyM2DialogPage::RouletteColor)
-	{
-		if (Index >= 0 && Index <= 2)
-		{
-			const int32 Stake = M2DialogPendingStake;
-			const EStudyRouletteColor Color = static_cast<EStudyRouletteColor>(Index);
-			CloseM2MerchantState();
-			RequestRouletteBet(Stake, Color);
-		}
-		else
-		{
-			CloseM2MerchantState();
 		}
 		return true;
 	}
@@ -1028,54 +975,26 @@ bool AstudyPlayerController::HandleM2DialogOption(AMerchant* Merchant, int32 Ind
 			CloseM2MerchantState();
 		}
 		return true;
-	case EMerchantKind::SellGold:
-		if (Index == 0 && M2CanUseFence(GS, PS))
-		{
-			CloseM2MerchantState();
-			RequestSellAllGold();
-		}
-		else
-		{
-			CloseM2MerchantState();
-		}
-		return true;
 	case EMerchantKind::Bed:
 		if (Index == 0 && (GS->GetPhase() == EGamePhase::InProgress
 			|| GS->GetPhase() == EGamePhase::WaitingToStart))
 		{
 			const bool bWantsReady = !PS->IsReady();
-			if (GS->GetPhase() == EGamePhase::WaitingToStart
-				|| PS->IsReady() || PS->HasCompletedMandatoryBet())
-			{
-				CloseM2MerchantState();
-				RequestSetReady(bWantsReady);
-				return true;
-			}
+			CloseM2MerchantState();
+			RequestSetReady(bWantsReady);
+			return true;
 		}
 		CloseM2MerchantState();
 		return true;
-	case EMerchantKind::LegitBuyer:
-		if (Index == 0 && M2CanUseBuyer(GS, PS))
-		{
-			CloseM2MerchantState();
-			RequestSellGoldToBuyer();
-		}
-		else
-		{
-			CloseM2MerchantState();
-		}
-		return true;
 	case EMerchantKind::Banker:
+		if (M2BankTransferMenuIndex != INDEX_NONE && Index == M2BankTransferMenuIndex)
+		{
+			OpenM2BankTransferPage(EStudyM2DialogPage::BankerTransferRecipient);
+			return true;
+		}
 		if (Index == 0)
 		{
-			if (StudyRules::LoanRoom(PS->LoanBalance) <= 0)
-			{
-				ShowM2Message(Merchant->DisplayName, TEXT("你的欠款已经到 20,000 币上限，不能再借了。"));
-			}
-			else
-			{
-				OpenM2MerchantPage(EStudyM2DialogPage::BankerBorrowAmount);
-			}
+			OpenM2MerchantPage(EStudyM2DialogPage::BankerBorrowAmount);
 		}
 		else if (Index == 1 && FMath::CeilToInt(PS->LoanBalance) > 0)
 		{
@@ -1113,26 +1032,11 @@ bool AstudyPlayerController::HandleM2DialogNumber(AMerchant* Merchant, float Val
 		return false;
 	}
 
-	if (M2DialogPage == EStudyM2DialogPage::RouletteAmount)
+	if (HandleM2BankTransferNumber(Value))
 	{
-		if (!M2CanUseRoulette(GS, PS))
-		{
-			ShowM2Message(Merchant->DisplayName, TEXT("现在不能下注。"));
-			return true;
-		}
-		const int32 Amount = FMath::RoundToInt(Value);
-		const int32 MinStake = AstudyGameState::GetRouletteMinStakeForCash(PS->Cash);
-		const int32 MaxStake = AstudyGameState::GetRouletteMaxStakeForCash(PS->Cash);
-		if (Amount < MinStake || Amount > MaxStake)
-		{
-			OpenM2MerchantPage(EStudyM2DialogPage::RouletteAmount,
-				FString::Printf(TEXT("下注额必须在 %d ~ %d 币之间（现金不足 500 时只能全押剩余现金）。"), MinStake, MaxStake));
-			return true;
-		}
-		M2DialogPendingStake = Amount;
-		OpenM2MerchantPage(EStudyM2DialogPage::RouletteColor);
 		return true;
 	}
+
 	if (M2DialogPage == EStudyM2DialogPage::BankerBorrowAmount)
 	{
 		const int32 Room = StudyRules::LoanRoom(PS->LoanBalance);

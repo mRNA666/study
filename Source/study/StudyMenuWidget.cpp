@@ -1,11 +1,13 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "StudyMenuWidget.h"
+#include "StudyRoomVoiceSubsystem.h"
 #include "UI/StudyUIFactory.h"
 #include "studyCharacter.h"
 #include "studyGameInstance.h"
 #include "StudyPlayerIdentity.h"
 #include "StudyLanRoomSubsystem.h"
+#include "StudyReconnectSubsystem.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -202,28 +204,29 @@ void UStudyMenuWidget::BuildLayout()
 		Scroll->SetScrollBarVisibility(ESlateVisibility::Visible);
 
 		UTextBlock* Body = StudyUI::Text(WidgetTree,
-			TEXT("《脏金》是一场为期 12 天的淘金冒险。\n\n")
-			TEXT("【单人游戏】\n")
-			TEXT("你揣着 4,000 币进入营地。买开采权下矿、挖金、变现、交易，和三个模拟对手铁头、独眼、疤脸争抢同一批货和正规买家额度。第 12 天结束时，资产最多的人获胜。\n\n")
+			TEXT("《脏金》是一场为期 12 天的资产竞赛。\n\n")
+			TEXT("【目标与模式】\n")
+			TEXT("每人开局 4,000 币。买开采权下矿、挖金、变现与交易，第 12 天结束后以净资产排行分胜负。单人与你的三个模拟对手竞争；多人以四名真人共同游玩，经济与界面规则相同。\n\n")
 			TEXT("【挖矿】\n")
-			TEXT("· 在营地找矿长选矿洞，开采权从 4,000 币起，每天最多买 3 次，每次可开采 180 秒。\n")
-			TEXT("· 在矿洞里按住鼠标左键挖矿，按 E 拾取掉落物；空手 E 还能与附近商人交互。\n")
-			TEXT("· 背包承重上限 50 kg，越重移动越慢。挖出的矿岩洞和掉落物全队共享。\n")
-			TEXT("· 离开矿洞的方式：在开采时间内回到营地；时间耗尽或 20:00 会被强制送回，20:00 还在矿洞会被收晚归费。\n\n")
-			TEXT("【营地里的人】（完整规则目前属于单人游戏）\n")
-			TEXT("· 黄金黑商：收购黄金，可全部卖、部分卖或掺黄铜卖；掺假会被掂量或抽查，被抓会按真金折价并掉好感。\n")
-			TEXT("· 正规买家：双数日出现，按申报重量以 1,000 币/g 收购；全队共用 2,000 g 额度，掺黄铜会被抽检。\n")
-			TEXT("· 听泉鉴宝：花 500 币鉴定一件工艺品的真实含金量。黑市柜台每天有 8 件工艺品，报价有高有低，每晚换新。\n")
-			TEXT("· 黑社会：可以借钱和还钱；日息 10%，利滚利，欠款上限 20,000 币。\n")
-			TEXT("· 轮盘赌台：0 绿、18 红、18 黑。押红或黑命中返还 2 倍（含本金），押绿命中返还 36 倍。\n")
-			TEXT("· 床：睡到下一天，时间回到 08:00，并在新的一天收到昨日播报。\n\n")
-			TEXT("【多人游戏】\n")
-			TEXT("四名真人共用一个营地。其他玩家输入六位房间码加入，选择同一矿洞的玩家共享当天的挖掘进度。\n")
-			TEXT("· 走到原营地 NPC 前按 E 交互：矿长买开采权下矿、床准备/取消准备、黄金黑商按当前行情整批卖金、正规买家双数日按 1,000 币/g 收金、黑社会借还钱、轮盘输入金额后选颜色。\n")
-			TEXT("· 矿洞入口的红框是卸货区：走进去把石头和含金暂存，回到营地时自动并入库存黄金；直接从矿洞回营地也会自动收取随身金。每天至少下注 1 注才能准备；20:00 还在矿洞会被收晚归费并自动入库，黑市收摊。\n")
-			TEXT("· 多人版目前暂未开放工艺品、听泉鉴宝鉴定、黑市掺黄铜和部分卖金；四人全部准备后进入下一天，第 12 天只锁定对局，等待后续终局规则。\n\n")
+			TEXT("· 找矿长选择砂岩、石灰岩、页岩或花岗岩矿洞，开采权依次为 4,000、8,000、12,000、20,000 币，每天最多 3 次，每次可开采 180 秒。\n")
+			TEXT("· 找铁匠升级镐子，费用依次为 8,000、15,000、50,000 币。越级挖岩石会更困难，矿长会在进入前提醒。\n")
+			TEXT("· 按住鼠标左键挖矿，E 拾取；背包承重 50 kg，越重移动越慢。矿洞入口红框可卸货，回营自动收取暂存及随身的黄金。时间耗尽或 20:00 自动回营，晚归扣 2,000 币。\n\n")
+			TEXT("【营地里的人】\n")
+			TEXT("· 黄金黑商：整批、部分卖金或掺黄铜卖；假货可能被识破、罚款并掉好感。每天出售 8 件工艺品，先到先得。\n")
+			TEXT("· 正规买家：双数日出现，以 1,000 币/g 收购；共享 2,000 g 初始配额，双数日低于 300 g 补到 300 g。掺黄铜可能被抽检。\n")
+			TEXT("· 听泉鉴宝：花 500 币鉴定一件工艺品真实含金量。按 B 看个人工艺品背包，再选择出售渠道。\n")
+			TEXT("· 黑社会：借钱和还钱，日息 10%，欠款上限 20,000 币。\n")
+			TEXT("· 银行行长（多人）：选择收款玩家与现金金额，立即到账，不收手续费。\n")
+			TEXT("· 轮盘赌台：完全自愿，输入不超过现金的正整数下注额。0 号绿、18 红、18 黑；命中红/黑返还 2 倍，绿返还 36 倍（均含本金）。不下注也能准备休息。\n")
+			TEXT("· 床：单人睡觉，多人全员准备，进入新一天 08:00 并收到昨日播报。\n\n")
+			TEXT("【资产排行】\n")
+			TEXT("按 Tab 查看名次与净资产：现金 + 库存/暂存/随身黄金（按本人当前黑市实际到手价折算）+ 工艺品账面价值 − 欠款。本人金额精确，其他人金额为约数，同资产并列。\n\n")
+			TEXT("【多人联机】\n")
+			TEXT("同一局域网内用六位房间码加入四人房间。玩家共享营地、矿洞挖掘进度、货架与市场，资产单独计算。房主仍在线时，原玩家掉线可重新加入同一房间恢复原席位。\n")
+			TEXT("· 默认按住 V 说话、松开静音；设置可切换自由麦。距离越远声音越小，约 24 米外听不见；不同区域不通话。\n")
+			TEXT("· 第 12 天结束（多人全员准备）后锁定对局并生成最终资产账本。冠军/并列、四人金额和各项明细完全公开；点选名字查看明细，可返回主菜单。单人按 R 或点击再来一局；房主返回会结束房间。\n\n")
 			TEXT("【操作】\n")
-			TEXT("WASD 移动 · 空格跳跃 · 鼠标左键挖矿 · E 交互/拾取 · B 工艺品背包 · Tab 资产排行 · T 头灯 · Esc 设置菜单。\n")
+			TEXT("WASD 移动 · 空格跳跃 · 鼠标左键挖矿 · E 交互/拾取 · B 工艺品背包 · Tab 资产排行 · V 按住说话（多人） · T 头灯 · Esc 设置菜单。\n")
 			TEXT("对话中：数字键选择选项 · 方向键/滚轮翻页并滚正文 · 回车确认 · Esc 或 E 关闭对话。"),
 			16, WarmWhite);
 		Body->SetAutoWrapText(true);
@@ -358,6 +361,30 @@ void UStudyMenuWidget::BuildLayout()
 			S->SetPadding(FMargin(16.f, 0.f, 0.f, 0.f));
 		}
 		MenuUIRow(PausePage, Row, 12.f);
+	}
+	{
+		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+		if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(MenuUIWidthBox(
+			WidgetTree, StudyUI::Text(WidgetTree, TEXT("语音模式"), 24, Dim), 150.f)))
+		{
+			S->SetVerticalAlignment(VAlign_Center);
+		}
+		UButton* PushToTalk = nullptr;
+		UButton* OpenMic = nullptr;
+		Row->AddChildToHorizontalBox(MakeButton(WidgetTree, TEXT("按键说话"), 160.f, 46.f, PushToTalk, 19));
+		Row->AddChildToHorizontalBox(MakeButton(WidgetTree, TEXT("自由麦"), 160.f, 46.f, OpenMic, 19));
+		if (PushToTalk) { PushToTalk->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnVoicePushToTalkClicked); }
+		if (OpenMic) { OpenMic->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnVoiceOpenMicClicked); }
+		VoiceModeValueText = StudyUI::Text(WidgetTree, TEXT("按住 V 发言"), 19, Dim);
+		if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(VoiceModeValueText))
+		{
+			S->SetPadding(FMargin(16.f, 0.f, 0.f, 0.f));
+			S->SetVerticalAlignment(VAlign_Center);
+		}
+		MenuUIRow(PausePage, Row, 12.f);
+		UTextBlock* VoiceHint = StudyUI::Text(WidgetTree, TEXT("局内近距离语音：4 米内正常，24 米外静音；菜单或失焦自动关麦。"), 16, Dim);
+		VoiceHint->SetWrapTextAt(610.f);
+		MenuUIRow(PausePage, VoiceHint, 6.f);
 	}
 	{
 		USpacer* Gap = WidgetTree->ConstructWidget<USpacer>(USpacer::StaticClass());
@@ -507,6 +534,10 @@ void UStudyMenuWidget::TogglePauseMenu()
 void UStudyMenuWidget::ShowPage(EStudyMenuPage Page)
 {
 	bMenuOpen = true;
+	if (UStudyRoomVoiceSubsystem* Voice = GetWorld() ? GetWorld()->GetSubsystem<UStudyRoomVoiceSubsystem>() : nullptr)
+	{
+		Voice->ForceMute();
+	}
 	CurrentPage = Page;
 	SetVisibility(ESlateVisibility::Visible);
 
@@ -634,6 +665,11 @@ void UStudyMenuWidget::SetInputLocked(bool bLocked)
 
 void UStudyMenuWidget::UpdateLabels()
 {
+	if (VoiceModeValueText)
+	{
+		VoiceModeValueText->SetText(FText::FromString(UStudyRoomVoiceSubsystem::IsOpenMicSelected()
+			? TEXT("当前：自由麦") : TEXT("当前：按住 V")));
+	}
 	if (VolumeValueText && VolumeSlider)
 	{
 		VolumeValueText->SetText(FText::FromString(FString::Printf(TEXT("%.0f%%"), VolumeSlider->GetValue() * 100.f)));
@@ -646,6 +682,24 @@ void UStudyMenuWidget::UpdateLabels()
 	{
 		SettingsBackText->SetText(FText::FromString(TEXT("返回")));
 	}
+}
+
+void UStudyMenuWidget::OnVoicePushToTalkClicked()
+{
+	if (UStudyRoomVoiceSubsystem* Voice = GetWorld() ? GetWorld()->GetSubsystem<UStudyRoomVoiceSubsystem>() : nullptr)
+	{
+		Voice->ApplyOpenMicSelection(false);
+	}
+	UpdateLabels();
+}
+
+void UStudyMenuWidget::OnVoiceOpenMicClicked()
+{
+	if (UStudyRoomVoiceSubsystem* Voice = GetWorld() ? GetWorld()->GetSubsystem<UStudyRoomVoiceSubsystem>() : nullptr)
+	{
+		Voice->ApplyOpenMicSelection(true);
+	}
+	UpdateLabels();
 }
 
 void UStudyMenuWidget::ApplySettings()
@@ -944,7 +998,8 @@ void UStudyMenuWidget::StartJoinTravel(const FString& Address, const FString& Co
 	GI->LastJoinError.Reset();
 	UE_LOG(LogTemp, Log, TEXT("[RoomCode] JoinTravel code=%s address=%s"), *Code, *Address);
 	CloseMenu();
-	const FString URL = Address + TEXT("?RoomCode=") + Code;
+	UStudyReconnectSubsystem* Reconnect = GI->GetSubsystem<UStudyReconnectSubsystem>();
+	const FString URL = Reconnect ? Reconnect->MakeJoinURL(Address, Code) : Address + TEXT("?RoomCode=") + Code;
 	FTimerHandle TravelTimer;
 	PC->GetWorldTimerManager().SetTimer(TravelTimer, FTimerDelegate::CreateWeakLambda(PC, [PC, URL]()
 	{

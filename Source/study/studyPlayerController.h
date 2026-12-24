@@ -12,6 +12,8 @@ class UUserWidget;
 class ADropItem;
 class AMerchant;
 class AstudyCharacter;
+class AstudyMultiplayerPlayerState;
+struct FStreamableHandle;
 
 /** M2 商人对话当前的客户端页面（仅 UI 状态，不是玩法真值）。 */
 enum class EStudyM2DialogPage : uint8
@@ -19,10 +21,12 @@ enum class EStudyM2DialogPage : uint8
 	None,
 	MerchantMain,
 	MineConfirm,
-	RouletteAmount,
-	RouletteColor,
 	BankerBorrowAmount,
-	BankerRepayAmount
+	BankerRepayAmount,
+	BankerTransferRecipient,
+	BankerTransferAmount,
+	BankerTransferConfirm,
+	BankerEmergencyMineConfirm
 };
 
 /**
@@ -40,8 +44,17 @@ public:
 	/** Constructor */
 	AstudyPlayerController();
 
+	/** Local buttons on the immutable final ledger; never change the server's outcome. */
+	UFUNCTION(BlueprintCallable, Category = "Study|Match")
+	void ReturnToMainMenuFromSettlement();
+	UFUNCTION(BlueprintCallable, Category = "Study|Match")
+	void RestartSoloFromSettlement();
+
 	/** M2：本端检查每日共享矿洞的矿块网格是否全部建好，全部就绪后向服务器上报。 */
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void Destroyed() override;
+	// Native automatic/console voice enable cannot bypass the room-scoped microphone mode.
+	virtual void ToggleSpeaking(bool bInSpeaking) override;
 
 	/** 服务器端查询：这名玩家是否已确认“当前版本”的矿洞网格/碰撞全部就绪。 */
 	bool HasM2MineMeshReadyForRevision(int32 Revision, int32 MineIndex) const
@@ -54,6 +67,16 @@ public:
 
 	UFUNCTION(Client, Reliable)
 	void ClientSetM2MineEntryPending(bool bPending, bool bEnteredMine, int32 MineIndex);
+
+	// Opaque reconnect credentials are exchanged only on their owning connection, never in URLs.
+	UFUNCTION(Client, Reliable)
+	void ClientM2ReconnectAccepted(FGuid Credential);
+	UFUNCTION(Client, Reliable)
+	void ClientM2RequestReconnectProof();
+	UFUNCTION(Server, Reliable)
+	void ServerM2ReconnectProof(FGuid Credential);
+	UFUNCTION(Client, Reliable)
+	void ClientM2ReconnectRejected(const FString& Reason);
 
 	// ---------------- M2：客户端请求入口（服务器权威） ----------------
 
@@ -82,6 +105,7 @@ public:
 	/** UI / 蓝图 / 控制台：请求在营地按金额与颜色下注一次轮盘（服务器校验金额/次数并生成结果）。 */
 	UFUNCTION(BlueprintCallable, Category = "Study|Match")
 	void RequestRouletteBet(int32 BetAmount, EStudyRouletteColor Color);
+	void RequestM2EconomyTrade(AMerchant* Merchant, EStudyTradeAction Action, float Amount, float Brass, int32 ItemId, int32 ShelfDay);
 
 	/** M2 营地服务（也走 Server RPC）：正规买家卖黄金 / 黑社会借还贷款。 */
 	UFUNCTION(BlueprintCallable, Category = "Study|Match")
@@ -103,13 +127,21 @@ public:
 	UFUNCTION(Client, Reliable)
 	void ClientM2Message(const FString& Title, const FString& Body);
 
-	/**
-	 * M2 轮盘结果已由服务器定下。所有客户端播同一落点的转动表现；
-	 * 只有下注者（bShowResult=true）在转盘停稳后收到结算文字。
-	 */
+	/** Queue a private incoming transfer receipt until it can be shown without interrupting play. */
 	UFUNCTION(Client, Reliable)
-	void ClientM2RouletteSpin(int32 BetAmount, EStudyRouletteColor BetColor, int32 ResultNumber,
-		int32 Payout, int32 CashAfter, int32 BetsToday, bool bShowResult);
+	void ClientM2BankTransferReceipt(const FString& Body);
+
+	/** The server sends one personalized report per completed day to its owning connection. */
+	UFUNCTION(Client, Reliable)
+	void ClientM2MorningReport(int32 FinishedDay, const FString& Body);
+
+	/** Same physical wheel trajectory, then a private result after authoritative settlement. */
+	UFUNCTION(Client, Reliable)
+	void ClientM2RouletteSpin(const FStudyRouletteSpinPlan& Plan);
+	UFUNCTION(Client, Reliable)
+	void ClientM2RouletteOutcome(const FString& Body, bool bWon);
+	UFUNCTION(Client, Reliable)
+	void ClientM2EconomyResult(EStudyTradeAction Action, int32 ItemId, const FString& Title, bool bSuccess, const FString& Body);
 
 	/**
 	 * 服务器命令拥有者客户端把自己的 Pawn 瞬移到目标区域（长距离同图传送）。
@@ -273,6 +305,8 @@ protected:
 
 	UFUNCTION(Server, Reliable)
 	void ServerRequestRouletteBet(int32 BetAmount, EStudyRouletteColor Color);
+	UFUNCTION(Server, Reliable)
+	void ServerM2EconomyTrade(AMerchant* Merchant, EStudyTradeAction Action, float Amount, float Brass, int32 ItemId, int32 ShelfDay);
 
 	UFUNCTION(Server, Reliable)
 	void ServerRequestSellGoldToBuyer();
@@ -282,6 +316,13 @@ protected:
 
 	UFUNCTION(Server, Reliable)
 	void ServerRequestRepayLoan(int32 Amount);
+
+	UFUNCTION(Server, Reliable)
+	void ServerRequestBankTransfer(AMerchant* Banker, AstudyMultiplayerPlayerState* Recipient,
+		int32 RecipientSlot, int32 Amount);
+
+	UFUNCTION(Server, Reliable)
+	void ServerRequestEmergencyMineLoan(AMerchant* Banker);
 
 	/** 把本端看到的共享状态和全部 PlayerState 写进日志。 */
 	void LogM2ClientSnapshot(const FString& Label) const;
@@ -301,23 +342,50 @@ protected:
 	/** 校验 -M2DigSmoke 的某阶段复制结果。 */
 	bool ValidateM2DigSnapshot(int32 Phase, int32 ExpectedHoles, int32 ExpectedDrops, float ExpectedWeight, float ExpectedGold) const;
 
-	/** 校验 -M2DailySmoke 的首注 / 次日快照（轮盘结果、强制注标记、重置与跨天资产）。 */
+	/** 校验 -M2DailySmoke 的首注 / 次日快照（轮盘结果、重置与跨天资产）。 */
 	bool ValidateM2DailySnapshot(int32 Phase) const;
 
 	/** 按当前客户端页面与复制的 PS/GS 状态重建商人对话。 */
 	void OpenM2MerchantPage(EStudyM2DialogPage Page, const FString& Warning = FString());
 	void CloseM2MerchantState();
+	void TryShowM2MorningReport();
+	void TryShowM2BankTransferReceipts();
+	void ResetM2BankTransferState();
+	void OpenM2BankTransferPage(EStudyM2DialogPage Page, const FString& Warning = FString());
+	bool HandleM2BankTransferOption(AMerchant* Banker, int32 Index);
+	bool HandleM2BankTransferNumber(float Value);
+	void OpenM2EmergencyMineLoanPage();
+	bool HandleM2EmergencyMineLoanOption(AMerchant* Banker, int32 Index);
+	struct FM2PendingMorningReport
+	{
+		int32 FinishedDay = 0;
+		FString Body;
+	};
+	TArray<FM2PendingMorningReport> M2PendingMorningReports;
+	int32 LastM2MorningReportReceivedDay = 0;
+	int32 LastM2MorningReportShownDay = 0;
 
 	TWeakObjectPtr<AMerchant> M2DialogMerchant;
 	EStudyM2DialogPage M2DialogPage = EStudyM2DialogPage::None;
-	int32 M2DialogPendingStake = 0;
 	int32 M2DialogPendingMine = INDEX_NONE;
+	int32 M2BankTransferMenuIndex = INDEX_NONE;
+	TArray<TWeakObjectPtr<AstudyMultiplayerPlayerState>> M2TransferCandidates;
+	TWeakObjectPtr<AstudyMultiplayerPlayerState> M2TransferRecipient;
+	int32 M2TransferRecipientSlot = INDEX_NONE;
+	int32 M2TransferAmount = 0;
+	TArray<FString> M2PendingBankReceipts;
+	int32 M2BankReceiptOverflow = 0;
 	FTimerHandle M2RouletteResultTimer;
-	bool bM2RouletteSpinning = false;
+	bool bM2MayShowRouletteResult = false;
+	struct FM2EconomyMessage { FString Title; FString Body; };
+	TArray<FM2EconomyMessage> M2PendingEconomicMessages;
+	void TryShowM2EconomyReceipt();
 
 	// ---------------- M2 每日共享矿洞：客户端就绪握手 ----------------
 	/** 本端最近一次看到的矿洞实例版本；版本变化时重新等待本端全部矿块就绪。 */
 	int32 M2MineSeenRevision = 0;
+	TSharedPtr<FStreamableHandle> M2MineAssetPreload;
+	bool bM2MineAssetPreloadRequested = false;
 	int32 M2MineClientStreamingRevision = 0;
 	int32 M2MineClientStreamingIndex = INDEX_NONE;
 	int32 M2RequestedMineIndex = INDEX_NONE;

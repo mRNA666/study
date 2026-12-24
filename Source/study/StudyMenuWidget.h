@@ -80,6 +80,8 @@ protected:
 	UFUNCTION() void OnQuitClicked();
 	UFUNCTION() void OnVolumeChanged(float Value);
 	UFUNCTION() void OnHeadLightChanged(float Value);
+	UFUNCTION() void OnVoicePushToTalkClicked();
+	UFUNCTION() void OnVoiceOpenMicClicked();
 
 	void BuildLayout();
 	void ShowPage(EStudyMenuPage Page);
@@ -108,6 +110,7 @@ protected:
 	UPROPERTY() TObjectPtr<USlider> HeadLightSlider;
 	UPROPERTY() TObjectPtr<UTextBlock> VolumeValueText;
 	UPROPERTY() TObjectPtr<UTextBlock> HeadLightValueText;
+	UPROPERTY() TObjectPtr<UTextBlock> VoiceModeValueText;
 	UPROPERTY() TObjectPtr<UTextBlock> SettingsBackText;
 	UPROPERTY() TObjectPtr<UEditableTextBox> JoinCodeBox;
 	UPROPERTY() TObjectPtr<UButton> HostButton;

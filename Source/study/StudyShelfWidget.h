@@ -31,10 +31,12 @@ public:
 	bool IsOpen() const { return bOpen; }
 
 	void Refresh();
+	bool HandlePurchaseResult(int32 ItemId, bool bSuccess, const FString& Body);
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
+	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 	virtual FReply NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
 
 	void BuildLayout();
@@ -85,6 +87,10 @@ protected:
 
 	bool bOpen = false;
 	int32 PendingSlot = -1;
+	int32 PendingItemId = INDEX_NONE;
+	int32 PendingShelfDay = 0;
+	bool bPurchasePending = false;
+	float RefreshAccum = 0.f;
 
 	/** 行内容的缓存（避免点击时还要去 GameInstance 里对一遍索引） */
 	TArray<int32> RowSlotIndex;

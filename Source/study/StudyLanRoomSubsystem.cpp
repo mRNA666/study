@@ -1,5 +1,7 @@
 #include "StudyLanRoomSubsystem.h"
 #include "Interfaces/OnlineSessionInterface.h"
+#include "Interfaces/VoiceInterface.h"
+#include "Engine/World.h"
 #include "OnlineSessionSettings.h"
 #include "OnlineSubsystemUtils.h"
 #include "OnlineSubsystemNames.h"
@@ -11,6 +13,19 @@
 namespace
 {
 	const FName RoomCodeKey(TEXT("STUDY_ROOM_CODE"));
+
+	void StopDefaultRoomMicrophone(UWorld* World)
+	{
+		if (World)
+		{
+			const IOnlineVoicePtr Voice = Online::GetVoiceInterface(World);
+			if (Voice.IsValid())
+			{
+				Voice->StopNetworkedVoice(0);
+				Voice->ClearVoicePackets();
+			}
+		}
+	}
 	const FName RoomAddressesKey(TEXT("STUDY_LAN_ADDRESSES"));
 
 	bool IsReachableLanCandidate(const FIPv4Address& IP)
@@ -182,6 +197,8 @@ void UStudyLanRoomSubsystem::OnCreateComplete(FName SessionName, bool bSuccess)
 {
 	if (SessionName != NAME_GameSession || !CreateCompletion) { return; }
 	bOwnsHostSession = bSuccess;
+	// Null auto-registers local talkers during CreateSession. Do not send in the menu.
+	if (bSuccess) { StopDefaultRoomMicrophone(GetWorld()); }
 	UE_LOG(LogTemp, Log, TEXT("[RoomCode] CreateComplete success=%d"), bSuccess ? 1 : 0);
 	FinishCreate(bSuccess, bSuccess ? FString() : FString(TEXT("无法发布局域网房间，请重试。")));
 }
@@ -217,6 +234,7 @@ void UStudyLanRoomSubsystem::FindRoom(const FString& Code, FCompletion Completio
 		return;
 	}
 
+	CloseJoinedVoiceRoom();
 	SearchingCode = Code;
 	Search = MakeShared<FOnlineSessionSearch>();
 	Search->bIsLanQuery = true;
@@ -242,6 +260,7 @@ void UStudyLanRoomSubsystem::OnFindComplete(bool bSuccess)
 	}
 
 	TSet<FString> Addresses;
+	TMap<FString, FOnlineSessionSearchResult> VoiceRoomsByAddress;
 	bool bMatchingFull = false;
 	for (const FOnlineSessionSearchResult& Result : Search->SearchResults)
 	{
@@ -258,7 +277,9 @@ void UStudyLanRoomSubsystem::OnFindComplete(bool bSuccess)
 		FString Address;
 		if (Session->GetResolvedConnectString(Result, NAME_GamePort, Address) && !Address.IsEmpty())
 		{
-			Addresses.Add(PreferLanAddress(Result, Address));
+			const FString Resolved = PreferLanAddress(Result, Address);
+			Addresses.Add(Resolved);
+			VoiceRoomsByAddress.Add(Resolved, Result);
 		}
 	}
 
@@ -267,8 +288,14 @@ void UStudyLanRoomSubsystem::OnFindComplete(bool bSuccess)
 	if (Addresses.Num() == 1)
 	{
 		const FString Address = *Addresses.CreateConstIterator();
-		// Keep the proven direct ClientTravel path. The LAN session is used for
-		// discovery only, while the real server validates the supplied code.
+		// Keep the proven direct ClientTravel and server room-code validation unchanged.
+		// Cache the matched LAN session only for the local VOIP interface after acceptance.
+		if (const FOnlineSessionSearchResult* VoiceRoom = VoiceRoomsByAddress.Find(Address))
+		{
+			PendingVoiceRoom = MakeShared<FOnlineSessionSearchResult>(*VoiceRoom);
+			PendingVoiceRoomCode = SearchingCode;
+			bVoiceJoinAttempted = false;
+		}
 		FinishFind(true, Address);
 	}
 	else if (Addresses.Num() > 1)
@@ -302,6 +329,11 @@ void UStudyLanRoomSubsystem::FinishFind(bool bSuccess, const FString& Message)
 void UStudyLanRoomSubsystem::CancelSearch()
 {
 	const bool bWasSearching = FindCompletion != nullptr;
+	if (bWasSearching)
+	{
+		PendingVoiceRoom.Reset();
+		PendingVoiceRoomCode.Reset();
+	}
 	if (Session.IsValid() && FindHandle.IsValid())
 	{
 		Session->ClearOnFindSessionsCompleteDelegate_Handle(FindHandle);
@@ -316,8 +348,62 @@ void UStudyLanRoomSubsystem::CancelSearch()
 	SearchingCode.Reset();
 }
 
+bool UStudyLanRoomSubsystem::EnsureJoinedVoiceRoom(const FString& RoomCode)
+{
+	UWorld* World = GetWorld();
+	if (!World || World->GetNetMode() != NM_Client || RoomCode.IsEmpty())
+	{
+		return false;
+	}
+	const IOnlineSessionPtr CurrentSession = Online::GetSessionInterface(World);
+	if (!CurrentSession.IsValid())
+	{
+		return false;
+	}
+	if (bOwnsJoinedVoiceRoom)
+	{
+		return CurrentSession->GetNamedSession(NAME_GameSession) != nullptr;
+	}
+	if (bVoiceJoinAttempted || !PendingVoiceRoom.IsValid() || PendingVoiceRoomCode != RoomCode ||
+		CurrentSession->GetNamedSession(NAME_GameSession))
+	{
+		return false;
+	}
+	bVoiceJoinAttempted = true;
+	// The configured Null subsystem's JoinSession is a synchronous, local metadata operation.
+	// It does not initiate travel or bypass server PreLogin. Only confirmed-room players call this.
+	const bool bJoined = CurrentSession->JoinSession(0, NAME_GameSession, *PendingVoiceRoom);
+	StopDefaultRoomMicrophone(World);
+	bOwnsJoinedVoiceRoom = bJoined && CurrentSession->GetNamedSession(NAME_GameSession) != nullptr;
+	if (bOwnsJoinedVoiceRoom)
+	{
+		Session = CurrentSession;
+	}
+	PendingVoiceRoom.Reset();
+	PendingVoiceRoomCode.Reset();
+	UE_LOG(LogTemp, Log, TEXT("[RoomVoice] Local Null session ready=%d"), bOwnsJoinedVoiceRoom ? 1 : 0);
+	return bOwnsJoinedVoiceRoom;
+}
+
+void UStudyLanRoomSubsystem::CloseJoinedVoiceRoom()
+{
+	PendingVoiceRoom.Reset();
+	PendingVoiceRoomCode.Reset();
+	bVoiceJoinAttempted = false;
+	if (bOwnsJoinedVoiceRoom)
+	{
+		bOwnsJoinedVoiceRoom = false;
+		StopDefaultRoomMicrophone(GetWorld());
+		if (Session.IsValid() && Session->GetNamedSession(NAME_GameSession))
+		{
+			Session->DestroySession(NAME_GameSession);
+		}
+	}
+}
+
 void UStudyLanRoomSubsystem::CloseHostedRoom()
 {
+	CloseJoinedVoiceRoom();
 	if (bOwnsHostSession && Session.IsValid())
 	{
 		bOwnsHostSession = false;

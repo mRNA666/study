@@ -5,6 +5,8 @@
 #include "Net/UnrealNetwork.h"
 #include "GameFramework/PlayerState.h"
 #include "studyMultiplayerPlayerState.h"
+#include "studyGameInstance.h"
+#include "StudyAssetRanking.h"
 
 namespace
 {
@@ -38,9 +40,10 @@ void AstudyGameState::ResetForMatch()
 	BlackMarketMultiplier = 1.f;
 	FenceStrictness = 0.f;
 	BuyerQuotaGrams = InitialBuyerQuotaGrams;
-	ShelfDay = 0;
-	Shelf.Reset();
+	ShelfDay = DayIndex;
+	UstudyGameInstance::GenerateShelf(DayIndex, static_cast<int32>(GetTypeHash(FGuid::NewGuid())), Shelf, BlackMarketDailyRate);
 
+	FinalStandings.Reset();
 	FinalCash = 0;
 	FinalUnsoldCash = 0;
 	FinalLoanDebt = 0;
@@ -123,7 +126,7 @@ void AstudyGameState::BeginNewDay()
 	TimeRemaining = 0.f;
 
 	// 每天 08:00 的共享市场重置。随机数只在服务器上调用（本函数已经 HasAuthority 守卫）。
-	// 货架/播报/工艺品还没迁到 M2，因此这里不伪造货物：只重置已经迁入的行情字段。
+	// 与单人共用货架生成器；服务器独占随机种子与真实成色。
 	BlackMarketDailyRate = FMath::FRandRange(BlackMarketDailyRateMin, BlackMarketDailyRateMax);
 	BlackMarketMultiplier = 1.f;
 	FenceStrictness = (DayIndex <= 1) ? 0.f : FMath::FRandRange(FenceStrictnessMin, FenceStrictnessMax);
@@ -131,6 +134,9 @@ void AstudyGameState::BeginNewDay()
 	{
 		BuyerQuotaGrams = BuyerQuotaMinPerWindow;
 	}
+
+	ShelfDay = DayIndex;
+	UstudyGameInstance::GenerateShelf(DayIndex, static_cast<int32>(GetTypeHash(FGuid::NewGuid())), Shelf, BlackMarketDailyRate);
 
 	// 调用方已经把所有 PlayerState 的 bReady 清掉；这里再按真实玩家重算一次，
 	// 让服务器和客户端看到的 ReadyPlayerCount 都是 0。
@@ -140,32 +146,8 @@ void AstudyGameState::BeginNewDay()
 	OnRep_DayIndex();
 
 	UE_LOG(LogTemp, Log,
-		TEXT("[M2Daily] DayReset：第 %d 天 08:00 | 黑市日价=%.3f 乘数=1.000 严格度=%.3f 买家额度=%.1f | 货架模块尚未迁入（仍为空）"),
-		DayIndex, BlackMarketDailyRate, FenceStrictness, BuyerQuotaGrams);
-}
-
-int32 AstudyGameState::GetRouletteMinStakeForCash(int32 InCash)
-{
-	if (InCash <= 0)
-	{
-		return 0;
-	}
-	// 不足 500 时只能把剩余现金全部押上，不能只押一部分。
-	return (InCash < RouletteMinBet) ? InCash : RouletteMinBet;
-}
-
-int32 AstudyGameState::GetRouletteMaxStakeForCash(int32 InCash)
-{
-	if (InCash <= 0)
-	{
-		return 0;
-	}
-	if (InCash < RouletteMinBet)
-	{
-		return InCash;
-	}
-	const int32 HalfCash = FMath::FloorToInt(static_cast<float>(InCash) * RouletteMaxStakeFraction);
-	return FMath::Min(InCash, FMath::Max(RouletteMinBet, HalfCash));
+		TEXT("[M2Daily] DayReset：第 %d 天 08:00 | 黑市日价=%.3f 乘数=1.000 严格度=%.3f 买家额度=%.1f | 共享货架=%d 件"),
+		DayIndex, BlackMarketDailyRate, FenceStrictness, BuyerQuotaGrams, Shelf.Num());
 }
 
 int32 AstudyGameState::RefreshReadyPlayerCount()
@@ -228,6 +210,15 @@ void AstudyGameState::RecoverBlackMarket(float DeltaSeconds)
 		return;
 	}
 	BlackMarketMultiplier = StudyRules::MarketMultiplierAfterRecovery(BlackMarketMultiplier, DeltaSeconds);
+}
+
+void AstudyGameState::SetFinalStandings(TArray<FStudyFinalStanding> Rows)
+{
+	if (!HasAuthority() || !FinalStandings.IsEmpty() || Rows.IsEmpty()) { return; }
+	StudyAssetRanking::SortAndRank(Rows);
+	FinalStandings = MoveTemp(Rows);
+	ForceNetUpdate();
+	UE_LOG(LogTemp, Log, TEXT("[Settlement] Frozen final ledger: %d entries"), FinalStandings.Num());
 }
 
 void AstudyGameState::SetFinalCash(int32 InCash)
@@ -326,6 +317,7 @@ void AstudyGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
 	DOREPLIFETIME(AstudyGameState, ShelfDay);
 	DOREPLIFETIME(AstudyGameState, Shelf);
 
+	DOREPLIFETIME(AstudyGameState, FinalStandings);
 	DOREPLIFETIME(AstudyGameState, FinalCash);
 	DOREPLIFETIME(AstudyGameState, FinalUnsoldCash);
 	DOREPLIFETIME(AstudyGameState, FinalLoanDebt);

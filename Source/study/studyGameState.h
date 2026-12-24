@@ -34,7 +34,7 @@ class AstudyMultiplayerPlayerState;
  * M2 状态底座里已经归位的有：
  *   - 阶段 / 第几天 / 时钟 / 准备人数
  *   - 黑市日价、砸价乘数、黑商严格度、正规买家额度、货架
- *   - 旧单机结算面板还依赖的最终数字与提示文字（M2 尚未接入新终局）
+ *   - 单人/联机共用的权威终局资产快照、回营提示
  *
  * 每人的现金、金重、背包、贷款、次数、准备/存活不在这里，见
  * AstudyMultiplayerPlayerState。规则流程由 AstudyMultiplayerGameMode 在服务器上跑。
@@ -57,13 +57,6 @@ public:
 	static constexpr int32 MaxMineRightsPerDay = StudyRules::MaxMineRightsPerDay;
 	static constexpr float MineDurationSeconds = StudyRules::MineDurationSeconds;
 	static constexpr float MaxCarryWeightKg = StudyRules::MaxCarryWeightKg;
-
-	/** v4.0 每日强制注 / 轮盘初值 */
-	static constexpr int32 RouletteMinBet = 500;
-	static constexpr int32 RouletteMaxBetsPerDay = 3;
-	static constexpr float RouletteMaxStakeFraction = 0.5f;
-	static constexpr float RouletteRedBlackPayout = 2.f;
-	static constexpr float RouletteGreenPayout = StudyRules::RouletteGreenPayout;
 
 	/** 20:00 还在矿洞的晚归费；现金不够时扣到 0。 */
 	static constexpr int32 LateReturnFee = StudyRules::LateReturnFee;
@@ -153,13 +146,6 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Match")
 	int32 GetReadyPlayerCount() const { return ReadyPlayerCount; }
 
-	/**
-	 * 某一笔轮盘下注当前允许的金额区间（只读规则计算，不写状态）。
-	 * 现金 0：没有可下注金额；现金不足 500：只能全押剩余现金；否则 500 ~ max(500, 现金一半)。
-	 */
-	static int32 GetRouletteMinStakeForCash(int32 InCash);
-	static int32 GetRouletteMaxStakeForCash(int32 InCash);
-
 	/** 服务器调用：初始化/重开一局共享状态。客户端调用会被忽略。 */
 	void ResetForMatch();
 
@@ -210,6 +196,15 @@ public:
 
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Market")
 	TArray<FShelfSlot> Shelf;
+
+	// ---------------- 单人/多人共用的冻结终局账本 ----------------
+	// Published once by the authority before Finished. The UI never recalculates it
+	// from live PlayerStates, so disconnects/exits cannot change the final order.
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Match")
+	TArray<FStudyFinalStanding> FinalStandings;
+
+	const TArray<FStudyFinalStanding>& GetFinalStandings() const { return FinalStandings; }
+	void SetFinalStandings(TArray<FStudyFinalStanding> Rows);
 
 	// ---------------- 旧单机 HUD 仍读取的共享显示字段 ----------------
 	// M2 联机底座不修改这些字段；它们不是每名玩家的真值。

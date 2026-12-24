@@ -9,6 +9,8 @@
 #include "studyGameMode.h"
 #include "StudySounds.h"
 #include "StudyMerchantDialog.h"
+#include "StudyEconomy.h"
+#include "studyPlayerController.h"
 #include "StudyMineLevel.h"
 #include "BagHUD.h"
 #include "Components/StaticMeshComponent.h"
@@ -287,6 +289,13 @@ bool AMerchant::Interact(AstudyCharacter* Character)
 		return false;
 	}
 
+	OpenSharedDialogue(Character);
+	return true;
+}
+
+void AMerchant::OpenSharedDialogue(AstudyCharacter* Character)
+{
+	if (!Character) { return; }
 	PlayMerchantInteraction();
 	Character->SetDialogMerchant(this);
 	FailedMinePrice = 0;
@@ -298,27 +307,25 @@ bool AMerchant::Interact(AstudyCharacter* Character)
 	// （不清 CraftFlow 的话：上次用 ESC 关掉卖货页，这次点他会直接跳进卖货列表。）
 	ListScroll = 0;
 	CraftFlow = 0;
+	PendingCraftSell = INDEX_NONE;
+	CraftCandidates.Reset();
 	AppraiseCandidates.Reset();
 
 	// 黑社会页面的进度也归零
 	BankFlow = 0;
 	BankWarning.Reset();
 
+	ResetSharedDialogState();
 	BuildDialog(Character);
-	return true;
 }
 
 // ---------------- 对话内容 ----------------
 
 namespace
 {
-	/** 含金量 -> 听泉鉴宝的评语 */
-	FString AppraiseLine(float Purity)
+	StudyEconomy::FView MerchantEconomyView(const AstudyCharacter* Character)
 	{
-		if (Purity >= 0.85f) { return TEXT("这个东西很开门啊！"); }
-		if (Purity >= 0.60f) { return TEXT("这个东西不错。"); }
-		if (Purity >= 0.40f) { return TEXT("这个东西一般般。"); }
-		return TEXT("这个啥呀，就一破烂。");
+		return StudyEconomy::Read(Character ? Cast<APlayerController>(Character->GetController()) : nullptr);
 	}
 
 	/** 一页摆几件（UI 一共 6 个按钮，最后一个固定留给「算了/离开」） */
@@ -332,7 +339,7 @@ namespace
 		{
 			if (!Bag[i].bAppraised)
 			{
-				Out.Add(i);
+				Out.Add(Bag[i].ItemId);
 			}
 		}
 	}
@@ -357,6 +364,9 @@ void AMerchant::BuildDialog(AstudyCharacter* Character)
 	{
 		return;
 	}
+
+	const StudyEconomy::FView View = MerchantEconomyView(Character);
+	if (UsesSharedEconomyDialog() && !View.bValid) { return; }
 
 	// 回到主菜单：第二行输入框（掺黄铜）一定收起来；子页面会自己再打开
 	Character->SetDialogNumberEnabled2(0.f);
@@ -389,9 +399,9 @@ void AMerchant::BuildDialog(AstudyCharacter* Character)
 	{
 		Character->SetDialogNumberEnabled(0.f);
 
-		const int32 FEE = 500;
+		const int32 FEE = StudyEconomy::AppraisalFee;
 
-		if (GI->HandicraftBag.Num() == 0)
+		if (View.Bag().Num() == 0)
 		{
 			AppraiseCandidates.Reset();
 			Character->OpenOptionDialog(DisplayName, StudyMerchantDialog::EmptyAppraiser(), StudyMerchantDialog::Leave());
@@ -399,7 +409,7 @@ void AMerchant::BuildDialog(AstudyCharacter* Character)
 		}
 
 		// 全部没鉴定的（翻页从这里切片）
-		CollectUnappraised(GI->HandicraftBag, AppraiseCandidates);
+		CollectUnappraised(View.Bag(), AppraiseCandidates);
 
 		if (AppraiseCandidates.Num() == 0)
 		{
@@ -409,10 +419,10 @@ void AMerchant::BuildDialog(AstudyCharacter* Character)
 			return;
 		}
 
-		if (GI->Cash < FEE)
+		if (View.Cash < FEE)
 		{
 			Character->OpenOptionDialog(DisplayName,
-				FString::Printf(TEXT("看一件 %d 币。你口袋里只有 %d 币，先去挣够钱再来。"), FEE, GI->Cash),
+				FString::Printf(TEXT("看一件 %d 币。你口袋里只有 %d 币，先去挣够钱再来。"), FEE, View.Cash),
 				{ TEXT("离开") });
 			return;
 		}
@@ -433,7 +443,9 @@ void AMerchant::BuildDialog(AstudyCharacter* Character)
 		TArray<FString> Options;
 		for (int32 n = 0; n < Page.Num(); ++n)
 		{
-			const FHandicraftItem& It = GI->HandicraftBag[Page[n]];
+			const FHandicraftItem* Found = View.Bag().FindByPredicate([&Page, n](const FHandicraftItem& Item){ return Item.ItemId == Page[n]; });
+			if (!Found) { continue; }
+			const FHandicraftItem& It = *Found;
 			DlgBody += FString::Printf(TEXT("%d. %s   标称 %.0f g   黑商报 %.0f%%\n"),
 				n + 1, *UstudyGameInstance::GetCategoryName(It.Category), It.NominalGrams,
 				It.DeclaredPurity * 100.f);
@@ -470,7 +482,7 @@ void AMerchant::BuildDialog(AstudyCharacter* Character)
 	}
 
 	// ---- 20:00 之后，所有商人都收摊 ----
-	if (GI->IsDayOver())
+	if (UsesSharedEconomyDialog() ? View.IsDayOver() : GI->IsDayOver())
 	{
 		Character->SetDialogNumberEnabled(0.f);
 
@@ -497,7 +509,7 @@ void AMerchant::BuildDialog(AstudyCharacter* Character)
 		Character->SetDialogNumberEnabled(0.f);
 
 		// PRD §2.9：一季 6 场，第 2/4/6/8/10/12 天
-		if (GI->DayIndex % 2 != 0)
+		if (View.DayIndex % 2 != 0)
 		{
 			Character->OpenOptionDialog(DisplayName,
 				TEXT("「我今天不收货。明天再来吧。」\n\n（正规买家每两天来一趟）"),
@@ -505,7 +517,7 @@ void AMerchant::BuildDialog(AstudyCharacter* Character)
 			return;
 		}
 
-		if (GI->bBuyerRejectedToday)
+		if (View.bBuyerRejectedToday)
 		{
 			Character->OpenOptionDialog(DisplayName,
 				TEXT("「刚才那一包我抽了样，你还是带回去吧。」\n\n（今天这个窗口对你不开了，等下一个窗口）"),
@@ -514,11 +526,11 @@ void AMerchant::BuildDialog(AstudyCharacter* Character)
 		}
 
 		// 池子被卖满（可能是铁头他们先舀光了）—— 收摊，别让玩家点了没反应
-		if (GI->BuyerQuotaGrams < 0.5f)
+		if (View.BuyerQuotaGrams < 0.5f)
 		{
 			Character->OpenOptionDialog(DisplayName,
 				TEXT("「我的收购任务完成了，两天之后再来吧。」\n\n"
-					 "（这个窗口的额度已经卖满了 —— 铁头他们可能先动手了）"),
+					 "（这个窗口的额度已经卖满了 —— 其他人可能先动手了）"),
 				{ TEXT("知道了") });
 			return;
 		}
@@ -531,7 +543,7 @@ void AMerchant::BuildDialog(AstudyCharacter* Character)
 		Character->OpenOptionDialog(DisplayName,
 			FString::Printf(
 				TEXT("正规价：100%%（不压价）\n本季还能收：%.1f g（四个人共用一个池子，先到先得）\n你手上有：%.1f g\n现金：%d 币\n\n他每次都抽检，掺了黄铜被抽到这一趟就白跑。"),
-				GI->BuyerQuotaGrams, GI->GoldGrams, GI->Cash),
+				View.BuyerQuotaGrams, View.GoldGrams, View.Cash),
 			Options);
 		return;
 	}
@@ -573,10 +585,10 @@ void AMerchant::BuildDialog(AstudyCharacter* Character)
 			DisplayName,
 			FString::Printf(
 				TEXT("%s\n\n手上的金重：%.1f g\n他给你的价：%.0f 币/g\n好感度：%d\n%s\n现金：%d 币%s"),
-				*GI->GetFenceMoodLine(),
-				GI->GoldGrams, GI->GetFencePricePerGram(), GI->FenceFavor,
-				*GI->GetStrictnessHint(), GI->Cash,
-				GI->GoldGrams < 0.05f ? TEXT("\n（身上没金子，先去矿里挖一趟）") : TEXT("")),
+				*View.GetFenceMoodLine(),
+				View.GoldGrams, View.GetFencePricePerGram(), View.FenceFavor,
+				*View.GetStrictnessHint(), View.Cash,
+				View.GoldGrams < 0.05f ? TEXT("\n（身上没金子，先去矿里挖一趟）") : TEXT("")),
 			Options);
 		return;
 	}
@@ -615,6 +627,9 @@ void AMerchant::OnDialogOption(AstudyCharacter* Character, int32 Index)
 	{
 		return;
 	}
+
+	const StudyEconomy::FView View = MerchantEconomyView(Character);
+	if (UsesSharedEconomyDialog() && !View.bValid) { return; }
 
 	if (Kind == EMerchantKind::Blacksmith)
 	{
@@ -662,7 +677,7 @@ void AMerchant::OnDialogOption(AstudyCharacter* Character, int32 Index)
 	{
 		if (Index == 0)
 		{
-			SettleGoldSale(Character, GI->GoldGrams, 0.f, Kind == EMerchantKind::LegitBuyer);
+			SettleGoldSale(Character, View.GoldGrams, 0.f, Kind == EMerchantKind::LegitBuyer);
 			return;
 		}
 
@@ -688,41 +703,16 @@ void AMerchant::OnDialogOption(AstudyCharacter* Character, int32 Index)
 		return;
 	}
 
-	// ---- 床 ----
 	// ---- 听泉鉴宝 ----
 	if (Kind == EMerchantKind::Appraiser)
 	{
-		const int32 FEE = 500;
-
-		// 点的是当前这一页的第 Index 件 → 换成它在"没鉴定列表"里的绝对位置
 		const int32 Slot = ListScroll + Index;
-
-		if (Index < 0 || Index >= GCraftListMax || !AppraiseCandidates.IsValidIndex(Slot) || !GI->HandicraftBag.IsValidIndex(AppraiseCandidates[Slot]) || GI->HandicraftBag[AppraiseCandidates[Slot]].bAppraised)
+		if (Index < 0 || Index >= GCraftListMax || !AppraiseCandidates.IsValidIndex(Slot))
 		{
 			Character->CloseDialog();
 			return;
 		}
-
-		if (GI->Cash < FEE)
-		{
-			Character->CloseDialog();
-			return;
-		}
-
-		FHandicraftItem& It = GI->HandicraftBag[AppraiseCandidates[Slot]];
-		GI->Cash -= FEE;
-		It.bAppraised = true;
-
-		UGameplayStatics::PlaySound2D(this, StudySounds::Cash(), 0.8f);
-
-		const FString Verdict = FString::Printf(
-			TEXT("（他把东西翻来覆去看了半天，又掂了掂）\n\n「%s」\n\n真实含金量：%.0f%%"),
-			*AppraiseLine(It.RealPurity), It.RealPurity * 100.f);
-
-		UE_LOG(LogTemp, Log, TEXT("[Appraise] %s 真实含金量 %.1f%%（收了 %d 币）"),
-			*UstudyGameInstance::GetCategoryName(It.Category), It.RealPurity * 100.f, FEE);
-
-		Character->OpenOptionDialog(DisplayName, Verdict, { TEXT("知道了") });
+		SubmitSharedTrade(Character, EStudyTradeAction::AppraiseCraft, 0.f, 0.f, AppraiseCandidates[Slot]);
 		return;
 	}
 
@@ -780,7 +770,7 @@ void AMerchant::OnDialogOption(AstudyCharacter* Character, int32 Index)
 	}
 
 	// 20:00 之后所有对话只有"知道了"，点了不做任何事
-	if (GI->IsDayOver())
+	if (UsesSharedEconomyDialog() ? View.IsDayOver() : GI->IsDayOver())
 	{
 		return;
 	}
@@ -893,8 +883,8 @@ void AMerchant::OnDialogOption(AstudyCharacter* Character, int32 Index)
 
 void AMerchant::BuildCraftSellList(AstudyCharacter* Character, bool bToLegit)
 {
-	UstudyGameInstance* GI = GetRun(this);
-	if (!GI || !Character)
+	const StudyEconomy::FView View = MerchantEconomyView(Character);
+	if (!View.bValid || !Character)
 	{
 		return;
 	}
@@ -904,7 +894,7 @@ void AMerchant::BuildCraftSellList(AstudyCharacter* Character, bool bToLegit)
 
 	CraftCandidates.Reset();
 
-	if (GI->HandicraftBag.Num() == 0)
+	if (View.Bag().Num() == 0)
 	{
 		// 必须用 ShowResult：它会把 DialogMerchant 摘掉。
 		// 不摘的话点「知道了」会被当成又点了菜单第 0 项（卖黄金），
@@ -914,13 +904,13 @@ void AMerchant::BuildCraftSellList(AstudyCharacter* Character, bool bToLegit)
 		return;
 	}
 
-	const int32 Total = GI->HandicraftBag.Num();
+	const int32 Total = View.Bag().Num();
 	ListScroll = FMath::Clamp(ListScroll, 0, FMath::Max(0, Total - GCraftListMax));
 
 	// 这一页摆哪几件（按背包顺序）
 	for (int32 i = ListScroll; i < Total && CraftCandidates.Num() < GCraftListMax; ++i)
 	{
-		CraftCandidates.Add(i);
+		CraftCandidates.Add(View.Bag()[i].ItemId);
 	}
 
 	FString CraftBody = MakeRangeLine(ListScroll, CraftCandidates.Num(), Total);
@@ -932,11 +922,13 @@ void AMerchant::BuildCraftSellList(AstudyCharacter* Character, bool bToLegit)
 	TArray<FString> Options;
 	for (int32 n = 0; n < CraftCandidates.Num(); ++n)
 	{
-		const FHandicraftItem& It = GI->HandicraftBag[CraftCandidates[n]];
+		const FHandicraftItem* Found = View.Bag().FindByPredicate([this, n](const FHandicraftItem& Item){ return Item.ItemId == CraftCandidates[n]; });
+		if (!Found) { continue; }
+		const FHandicraftItem& It = *Found;
 		CraftBody += FString::Printf(TEXT("%d. %s   标称 %.0f g   %s\n"),
 			n + 1, *UstudyGameInstance::GetCategoryName(It.Category), It.NominalGrams,
 			It.bAppraised
-				? *FString::Printf(TEXT("真实 %.0f%%"), It.RealPurity * 100.f)
+				? *FString::Printf(TEXT("真实 %.0f%%"), It.GetKnownPurity() * 100.f)
 				: *FString::Printf(TEXT("黑商报 %.0f%%"), It.DeclaredPurity * 100.f));
 
 		Options.Add(FString::Printf(TEXT("卖：%s（%.0f g）"),
@@ -949,8 +941,8 @@ void AMerchant::BuildCraftSellList(AstudyCharacter* Character, bool bToLegit)
 
 void AMerchant::HandleCraftSellOption(AstudyCharacter* Character, int32 Index)
 {
-	UstudyGameInstance* GI = GetRun(this);
-	if (!GI || !Character)
+	const StudyEconomy::FView View = MerchantEconomyView(Character);
+	if (!View.bValid || !Character)
 	{
 		return;
 	}
@@ -962,8 +954,9 @@ void AMerchant::HandleCraftSellOption(AstudyCharacter* Character, int32 Index)
 		return;
 	}
 
-	const int32 BagIndex = CraftCandidates[Index];
-	if (!GI->HandicraftBag.IsValidIndex(BagIndex))
+	const int32 ItemId = CraftCandidates[Index];
+	const FHandicraftItem* SelectedItem = View.Bag().FindByPredicate([ItemId](const FHandicraftItem& Item){ return Item.ItemId == ItemId; });
+	if (!SelectedItem)
 	{
 		CraftFlow = 0;
 		BuildDialog(Character);
@@ -972,22 +965,22 @@ void AMerchant::HandleCraftSellOption(AstudyCharacter* Character, int32 Index)
 
 	if (CraftFlow == 2)
 	{
-		SellHandicraftToLegit(Character, BagIndex);
+		SellHandicraftToLegit(Character, ItemId);
 		return;
 	}
 
 	// 黑市：先让玩家自己报含金量
-	PendingCraftSell = BagIndex;
+	PendingCraftSell = ItemId;
 	CraftFlow = 0;
 	Character->SetDialogNumberStyle(TEXT("卖"), TEXT("含量"), TEXT("%"));
 
-	const FHandicraftItem& It = GI->HandicraftBag[BagIndex];
+	const FHandicraftItem& It = *SelectedItem;
 	Character->OpenNumberDialog(
 		DisplayName,
 		FString::Printf(TEXT("%s，标称 %.0f g。\n\n你打算报多少含金量？（0-100）\n%s"),
 			*UstudyGameInstance::GetCategoryName(It.Category), It.NominalGrams,
 			It.bAppraised
-				? *FString::Printf(TEXT("（你鉴定过：真实 %.0f%%）"), It.RealPurity * 100.f)
+				? *FString::Printf(TEXT("（你鉴定过：真实 %.0f%%）"), It.GetKnownPurity() * 100.f)
 				: *FString::Printf(TEXT("（你只有黑商那句：%.0f%%）"), It.DeclaredPurity * 100.f)),
 		TEXT("报个含金量（0-100）"),
 		100.f);
@@ -999,8 +992,8 @@ void AMerchant::HandleCraftSellOption(AstudyCharacter* Character, int32 Index)
 
 void AMerchant::OnDialogScroll(AstudyCharacter* Character, int32 Delta)
 {
-	UstudyGameInstance* GI = GetRun(this);
-	if (!GI || !Character || Delta == 0)
+	const StudyEconomy::FView View = MerchantEconomyView(Character);
+	if (!View.bValid || !Character || Delta == 0)
 	{
 		return;
 	}
@@ -1009,7 +1002,7 @@ void AMerchant::OnDialogScroll(AstudyCharacter* Character, int32 Delta)
 	int32 Total = 0;
 	if (CraftFlow != 0)
 	{
-		Total = GI->HandicraftBag.Num();
+		Total = View.Bag().Num();
 	}
 	else if (Kind == EMerchantKind::Appraiser)
 	{
@@ -1036,119 +1029,22 @@ void AMerchant::OnDialogScroll(AstudyCharacter* Character, int32 Delta)
 	BuildDialog(Character);
 }
 
-void AMerchant::SellHandicraftToFence(AstudyCharacter* Character, int32 BagIndex, float Reported01)
+void AMerchant::SellHandicraftToFence(AstudyCharacter* Character, int32 ItemId, float Reported01)
 {
-	UstudyGameInstance* GI = GetRun(this);
-	if (!GI || !Character || !GI->HandicraftBag.IsValidIndex(BagIndex))
-	{
-		return;
-	}
-
-	const FHandicraftItem It = GI->HandicraftBag[BagIndex];
-	const float Reported = FMath::Clamp(Reported01, 0.f, 1.f);
-	const float Real = It.RealPurity;
-
-	// 报价 − 实际：>0 是往高报（想坑他），<0 是你自己报低了
-	const float Gap = Reported - Real;
-
-	// 结算价 = 标称 × 含金量 × 1000 × 当天黑市价 × 0.95（他抽走 5%）
-	auto Payout = [&](float Purity)
-	{
-		return FMath::RoundToInt(It.NominalGrams * Purity * 1000.f * GI->BlackMarketDailyRate * 0.95f);
-	};
-
-	// ---- 第一步：他验不验？----
-	// 这是**一个独立的概率**，跟你报多少没关系：好感越高，他越懒得验。
-	// 验了之后才拿"你报的"和"真的"比 —— 报低了他捡漏，报高了他识破。
-	const float InspectChance = FMath::Clamp(
-		0.72f - 0.0052f * static_cast<float>(GI->FenceFavor), 0.10f, 0.80f);
-	const bool bInspected = FMath::FRand() < InspectChance;
-
-	int32 Earned = 0;
-	FString Verdict;
-
-	if (!bInspected)
-	{
-		// 没验：按你报的价成交（报高了就是白赚，报低了就是白亏）
-		Earned = Payout(Reported);
-		Verdict = FString::Printf(
-			TEXT("「行，收下了。」\n\n他没多看，直接过了秤。\n按 %.0f%% 算，给你 %d 币。"),
-			Reported * 100.f, Earned);
-	}
-	else if (Gap < -0.02f)
-	{
-		// 验了，而且成色比你说的还好 → 他觉得捡漏了
-		Earned = Payout(Reported);
-		GI->FenceFavor = FMath::Clamp(GI->FenceFavor + 1, 0, 100);
-		Verdict = FString::Printf(
-			TEXT("「哟——」他把东西凑到灯下又看了看，「这成色比你报的还好啊。」\n\n"
-				"「你自己都没看出来吧？行，就按你说的价，我收了。」\n\n"
-				"按 %.0f%% 算，给你 %d 币。\n（好感度 +1，他捡漏了）"),
-			Reported * 100.f, Earned);
-	}
-	else if (Gap > 0.005f)
-	{
-		// 验了，而且你报高了 → 当场识破
-		Earned = Payout(Real);
-		GI->FenceFavor = FMath::Clamp(GI->FenceFavor - 5, 0, 100);
-		Verdict = FString::Printf(
-			TEXT("「你小子拿这玩意儿糊弄我？」\n\n他当场砸开看了一眼。\n真实含金量 %.0f%%，按这个给你 %d 币。\n（好感度 -5）"),
-			Real * 100.f, Earned);
-	}
-	else
-	{
-		// 验了，报价也没差 → 挑不出毛病
-		Earned = Payout(Reported);
-		Verdict = FString::Printf(
-			TEXT("「……嗯，成色跟你说的一样。」\n\n他过了秤，按 %.0f%% 算，给你 %d 币。"),
-			Reported * 100.f, Earned);
-	}
-
-	GI->Cash += Earned;
-	GI->HandicraftBag.RemoveAt(BagIndex);
-
-	UGameplayStatics::PlaySound2D(this, StudySounds::Cash(), 0.9f);
-
-	UE_LOG(LogTemp, Log, TEXT("[CraftSell] 黑商 真实 %.0f%% 报 %.0f%%（差 %+.0f 点）验=%d → %s，%d 币（好感 %d）"),
-		Real * 100.f, Reported * 100.f, Gap * 100.f, bInspected ? 1 : 0,
-		!bInspected ? TEXT("没验") : (Gap < -0.02f ? TEXT("捡漏") : (Gap > 0.005f ? TEXT("识破") : TEXT("对得上"))),
-		Earned, GI->FenceFavor);
-
 	CraftFlow = 0;
-	Character->SetDialogNumberEnabled(0.f);
-	ShowResult(Character, Verdict);
+	SubmitSharedTrade(Character, EStudyTradeAction::SellCraftToFence, Reported01, 0.f, ItemId);
 }
 
-void AMerchant::SellHandicraftToLegit(AstudyCharacter* Character, int32 BagIndex)
+void AMerchant::SellHandicraftToLegit(AstudyCharacter* Character, int32 ItemId)
 {
-	UstudyGameInstance* GI = GetRun(this);
-	if (!GI || !Character || !GI->HandicraftBag.IsValidIndex(BagIndex))
-	{
-		return;
-	}
-
-	const FHandicraftItem It = GI->HandicraftBag[BagIndex];
-	const int32 Earned = FMath::RoundToInt(It.NominalGrams * It.RealPurity * 1000.f);
-
-	GI->Cash += Earned;
-	GI->HandicraftBag.RemoveAt(BagIndex);
-
-	UGameplayStatics::PlaySound2D(this, StudySounds::Cash(), 0.9f);
-
-	UE_LOG(LogTemp, Log, TEXT("[CraftSell] 正规买家 真实 %.0f%% → %d 币"),
-		It.RealPurity * 100.f, Earned);
-
 	CraftFlow = 0;
-	Character->SetDialogNumberEnabled(0.f);		// 结算完就别再摆着数字输入行了
-	ShowResult(Character,
-		FString::Printf(TEXT("（他当着你的面过了秤、化了点边角料）\n\n成色 %.0f%%。\n按全价给你 %d 币。"),
-			It.RealPurity * 100.f, Earned));
+	SubmitSharedTrade(Character, EStudyTradeAction::SellCraftToBuyer, 0.f, 0.f, ItemId);
 }
 
 void AMerchant::OnDialogNumber2(AstudyCharacter* Character, float Value)
 {
-	UstudyGameInstance* GI = GetRun(this);
-	if (!GI || !Character)
+	const StudyEconomy::FView View = MerchantEconomyView(Character);
+	if (!View.bValid || !Character)
 	{
 		return;
 	}
@@ -1156,12 +1052,12 @@ void AMerchant::OnDialogNumber2(AstudyCharacter* Character, float Value)
 	// 掺着卖页：第二行 = 掺多少克黄铜（买不起就压到买得起的量并提示）
 	if (SellFlow == 3)
 	{
-		const float MaxBrass = GI->Cash / static_cast<float>(UstudyGameInstance::BrassPricePerGram);
+		const float MaxBrass = FMath::Min(View.Cash / static_cast<float>(StudyEconomy::BrassCostPerGram), View.GoldGrams * 2.f);
 		float BrassValue = FMath::Max(Value, 0.f);
 
 		if (BrassValue > MaxBrass + 0.01f)
 		{
-			SellWarning = FString::Printf(TEXT("你的钱不够买这么多黄铜（最多 %.1f g）"), MaxBrass);
+			SellWarning = FString::Printf(TEXT("这次最多可掺 %.1f g 黄铜（受现金和金重限制）"), MaxBrass);
 			Character->SetDialogNumberPrefill(MaxBrass, true);
 			BrassValue = MaxBrass;
 		}
@@ -1174,8 +1070,8 @@ void AMerchant::OnDialogNumber2(AstudyCharacter* Character, float Value)
 
 void AMerchant::OnDialogNumber(AstudyCharacter* Character, float Value)
 {
-	UstudyGameInstance* GI = GetRun(this);
-	if (!GI)
+	const StudyEconomy::FView View = MerchantEconomyView(Character);
+	if (!View.bValid)
 	{
 		return;
 	}
@@ -1190,16 +1086,16 @@ void AMerchant::OnDialogNumber(AstudyCharacter* Character, float Value)
 	// 老实卖页：填多少克就卖多少克，不掺
 	if (SellFlow == 2)
 	{
-		if (Value > GI->GoldGrams + 0.01f)
+		if (Value > View.GoldGrams + 0.01f)
 		{
 			// 填超了：不给卖，提示一句，并把输入框改成最大值
-			SellWarning = FString::Printf(TEXT("你哪有这么多黄金（手上只有 %.1f g）"), GI->GoldGrams);
-			Character->SetDialogNumberPrefill(GI->GoldGrams, false);
+			SellWarning = FString::Printf(TEXT("你哪有这么多黄金（手上只有 %.1f g）"), View.GoldGrams);
+			Character->SetDialogNumberPrefill(View.GoldGrams, false);
 			BuildHonestSellPage(Character);
 			return;
 		}
 
-		SettleGoldSale(Character, FMath::Clamp(Value, 0.f, GI->GoldGrams), 0.f,
+		SettleGoldSale(Character, FMath::Clamp(Value, 0.f, View.GoldGrams), 0.f,
 			Kind == EMerchantKind::LegitBuyer);
 		return;
 	}
@@ -1207,15 +1103,15 @@ void AMerchant::OnDialogNumber(AstudyCharacter* Character, float Value)
 	// 掺着卖页：第一行 = 卖多少克黄金
 	if (SellFlow == 3)
 	{
-		if (Value > GI->GoldGrams + 0.01f)
+		if (Value > View.GoldGrams + 0.01f)
 		{
-			SellWarning = FString::Printf(TEXT("你哪有这么多黄金（手上只有 %.1f g）"), GI->GoldGrams);
-			Character->SetDialogNumberPrefill(GI->GoldGrams, false);
+			SellWarning = FString::Printf(TEXT("你哪有这么多黄金（手上只有 %.1f g）"), View.GoldGrams);
+			Character->SetDialogNumberPrefill(View.GoldGrams, false);
 			BuildAdulteratedSellPage(Character);
 			return;
 		}
 
-		PendingSellGrams = FMath::Clamp(Value, 0.f, GI->GoldGrams);
+		PendingSellGrams = FMath::Clamp(Value, 0.f, View.GoldGrams);
 		bSellGramsFilled = true;
 		BuildAdulteratedSellPage(Character);
 		return;
@@ -1235,111 +1131,26 @@ void AMerchant::OnDialogNumber(AstudyCharacter* Character, float Value)
 		return;
 	}
 
-	if (Kind == EMerchantKind::SellGold)
+	// All gold sales use the same validated settlement, including older numeric UI entries.
+	if (Kind == EMerchantKind::SellGold || Kind == EMerchantKind::LegitBuyer)
 	{
-		// 输入比存量还大 → 直接按存量算（不用报错，玩家想卖完就该卖完）
-		SellGold(FMath::Clamp(Value, 0.f, GI->GoldGrams));
+		SettleGoldSale(Character, Value, 0.f, Kind == EMerchantKind::LegitBuyer);
 	}
-	else if (Kind == EMerchantKind::LegitBuyer)
-	{
-		SellGoldLegit(FMath::Clamp(Value, 0.f, FMath::Min(GI->GoldGrams, GI->BuyerQuotaGrams)));
-	}
-	else
-	{
-		return;
-	}
-
-	// 重刷对话框（金重 / 现金 / 可卖数量都变了）
-	if (Character && Character->IsDialogOpen())
-	{
-		BuildDialog(Character);
-	}
-}
-
-// ---------------- 实际逻辑 ----------------
-
-void AMerchant::SellGold(float Grams)
-{
-	UstudyGameInstance* GI = GetRun(this);
-	if (!GI || Grams <= 0.f)
-	{
-		return;
-	}
-
-	const float Sold = FMath::Min(Grams, GI->GoldGrams);
-	if (Sold <= 0.f)
-	{
-		return;
-	}
-
-	const float EffectiveRate = GI->BlackMarketDailyRate * GI->BlackMarketMultiplier;
-	const int32 Earned = FMath::RoundToInt(
-		Sold * EffectiveRate * static_cast<float>(AstudyGameState::BasePricePerGram));
-
-	GI->GoldGrams -= Sold;
-	GI->Cash += Earned;
-
-	// 好感度：每卖给他 5 g 黄金 +1（上限 100）；被识破一次 -15 见 DESIGN-shelf §7
-	GI->FenceFavor = FMath::Clamp(GI->FenceFavor + FMath::FloorToInt(Sold / 5.f), 0, 100);
-
-	// 抛售砸价：卖得越多，黑市价掉得越多（对手也会砸，所以这是真竞争）
-	GI->ApplyBlackMarketDump(Sold);
-
-	// 2D：柜台就在面前，不需要衰减定位
-	UGameplayStatics::PlaySound2D(this, StudySounds::Cash(), 0.9f);
-
-	UE_LOG(LogTemp, Log, TEXT("[Merchant] %s 收走 %.1f g（黑市价 %.0f%%）→ +%d 币；剩 %.1f g，现金 %d，市场 x%.2f"),
-		*DisplayName, Sold, EffectiveRate * 100.f, Earned, GI->GoldGrams, GI->Cash, GI->BlackMarketMultiplier);
-}
-
-void AMerchant::SellGoldLegit(float Grams)
-{
-	UstudyGameInstance* GI = GetRun(this);
-	if (!GI || Grams <= 0.f)
-	{
-		return;
-	}
-
-	// 三个上限取最小：想卖的、手上的、今天剩下的配额
-	const float Sold = FMath::Min(Grams, FMath::Min(GI->GoldGrams, GI->BuyerQuotaGrams));
-	if (Sold <= 0.f)
-	{
-		UE_LOG(LogTemp, Log, TEXT("[Merchant] %s：这一季收不了更多了（池子剩 %.1f g）"), *DisplayName, GI->BuyerQuotaGrams);
-		return;
-	}
-
-	const int32 Earned = FMath::RoundToInt(Sold * static_cast<float>(AstudyGameState::BasePricePerGram));
-
-	GI->GoldGrams -= Sold;
-	GI->BuyerQuotaGrams -= Sold;
-	GI->Cash += Earned;
-
-	// v3.24：走正规渠道也会砸黑市价。
-	// 以前只有黑市那条线在砸，于是"卖正规"成了一条免砸价通道 ——
-	// 打捞出来的金子总得流进同一个市场，两个渠道一起砸，金价才是"市场"。
-	GI->ApplyBlackMarketDump(Sold);
-
-	// 2D：柜台就在面前，不需要衰减定位
-	UGameplayStatics::PlaySound2D(this, StudySounds::Cash(), 0.9f);
-
-	UE_LOG(LogTemp, Log, TEXT("[Merchant] %s 全额收走 %.1f g → +%d 币；配额剩 %.1f g，现金 %d"),
-		*DisplayName, Sold, Earned, GI->BuyerQuotaGrams, GI->Cash);
 }
 
 // ==================== 卖黄金：掺假 ====================
 
 void AMerchant::OpenGoldSellPage(AstudyCharacter* Character)
 {
-	UstudyGameInstance* GI = GetRun(this);
-	if (!GI || !Character)
+	const StudyEconomy::FView View = MerchantEconomyView(Character);
+	if (!View.bValid || !Character)
 	{
 		return;
 	}
 
 	// 没金子就明说一句，不要静悄悄地把菜单重画一遍（那样看起来像"点了没反应"）
-	if (GI->GoldGrams < 0.05f)
+	if (View.GoldGrams < 0.05f)
 	{
-		GI->GoldGrams = 0.f;		// 顺手清掉采矿留下的浮点残渣（0.03 g 这种）
 		SellFlow = 0;
 		SellWarning.Reset();
 		ShowResult(Character, TEXT("你身上没金子。\n\n先去矿里挖一趟再回来。"));
@@ -1363,20 +1174,20 @@ void AMerchant::OpenGoldSellPage(AstudyCharacter* Character)
 	Options.Add(TEXT("掺点黄铜卖"));
 	Options.Add(TEXT("上一步"));
 
-	FString Body = FString::Printf(TEXT("手上的金重：%.1f g\n"), GI->GoldGrams);
+	FString Body = FString::Printf(TEXT("手上的金重：%.1f g\n"), View.GoldGrams);
 
 	if (bToLegit)
 	{
 		Body += FString::Printf(
 			TEXT("他按正规价 100%% 收，本季还剩 %.1f g 的额度。\n"
 				 "他每次都抽检 —— 掺了黄铜被抽到，这一包退回来，今天这个窗口就没了。"),
-			GI->BuyerQuotaGrams);
+			View.BuyerQuotaGrams);
 	}
 	else
 	{
 		Body += FString::Printf(
 			TEXT("%s\n\n他给你的价：%.0f 币/g\n好感度 %d\n%s"),
-			*GI->GetFenceMoodLine(), GI->GetFencePricePerGram(), GI->FenceFavor, *GI->GetStrictnessHint());
+			*View.GetFenceMoodLine(), View.GetFencePricePerGram(), View.FenceFavor, *View.GetStrictnessHint());
 	}
 
 	Body += FString::Printf(TEXT("\n\n黄铜 %d 币/g，按掺进去的克数现钱扣。"),
@@ -1388,15 +1199,15 @@ void AMerchant::OpenGoldSellPage(AstudyCharacter* Character)
 
 void AMerchant::BuildHonestSellPage(AstudyCharacter* Character)
 {
-	UstudyGameInstance* GI = GetRun(this);
-	if (!GI || !Character)
+	const StudyEconomy::FView View = MerchantEconomyView(Character);
+	if (!View.bValid || !Character)
 	{
 		return;
 	}
 
 	const bool bToLegit = (Kind == EMerchantKind::LegitBuyer);
 	const float Unit = bToLegit ? static_cast<float>(AstudyGameState::BasePricePerGram)
-								: GI->GetFencePricePerGram();
+								: View.GetFencePricePerGram();
 
 	SellFlow = 2;
 	PendingBrass = 0.f;
@@ -1404,11 +1215,11 @@ void AMerchant::BuildHonestSellPage(AstudyCharacter* Character)
 	bBrassFilled = false;
 
 	Character->SetDialogNumberStyle(TEXT("卖"), TEXT("克数"), TEXT("g"));
-	Character->SetDialogNumberEnabled(GI->GoldGrams);	// 第一行：卖多少 g
+	Character->SetDialogNumberEnabled(View.GoldGrams);	// 第一行：卖多少 g
 	Character->SetDialogNumberEnabled2(0.f);
 
 	// 默认就填最大值：一次卖光是最常见的操作，玩家按一下确认就行
-	Character->SetDialogNumberPrefill(GI->GoldGrams, false);
+	Character->SetDialogNumberPrefill(View.GoldGrams, false);
 
 	TArray<FString> Options;
 	Options.Add(TEXT("卖出全部"));
@@ -1424,7 +1235,7 @@ void AMerchant::BuildHonestSellPage(AstudyCharacter* Character)
 	Body += FString::Printf(
 		TEXT("手上的金重：%.1f g\n单价：%.0f 币/g\n\n"
 			 "上面那行填要卖多少克（已替你填成全部，改小就卖一部分）。\n不掺黄铜，一手交一手验。"),
-		GI->GoldGrams, Unit);
+		View.GoldGrams, Unit);
 
 	Character->OpenOptionDialog(DisplayName, Body, Options);
 	Character->SetDialogMerchant(this);
@@ -1432,25 +1243,25 @@ void AMerchant::BuildHonestSellPage(AstudyCharacter* Character)
 
 void AMerchant::BuildAdulteratedSellPage(AstudyCharacter* Character)
 {
-	UstudyGameInstance* GI = GetRun(this);
-	if (!GI || !Character)
+	const StudyEconomy::FView View = MerchantEconomyView(Character);
+	if (!View.bValid || !Character)
 	{
 		return;
 	}
 
 	const bool bToLegit = (Kind == EMerchantKind::LegitBuyer);
 	const float Unit = bToLegit ? static_cast<float>(AstudyGameState::BasePricePerGram)
-								: GI->GetFencePricePerGram();
+								: View.GetFencePricePerGram();
 
 	SellFlow = 3;
 
 	// 第一行填"卖多少 g"，第二行填"掺多少 g"
 	Character->SetDialogNumberStyle(TEXT("卖"), TEXT("克数"), TEXT("g"));
-	Character->SetDialogNumberEnabled(GI->GoldGrams);
-	Character->SetDialogNumberEnabled2(FMath::Max(GI->GoldGrams, 1.f));
+	Character->SetDialogNumberEnabled(View.GoldGrams);
+	Character->SetDialogNumberEnabled2(FMath::Max(1.f, FMath::Min(View.GoldGrams * 2.f, View.Cash / static_cast<float>(StudyEconomy::BrassCostPerGram))));
 
 	// 第一行默认填满（卖光最常见）；填过什么就回显什么
-	Character->SetDialogNumberPrefill(bSellGramsFilled ? PendingSellGrams : GI->GoldGrams, false);
+	Character->SetDialogNumberPrefill(bSellGramsFilled ? PendingSellGrams : View.GoldGrams, false);
 	if (bBrassFilled)
 	{
 		Character->SetDialogNumberPrefill(PendingBrass, true);
@@ -1478,7 +1289,7 @@ void AMerchant::BuildAdulteratedSellPage(AstudyCharacter* Character)
 			 "① 第一行填要卖多少克：%s\n"
 			 "② 第二行填掺多少克黄铜：%s\n\n"
 			 "黄铜 %d 币/g，按掺入克数现钱扣。"),
-		GI->GoldGrams, Unit,
+		View.GoldGrams, Unit,
 		bSellGramsFilled ? *FString::Printf(TEXT("%.1f g"), SellG) : TEXT("还没填"),
 		bBrassFilled ? *FString::Printf(TEXT("%.1f g"), BrassG) : TEXT("还没填"),
 		UstudyGameInstance::BrassPricePerGram);
@@ -1490,7 +1301,7 @@ void AMerchant::BuildAdulteratedSellPage(AstudyCharacter* Character)
 
 		if (BrassG > 0.01f)
 		{
-			Body += FString::Printf(TEXT("\n风险：%s"), *GI->GetAdulterationHintEx(SellG, BrassG));
+			Body += FString::Printf(TEXT("\n风险：%s"), *View.GetAdulterationHintEx(SellG, BrassG));
 		}
 	}
 	else
@@ -1519,150 +1330,37 @@ void AMerchant::ShowResult(AstudyCharacter* Character, const FString& Body)
 
 void AMerchant::SettleGoldSale(AstudyCharacter* Character, float SellGrams, float BrassGrams, bool bToLegit)
 {
-	UstudyGameInstance* GI = GetRun(this);
-	if (!GI || !Character || GI->GoldGrams <= 0.f)
-	{
-		SellFlow = 0;
-		if (Character)
-		{
-			BuildDialog(Character);
-		}
-		return;
-	}
-
 	SellFlow = 0;
 	SellWarning.Reset();
-
-	const float Total = GI->GoldGrams;
-	const float G = FMath::Clamp(SellGrams, 0.f, Total);		// 这一笔卖掉多少真金
-	const float Brass = FMath::Clamp(BrassGrams, 0.f, Total * 2.f);
-	if (G <= 0.f)
-	{
-		ShowResult(Character, TEXT("克数得填大于 0 的数。"));
-		return;
-	}
-
-	const float R = (G + Brass > 0.f) ? (Brass / (G + Brass)) : 0.f;
-	const int32 BrassCost = FMath::RoundToInt(Brass * UstudyGameInstance::BrassPricePerGram);
-
-	// ⚠ 概率要先算（它读金重），再动库存
-	const float BlackCatch = GI->GetAdulterationCatchChanceEx(G, Brass);
-	const float SpotChance = FMath::Clamp(0.10f + 1.0f * R, 0.f, 0.95f);
-
-	// 只扣掉这一笔；剩下的金子还在手上
-	GI->GoldGrams = FMath::Max(Total - G, 0.f);
-	GI->Cash = FMath::Max(GI->Cash - BrassCost, 0);
-
-	FString Body;
-
-	if (bToLegit)
-	{
-		const bool bSpot = (Brass > 0.01f) && !GI->bBuyerFirstPass && (FMath::FRand() < SpotChance);
-
-		if (bSpot)
-		{
-			// 整包退回：这一笔的金重还回去，黄铜钱白花，今天这个窗口不再收
-			GI->GoldGrams = FMath::Min(Total, GI->GoldGrams + G);
-			GI->bBuyerRejectedToday = true;
-
-			Body = FString::Printf(
-				TEXT("（他剪了一小块丢进坩埚，看了一会儿，没说话）\n\n"
-					 "「这一包我不收。」他把袋子推回来。\n\n"
-					 "金重退回 %.1f g，黄铜那 %d 币白花了。今天这个窗口对你不开了。"),
-				G, BrassCost);
-
-			GI->PushFeed(TEXT("你在正规买家那儿被抽检出来，整包退回"));
-			UE_LOG(LogTemp, Log, TEXT("[Gold] 正规买家抽检命中（掺 %.0f%%，概率 %.0f%%）→ 退回"),
-				R * 100.f, SpotChance * 100.f);
-		}
-		else
-		{
-			const float Declared = G + Brass;
-			const float Accepted = FMath::Min(Declared, GI->BuyerQuotaGrams);
-			const float Ratio = (Declared > 0.f) ? (Accepted / Declared) : 1.f;
-
-			GI->Cash += FMath::RoundToInt(Accepted * static_cast<float>(AstudyGameState::BasePricePerGram));
-			GI->BuyerQuotaGrams = FMath::Max(GI->BuyerQuotaGrams - Accepted, 0.f);
-			GI->ApplyBlackMarketDump(Accepted);		// v3.24：正规渠道也砸价（见 SellGoldLegit）
-
-			// 配额不够时，剩下的真金还给你（按比例，简化）
-			if (Accepted < Declared - 0.01f)
-			{
-				GI->GoldGrams += G * (1.f - Ratio);
-			}
-
-			GI->bBuyerFirstPass = false;
-
-			Body = FString::Printf(
-				TEXT("（他过了秤，按你申报的 %.1f g 记账）\n\n收了 %.1f g，给你 %d 币。"),
-				Declared, Accepted,
-				FMath::RoundToInt(Accepted * static_cast<float>(AstudyGameState::BasePricePerGram)));
-
-			GI->PushFeed(FString::Printf(TEXT("你把 %.1f g 卖给正规买家，+%d 币"), Accepted,
-				FMath::RoundToInt(Accepted * static_cast<float>(AstudyGameState::BasePricePerGram))));
-			UE_LOG(LogTemp, Log, TEXT("[Gold] 卖正规 申报 %.1f g（真实 %.1f）→ %d 币"),
-				Declared, G, FMath::RoundToInt(Accepted * static_cast<float>(AstudyGameState::BasePricePerGram)));
-		}
-	}
-	else
-	{
-		const bool bCaught = (Brass > 0.01f) && (FMath::FRand() < BlackCatch);
-		const float Unit = GI->GetFencePricePerGram();
-
-		if (bCaught)
-		{
-			const int32 Gross = FMath::RoundToInt(G * Unit);
-			const int32 Fine = FMath::RoundToInt(Gross * 0.15f);
-			const int32 Earned = FMath::Max(Gross - Fine, 0);
-			GI->Cash += Earned;
-
-			// 好感降幅按掺的比例走（v3.23：−2 / −5 / −8）
-			int32 FavorDrop = 2;
-			if (R > 0.30f) { FavorDrop = 8; }
-			else if (R > 0.15f) { FavorDrop = 5; }
-			GI->FenceFavor = FMath::Clamp(GI->FenceFavor - FavorDrop, 0, 100);
-
-			Body = FString::Printf(
-				TEXT("他把袋子往秤上一扔，手一掂就放下了。\n\n"
-					 "「你这手感不对。」\n\n"
-					 "他倒出来过了秤，只算 %.1f g 真金，还扣了 15%% 的罚款。\n"
-					 "到手 %d 币（黄铜那 %d 币也白花了）。\n好感 −%d，现在他是%s。"),
-				G, Earned, BrassCost, FavorDrop, *GI->GetFavorLabel());
-
-			GI->PushFeed(FString::Printf(TEXT("你在黑市掺了黄铜被当场识破（好感 −%d）"), FavorDrop));
-			UE_LOG(LogTemp, Log, TEXT("[Gold] 黑市识破（掺 %.0f%%，概率 %.0f%%）→ 真金 %.1f g，%d 币，好感 %d"),
-				R * 100.f, BlackCatch * 100.f, G, Earned, GI->FenceFavor);
-		}
-		else
-		{
-			const float Declared = G + Brass;
-			const int32 Earned = FMath::RoundToInt(Declared * Unit);
-			GI->Cash += Earned;
-
-			// 没被抓住就加好感：每卖 5 g +1，按【申报重量】算（掺了黄铜也算重量）
-			GI->FenceFavor = FMath::Clamp(
-				GI->FenceFavor + FMath::FloorToInt(Declared / 5.f), 0, 100);
-
-			// 抛出去的量大，价就掉
-			GI->ApplyBlackMarketDump(Declared);
-
-			Body = FString::Printf(
-				TEXT("他没多问，过了秤就付钱。\n\n申报 %.1f g，按 %.0f 币/g 给你 %d 币。"),
-				Declared, Unit, Earned);
-
-			GI->PushFeed(FString::Printf(TEXT("你把 %.1f g 卖给黑市，+%d 币"), Declared, Earned));
-			UE_LOG(LogTemp, Log, TEXT("[Gold] 卖黑市 申报 %.1f g（真实 %.1f）→ %d 币，好感 %d"),
-				Declared, G, Earned, GI->FenceFavor);
-		}
-	}
-
-	UGameplayStatics::PlaySound2D(this, StudySounds::Cash(), 0.9f);
-
 	PendingBrass = 0.f;
 	PendingSellGrams = 0.f;
 	bSellGramsFilled = false;
 	bBrassFilled = false;
-	ShowResult(Character, Body);
+	SubmitSharedTrade(Character, bToLegit ? EStudyTradeAction::SellGoldToBuyer : EStudyTradeAction::SellGold, SellGrams, BrassGrams);
+}
+
+void AMerchant::SubmitSharedTrade(AstudyCharacter* Character, EStudyTradeAction Action, float Amount, float Brass, int32 ItemId)
+{
+	if (!Character) { return; }
+	AstudyPlayerController* PC = Cast<AstudyPlayerController>(Character->GetController());
+	const StudyEconomy::FView View = MerchantEconomyView(Character);
+	if (!PC || !View.bValid) { return; }
+	if (View.bMultiplayer)
+	{
+		Character->CloseDialog();
+		PC->RequestM2EconomyTrade(this, Action, Amount, Brass, ItemId, View.ShelfDay);
+		return;
+	}
+	UstudyGameInstance* GI = GetRun(this);
+	if (!GI) { return; }
+	const StudyEconomy::FResult Outcome = StudyEconomy::Execute(StudyEconomy::ForSolo(*GI), Action, Amount, Brass,
+		ItemId, GI->ShelfDay, TEXT("你"));
+	if (Outcome.bSuccess)
+	{
+		if (!Outcome.Feed.IsEmpty()) { GI->PushFeed(TEXT("你") + Outcome.Feed); }
+		UGameplayStatics::PlaySound2D(this, StudySounds::Cash(), 0.9f);
+	}
+	ShowResult(Character, Outcome.Body);
 }
 
 bool AMerchant::BuyMineRight(int32 MineIndex)
@@ -1732,10 +1430,9 @@ bool AMerchant::GoMineOnLoan(AstudyCharacter* Character)
 		return false;
 	}
 
-	// 今天的开采权已经用完了：借了也下不去，别骗玩家
-	if (GI->RightsBoughtToday >= UstudyGameInstance::MaxMineRightsPerDay)
+	if (!StudyRules::CanTakeEmergencyMineLoan(GI->Cash, GI->LoanBalance, MineRightPrice, GI->RightsBoughtToday, GI->IsDayOver()))
 	{
-		BankWarning = TEXT("今天的开采权你已经用完了，借给你也下不去。明天再来。");
+		BankWarning = TEXT("现在不符合应急垫付条件。");
 		BankFlow = 0;
 		BuildBankDialog(Character);
 		return false;
@@ -1815,14 +1512,8 @@ void AMerchant::BuildBankDialog(AstudyCharacter* Character)
 		}
 
 		Character->OpenOptionDialog(DisplayName,
-			FString::Printf(
-				TEXT("「钱是没有了，额度也给你顶死了。」他把账本翻过去一页。\n\n"
-					 "「但我还能再借你 %d —— 够一趟开采权。这一趟我替你买了，直接送你下去。」\n"
-					 "「挖到了先还我。别想着跑，这镇子就这么大。」\n\n"
-					 "现金：%d 币\n欠款：%d 币（下去之后 %d 币）\n日息 %d%%，利滚利。"),
-				MineRightPrice, GI->Cash, GI->GetLoanOwed(),
-				GI->GetLoanOwed() + MineRightPrice, Rate),
-			{ TEXT("行，我去"), TEXT("算了") });
+			StudyMerchantDialog::EmergencyMineLoanBody(GI->Cash, GI->GetLoanOwed(), MineRightPrice, UstudyGameInstance::LoanDailyRate),
+			StudyMerchantDialog::EmergencyMineLoanOptions());
 		return;
 	}
 

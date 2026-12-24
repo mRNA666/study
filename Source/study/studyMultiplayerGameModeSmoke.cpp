@@ -114,10 +114,10 @@ namespace
 		OpenBedCancel, WaitOpenBedCancel, ChooseBedCancel, WaitUnready,
 		SeedUnloadTeleport, WaitUnloadZone,
 		OpenRoulette, WaitOpenRoulette, SubmitRouletteAmount, WaitRouletteColor, ChooseRouletteColor, WaitRouletteResult,
-		OpenSell, WaitOpenSell, ChooseSell, WaitSellResult,
+		OpenSell, WaitOpenSell, ChooseSell, WaitHonestSell, WaitSellResult,
 		OpenBankerBorrow, WaitOpenBankerBorrow, ChooseBankerBorrow, WaitBankerBorrowAmount, SubmitBorrowAmount, WaitBorrowResult,
 		OpenBankerRepay, WaitOpenBankerRepay, ChooseBankerRepay, WaitBankerRepayAmount, SubmitRepayAmount, WaitRepayResult,
-		OpenBuyer, WaitOpenBuyer, ChooseBuyer, WaitBuyerResult,
+		OpenBuyer, WaitOpenBuyer, ChooseBuyer, WaitHonestBuyer, WaitBuyerResult,
 		OpenAppraiser, WaitOpenAppraiser, ChooseAppraiser, WaitAppraiserDone,
 		Done,
 		Failed
@@ -177,16 +177,6 @@ void AstudyMultiplayerGameMode::SeedSmokeState()
 		return;
 	}
 
-	// 这个冒烟只验证状态复制与换天，不是强制注冒烟：给四人设置“当日强制注已完成”的测试前置。
-	// 真正的未下注拒绝/轮盘/20:00 门槛由 -M2DailySmoke 验证。
-	for (APlayerState* PlayerState : GetGameState<AstudyGameState>()->PlayerArray)
-	{
-		if (AstudyMultiplayerPlayerState* PS = Cast<AstudyMultiplayerPlayerState>(PlayerState))
-		{
-			PS->bMandatoryBetDone = true;
-		}
-	}
-
 	// slot 0：当天状态（换天后应清零）。
 	Slot0->RightsBoughtToday = 1;
 	Slot0->RouletteBetsToday = 1;
@@ -205,6 +195,8 @@ void AstudyMultiplayerGameMode::SeedSmokeState()
 	Item.Category = 2;
 	Item.NominalGrams = 10.f;
 	Item.RealPurity = 0.5f;
+	Item.AppraisedPurity = 0.5f;
+	Item.ItemId = 999;
 	Item.DeclaredPurity = 0.75f;
 	Item.Price = 4321;
 	Item.bAppraised = true;
@@ -890,16 +882,6 @@ void AstudyMultiplayerGameMode::TickM2WorldSmoke(double Now)
 		}
 
 		M2WorldSmokeSatisfiedAt = -1.0;
-		// 本冒烟只验证“全员准备 -> 清场换天”，不重复验证轮盘；先给四人置当日强制注已完成，
-		// 让准备请求能走到原本的换天路径。真实强制注门槛由 -M2DailySmoke 单独覆盖。
-		for (APlayerState* PlayerState : GS->PlayerArray)
-		{
-			if (AstudyMultiplayerPlayerState* PS = Cast<AstudyMultiplayerPlayerState>(PlayerState))
-			{
-				PS->bMandatoryBetDone = true;
-			}
-		}
-
 		int32 SentReady = 0;
 		for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
 		{
@@ -910,7 +892,7 @@ void AstudyMultiplayerGameMode::TickM2WorldSmoke(double Now)
 				SentReady++;
 			}
 		}
-		UE_LOG(LogTemp, Log, TEXT("[M2WorldSmoke] slot2 仍在矿洞；已为四人置测试用“强制注完成”，让 %d 个客户端请求准备，验证换天主控把在矿洞的人送回营地"), SentReady);
+		UE_LOG(LogTemp, Log, TEXT("[M2WorldSmoke] slot2 仍在矿洞；让 %d 个客户端请求准备，验证换天主控把在矿洞的人送回营地"), SentReady);
 		M2WorldSmokeStep = static_cast<int32>(EM2WorldSmokeStep::WaitAllReadyAdvance);
 		M2WorldSmokeDeadline = Now + 30.0;
 		break;
@@ -1579,23 +1561,24 @@ void AstudyMultiplayerGameMode::RunM2DailySmokeInitialScenario()
 	APlayerController* PC0 = Slot0->GetPlayerController();
 	APlayerController* PC1 = Slot1->GetPlayerController();
 
-	// 负例 1：一注都没下，直接准备必须被拒。
-	if (HandleReadyRequest(PC0, true) || Slot0->IsReady() || GS->GetReadyPlayerCount() != 0)
+	// 新规则：有现金且从未下注也能准备，并可以取消。
+	if (!HandleReadyRequest(PC0, true) || !Slot0->IsReady() || GS->GetReadyPlayerCount() != 1
+		|| !HandleReadyRequest(PC0, false) || Slot0->IsReady() || GS->GetReadyPlayerCount() != 0)
 	{
-		Fail(TEXT("未完成强制注时准备没有被服务器拒绝"));
+		Fail(TEXT("未下注玩家不能正常准备和取消准备"));
 		return;
 	}
-	UE_LOG(LogTemp, Log, TEXT("[M2DailySmoke] 负例 OK：未下注准备被拒"));
+	UE_LOG(LogTemp, Log, TEXT("[M2DailySmoke] 未下注且持有现金的玩家准备/取消准备 OK"));
 
 	const int32 CashBeforeInvalid = Slot0->Cash;
-	if (HandleRouletteBetRequest(PC0, 499, EStudyRouletteColor::Red))
+	if (HandleRouletteBetRequest(PC0, 0, EStudyRouletteColor::Red))
 	{
-		Fail(TEXT("下注 499（低于 500）没有被拒"));
+		Fail(TEXT("下注 0 没有被拒"));
 		return;
 	}
-	if (HandleRouletteBetRequest(PC0, 2001, EStudyRouletteColor::Red))
+	if (HandleRouletteBetRequest(PC0, CashBeforeInvalid + 1, EStudyRouletteColor::Red))
 	{
-		Fail(TEXT("下注 2001（超过 4000 的 50% 上限 2000）没有被拒"));
+		Fail(TEXT("超过余额的下注没有被拒"));
 		return;
 	}
 	if (HandleRouletteBetRequest(PC0, 500, static_cast<EStudyRouletteColor>(7)))
@@ -1603,12 +1586,12 @@ void AstudyMultiplayerGameMode::RunM2DailySmokeInitialScenario()
 		Fail(TEXT("非法颜色没有拒绝"));
 		return;
 	}
-	if (Slot0->Cash != CashBeforeInvalid || Slot0->RouletteBetsToday != 0 || Slot0->HasCompletedMandatoryBet())
+	if (Slot0->Cash != CashBeforeInvalid || Slot0->RouletteBetsToday != 0)
 	{
-		Fail(TEXT("非法下注改变了现金或强制注状态"));
+		Fail(TEXT("非法下注改变了现金或下注次数"));
 		return;
 	}
-	UE_LOG(LogTemp, Log, TEXT("[M2DailySmoke] 负例 OK：499 / 2001 / 非法颜色都被拒，现金与次数未变"));
+	UE_LOG(LogTemp, Log, TEXT("[M2DailySmoke] 负例 OK：0 / 超余额 / 非法颜色都被拒，现金与次数未变"));
 
 	// slot1：现金 6000 -> 下矿扣 4000 剩 2000 -> 20:00 晚归费 2000 扣到 0。
 	Slot1->Cash = 6000;
@@ -1701,7 +1684,7 @@ bool AstudyMultiplayerGameMode::CheckM2DailySmokeDay2State() const
 	bOk &= Expect(GS->FenceStrictness >= AstudyGameState::FenceStrictnessMin - 0.0001f
 		&& GS->FenceStrictness <= AstudyGameState::FenceStrictnessMax + 0.0001f, TEXT("第 2 天严格度不在 0.05~1"));
 	bOk &= Expect(FMath::IsNearlyEqual(GS->BuyerQuotaGrams, 300.f, 0.01f), TEXT("双数日买家额度不足 300 时没有补到 300"));
-	bOk &= Expect(GS->ShelfDay == 0 && GS->Shelf.Num() == 0, TEXT("货架模块尚未迁入却伪造了货架"));
+	bOk &= Expect(GS->ShelfDay == GS->GetDayIndex() && GS->Shelf.Num() == 8, TEXT("共享货架未正确日更为八件"));
 
 	const AstudyMultiplayerPlayerState* S0 = FindPlayerStateBySlot(0);
 	const AstudyMultiplayerPlayerState* S1 = FindPlayerStateBySlot(1);
@@ -1728,8 +1711,6 @@ bool AstudyMultiplayerGameMode::CheckM2DailySmokeDay2State() const
 	bOk &= Expect(S0->RouletteBetsToday == 0 && S1->RouletteBetsToday == 0 && S2->RouletteBetsToday == 0 && S3->RouletteBetsToday == 0,
 		TEXT("新一天下注次数未清零"));
 	bOk &= Expect(S1->MyTrips == 1, TEXT("下矿总次数跨天没有保留"));
-	bOk &= Expect(!S0->bMandatoryBetDone && S1->bMandatoryBetDone && !S2->bMandatoryBetDone && S3->bMandatoryBetDone,
-		TEXT("新一天强制注完成标记不对（现金为 0 的 slot1/slot3 应自动完成）"));
 	bOk &= Expect(FMath::IsNearlyEqual(S0->LoanBalance, 1100.f, 0.01f), TEXT("slot0 的 1000 欠款没有在第 2 天滚成 1100"));
 	bOk &= Expect(!S0->bBuyerRejectedToday, TEXT("换天没有清掉正规买家拒绝标记"));
 	bOk &= Expect(!S0->bHasRouletteResult && S0->LastRouletteNumber == -1 && S0->LastRouletteBetAmount == 0 && S0->LastRoulettePayout == 0
@@ -1745,7 +1726,7 @@ void AstudyMultiplayerGameMode::TickM2DailySmoke(double Now)
 	{
 		bM2DailySmokeStarted = true;
 		M2DailySmokeStep = static_cast<int32>(EM2DailySmokeStep::WaitPlayers);
-		UE_LOG(LogTemp, Log, TEXT("[M2DailySmoke] 启用：等待 4 名真人，随后验证强制注/20:00晚归/每日重置/第12天锁定"));
+		UE_LOG(LogTemp, Log, TEXT("[M2DailySmoke] 启用：等待 4 名真人，随后验证自愿下注/20:00晚归/每日重置/第12天锁定"));
 	}
 
 	AstudyGameState* GS = GetGameState<AstudyGameState>();
@@ -1810,8 +1791,7 @@ void AstudyMultiplayerGameMode::TickM2DailySmoke(double Now)
 		if (!S0 || S0->RouletteBetsToday != 1 || S0->Cash != 4500 || S0->RouletteProfit != 500
 			|| !S0->bHasRouletteResult || S0->LastRouletteNumber != 1
 			|| S0->LastRouletteBetAmount != 500 || S0->LastRouletteBetColor != EStudyRouletteColor::Red
-			|| S0->LastRouletteResultColor != EStudyRouletteColor::Red || S0->LastRoulettePayout != 1000
-			|| !S0->bMandatoryBetDone)
+			|| S0->LastRouletteResultColor != EStudyRouletteColor::Red || S0->LastRoulettePayout != 1000)
 		{
 			return;
 		}
@@ -1826,7 +1806,7 @@ void AstudyMultiplayerGameMode::TickM2DailySmoke(double Now)
 			return;
 		}
 		M2DailySmokeSatisfiedAt = -1.0;
-		UE_LOG(LogTemp, Log, TEXT("[M2DailySmoke] 第一注 OK：slot0 押红500 -> 开1号红，返还1000，现金4000->4500，强制注=完成"));
+		UE_LOG(LogTemp, Log, TEXT("[M2DailySmoke] 第一注 OK：slot0 押红500 -> 开1号红，返还1000，现金4000->4500"));
 		M2DailySmokeStep = static_cast<int32>(EM2DailySmokeStep::ReportFirstBet);
 		break;
 	}
@@ -1844,10 +1824,10 @@ void AstudyMultiplayerGameMode::TickM2DailySmoke(double Now)
 		}
 		if (!M2DailySmokeAckOk[1])
 		{
-			FailSmoke(TEXT("至少一个客户端看到的首注/强制注/结果复制不正确"));
+			FailSmoke(TEXT("至少一个客户端看到的首注/结果复制不正确"));
 			return;
 		}
-		UE_LOG(LogTemp, Log, TEXT("[M2DailySmoke] Phase 1 OK：4 个客户端都看到 slot0 现金 4500、下注 1 次、强制注完成、轮盘结果 1号红/返还1000"));
+		UE_LOG(LogTemp, Log, TEXT("[M2DailySmoke] Phase 1 OK：4 个客户端都看到 slot0 现金 4500、下注 1 次、轮盘结果 1号红/返还1000"));
 
 		AstudyPlayerController* PC0 = Cast<AstudyPlayerController>(FindPlayerStateBySlot(0)->GetPlayerController());
 		AstudyPlayerController* PC1 = Cast<AstudyPlayerController>(FindPlayerStateBySlot(1)->GetPlayerController());
@@ -1877,20 +1857,40 @@ void AstudyMultiplayerGameMode::TickM2DailySmoke(double Now)
 			FailSmoke(TEXT("slot0 第 3 注（押黑开黑）结算不符合预期"));
 			return;
 		}
-		if (HandleRouletteBetRequest(PC0, 500, EStudyRouletteColor::Red))
+		if (!HandleRouletteBetRequest(PC0, 100, EStudyRouletteColor::Black)
+			|| !HandleRouletteBetRequest(PC0, 100, EStudyRouletteColor::Red)
+			|| S0->RouletteBetsToday != 5 || S0->Cash != 4500 || S0->RouletteProfit != 500)
 		{
-			FailSmoke(TEXT("slot0 第 4 注没有被“每日最多 3 注”拒绝"));
+			FailSmoke(TEXT("未按共同单人规则接受第4/5注和100币下注"));
 			return;
 		}
-		UE_LOG(LogTemp, Log, TEXT("[M2DailySmoke] 次数 OK：slot0 三注结算（+500/-500/+500，累计+500），第 4 注被拒"));
+		UE_LOG(LogTemp, Log, TEXT("[M2DailySmoke] 共同轮盘规则 OK：无每日三注及500最低限制"));
 
 		// 准备第 2 天的断言种子：贷款滚息、买家拒绝标记清零、双数日额度补到 300、20:00 禁卖。
 		S0->LoanBalance = 1000.f;
 		S0->bBuyerRejectedToday = true;
 		GS->BuyerQuotaGrams = 250.f;
 		S0->GoldGrams = 2.f;	// 验证 20:00 黑市收摊拒绝卖金，且该库存跨天保留
-		S3->Cash = 300;			// 现金不足 500：只能在 20:00 后全押 300
-		S3->bMandatoryBetDone = false;
+		S3->Cash = 300; // 现金不足 500 的自愿全押用例。
+		// 收工前保留原有赔率、现金不足与零现金用例。
+		M2DailySmokeForcedNumber = 0;
+		if (!HandleRouletteBetRequest(PC2, 500, EStudyRouletteColor::Green)
+			|| S2->Cash != 21500 || S2->RouletteProfit != 17500 || S2->RouletteBetsToday != 1
+			|| S2->LastRouletteNumber != 0 || S2->LastRouletteResultColor != EStudyRouletteColor::Green
+			|| S2->LastRoulettePayout != 18000)
+		{
+			FailSmoke(TEXT("slot2 押绿 500 / 开 0 号绿（36 倍）结算不符合预期"));
+			return;
+		}
+		M2DailySmokeForcedNumber = 1;
+		if (!HandleRouletteBetRequest(PC3, 300, EStudyRouletteColor::Black)
+			|| S3->Cash != 0 || S3->RouletteProfit != -300 || S3->RouletteBetsToday != 1
+			|| S3->LastRouletteBetAmount != 300 || S3->LastRoulettePayout != 0
+			|| HandleRouletteBetRequest(PC3, 300, EStudyRouletteColor::Red))
+		{
+			FailSmoke(TEXT("现金不足 500 全押及随后零现金拒绝不符"));
+			return;
+		}
 
 		// 把服务器时钟直接推到 20:00（仅测试用）。下一帧 TickMiningSessions 应处理 slot1 晚归。
 		GS->SetClock(AstudyGameState::DayEndMinutes, GS->GetDayIndex());
@@ -1903,7 +1903,7 @@ void AstudyMultiplayerGameMode::TickM2DailySmoke(double Now)
 	case EM2DailySmokeStep::WaitLateReturn:
 	{
 		const AstudyMultiplayerPlayerState* S1 = FindPlayerStateBySlot(1);
-		if (!S1 || S1->IsInMine() || S1->Cash != 0 || !S1->bMandatoryBetDone
+		if (!S1 || S1->IsInMine() || S1->Cash != 0
 			|| FMath::Abs(S1->GoldGrams - 25.f) > 0.001f || S1->StashedGoldGrams != 0.f
 			|| S1->CarriedGoldGrams != 0.f || S1->CarriedWeightKg != 0.f)
 		{
@@ -1933,39 +1933,16 @@ void AstudyMultiplayerGameMode::TickM2DailySmoke(double Now)
 			return;
 		}
 
-		// 20:00 后：已完成强制注的 slot0 不能再加注；未下注的 slot2 仍可补第一注。
-		if (HandleRouletteBetRequest(PC0, 500, EStudyRouletteColor::Red))
-		{
-			FailSmoke(TEXT("20:00 后已完成强制注的 slot0 还能加注"));
-			return;
-		}
-		M2DailySmokeForcedNumber = 0;
-		if (!HandleRouletteBetRequest(PC2, 500, EStudyRouletteColor::Green)
-			|| S2->Cash != 21500 || S2->RouletteProfit != 17500 || S2->RouletteBetsToday != 1
-			|| S2->LastRouletteNumber != 0 || S2->LastRouletteResultColor != EStudyRouletteColor::Green
-			|| S2->LastRoulettePayout != 18000 || !S2->bMandatoryBetDone)
-		{
-			FailSmoke(TEXT("20:00 后未下注的 slot2 押绿 500 / 开 0 号绿（36 倍）结算不符合预期"));
-			return;
-		}
-		if (HandleRouletteBetRequest(PC2, 500, EStudyRouletteColor::Red))
-		{
-			FailSmoke(TEXT("20:00 后已经补完强制注的 slot2 还能继续加注"));
-			return;
-		}
-
-		// 现金不足 500：押全部 300；测试开 1 号红，押黑输光 -> 现金 0，强制注由“实际下注”完成。
+		// 与单人完全一致：20:00 后仍可自愿下注，零现金仍拒绝。
+		APlayerController* PC1 = FindPlayerStateBySlot(1)->GetPlayerController();
 		M2DailySmokeForcedNumber = 1;
-		if (!HandleRouletteBetRequest(PC3, 300, EStudyRouletteColor::Black)
-			|| S3->Cash != 0 || S3->RouletteProfit != -300 || S3->RouletteBetsToday != 1
-			|| S3->LastRouletteBetAmount != 300 || S3->LastRoulettePayout != 0 || !S3->bMandatoryBetDone)
+		if (!HandleRouletteBetRequest(PC0, 100, EStudyRouletteColor::Red)
+			|| !HandleRouletteBetRequest(PC0, 100, EStudyRouletteColor::Black)
+			|| S0->Cash != 4500 || S0->RouletteProfit != 500 || S0->RouletteBetsToday != 7
+			|| HandleRouletteBetRequest(PC3, 300, EStudyRouletteColor::Red)
+			|| HandleRouletteBetRequest(PC1, 500, EStudyRouletteColor::Red))
 		{
-			FailSmoke(TEXT("现金不足 500 的 slot3 全押 300 结算不符合预期"));
-			return;
-		}
-		if (HandleRouletteBetRequest(PC3, 300, EStudyRouletteColor::Red))
-		{
-			FailSmoke(TEXT("slot3 现金为 0 后还能下注"));
+			FailSmoke(TEXT("20:00 后自愿下注或零现金校验不符合共同单人规则"));
 			return;
 		}
 
@@ -1980,9 +1957,9 @@ void AstudyMultiplayerGameMode::TickM2DailySmoke(double Now)
 			FailSmoke(TEXT("20:00 后卖金虽被拒但库存/现金被改动"));
 			return;
 		}
-		UE_LOG(LogTemp, Log, TEXT("[M2DailySmoke] 20:00 规则 OK：已完成者禁加注；未完成者补第一注；全押 300 合法；黑市拒绝卖金未改状态"));
+		UE_LOG(LogTemp, Log, TEXT("[M2DailySmoke] 20:00 规则 OK：轮盘仍可自愿下注；黑市拒绝卖金未改状态"));
 
-		// 四人现在都已满足强制注（slot0/2/3 实际下注，slot1 晚归后现金为 0 自动完成）→ 通过真实准备 RPC 换天。
+		// 四人直接经准备 RPC 换天，其中 slot1 未下注。
 		for (int32 Slot = 0; Slot < MaxSmokePlayers; ++Slot)
 		{
 			SendM2DailySmokeReady(FindPlayerStateBySlot(Slot), true);
@@ -2031,7 +2008,7 @@ void AstudyMultiplayerGameMode::TickM2DailySmoke(double Now)
 		}
 		if (!M2DailySmokeAckOk[2])
 		{
-			FailSmoke(TEXT("至少一个客户端看到的第 2 天重置/强制注/轮盘结果复制不正确"));
+			FailSmoke(TEXT("至少一个客户端看到的第 2 天重置/轮盘结果复制不正确"));
 			return;
 		}
 		UE_LOG(LogTemp, Log, TEXT("[M2DailySmoke] Phase 2 OK：4 个客户端都看到第 2 天 08:00、市场重置、贷款 1100、库存/现金/盈亏保留、当日次数与轮盘结果清零"));
@@ -2048,7 +2025,7 @@ void AstudyMultiplayerGameMode::TickM2DailySmoke(double Now)
 			FailSmoke(TEXT("第 2 天现金为 0 的 slot1 仍能下注"));
 			return;
 		}
-		// slot1 第 2 天现金 0、未实际下注，但“现金为 0 视为完成”，准备应直接成功。
+		// slot1 第 2 天现金 0、未实际下注，也可以直接准备。
 		SendM2DailySmokeReady(S1, true);
 		M2DailySmokeStep = static_cast<int32>(EM2DailySmokeStep::WaitZeroCashReady);
 		M2DailySmokeDeadline = Now + 20.0;
@@ -2075,21 +2052,13 @@ void AstudyMultiplayerGameMode::TickM2DailySmoke(double Now)
 			return;
 		}
 
-		// 仅测试：直接跳到第 12 天，给四人置测试用“强制注完成”，通过真实准备 RPC 验证终局锁定。
-		GS->SetClock(AstudyGameState::DayStartMinutes, AstudyGameState::TotalDays);
-		for (int32 Slot = 0; Slot < MaxSmokePlayers; ++Slot)
-		{
-			AstudyMultiplayerPlayerState* PS = FindPlayerStateBySlot(Slot);
-			if (PS)
-			{
-				PS->bMandatoryBetDone = true;
-			}
-		}
+		// 直接跳到第 12 天收工时刻；不注入任何下注状态，四人准备即可锁定并冻结账本。
+		GS->SetClock(AstudyGameState::DayEndMinutes, AstudyGameState::TotalDays);
 		for (int32 Slot = 0; Slot < MaxSmokePlayers; ++Slot)
 		{
 			SendM2DailySmokeReady(FindPlayerStateBySlot(Slot), true);
 		}
-		UE_LOG(LogTemp, Log, TEXT("[M2DailySmoke] 测试跳到第 12 天，四人完成强制注并依次准备，等待终局锁定"));
+		UE_LOG(LogTemp, Log, TEXT("[M2DailySmoke] 测试跳到第 12 天，四人未下注并依次准备，等待终局锁定"));
 		M2DailySmokeStep = static_cast<int32>(EM2DailySmokeStep::WaitFinalLocked);
 		M2DailySmokeDeadline = Now + 25.0;
 		break;
@@ -2109,6 +2078,26 @@ void AstudyMultiplayerGameMode::TickM2DailySmoke(double Now)
 			}
 		}
 
+		const TArray<FStudyFinalStanding> FrozenRows = GS->GetFinalStandings();
+		if (FrozenRows.Num() != MaxSmokePlayers)
+		{
+			FailSmoke(TEXT("终局未冻结完整四人账本"));
+			return;
+		}
+		TSet<int32> FrozenSeats;
+		for (int32 i = 0; i < FrozenRows.Num(); ++i)
+		{
+			const FStudyFinalStanding& Row = FrozenRows[i];
+			const int32 ExpectedRank = (i > 0 && Row.NetAssets == FrozenRows[i - 1].NetAssets) ? FrozenRows[i - 1].Rank : i + 1;
+			if (FrozenSeats.Contains(Row.SlotIndex) || Row.Rank != ExpectedRank
+				|| Row.NetAssets != Row.Cash + Row.GoldValue + Row.CraftValue - Row.LoanDebt
+				|| (i > 0 && Row.NetAssets > FrozenRows[i - 1].NetAssets))
+			{
+				FailSmoke(TEXT("终局账本的席位、资产或并列名次不正确"));
+				return;
+			}
+			FrozenSeats.Add(Row.SlotIndex);
+		}
 		AstudyPlayerController* PC0 = Cast<AstudyPlayerController>(FindPlayerStateBySlot(0)->GetPlayerController());
 		AstudyPlayerController* PC2 = Cast<AstudyPlayerController>(FindPlayerStateBySlot(2)->GetPlayerController());
 		if (!PC0 || !PC2)
@@ -2131,9 +2120,20 @@ void AstudyMultiplayerGameMode::TickM2DailySmoke(double Now)
 			return;
 		}
 
+		const TArray<FStudyFinalStanding>& AfterRejectedRequests = GS->GetFinalStandings();
+		if (AfterRejectedRequests.Num() != FrozenRows.Num()) { FailSmoke(TEXT("终局账本被改写")); return; }
+		for (int32 i = 0; i < FrozenRows.Num(); ++i)
+		{
+			if (AfterRejectedRequests[i].Rank != FrozenRows[i].Rank || AfterRejectedRequests[i].SlotIndex != FrozenRows[i].SlotIndex
+				|| AfterRejectedRequests[i].NetAssets != FrozenRows[i].NetAssets)
+			{
+				FailSmoke(TEXT("拒绝的交易请求改写了终局账本"));
+				return;
+			}
+		}
 		M2DailySmokeForcedNumber = -1;
 		LogServerSnapshot(TEXT("第 12 天锁定后"));
-		UE_LOG(LogTemp, Log, TEXT("[M2DailySmoke] PASS：服务器权威轮盘/强制注门槛/20:00晚归与收摊/每日重置/第12天不生成第13天并锁定 全部验证通过"));
+		UE_LOG(LogTemp, Log, TEXT("[M2DailySmoke] PASS：服务器权威轮盘/自愿下注准备/20:00晚归与收摊/每日重置/第12天不生成第13天并锁定 全部验证通过"));
 		M2DailySmokeStep = static_cast<int32>(EM2DailySmokeStep::Done);
 		M2DailySmokeDeadline = 0.0;
 		break;
@@ -2370,7 +2370,7 @@ void AstudyMultiplayerGameMode::TickM2MerchantSmoke(double Now)
 	case EM2MerchantSmokeStep::WaitReady:
 		if (S0->IsReady() && GS->GetReadyPlayerCount() == 1)
 		{
-			UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] 床对话 OK：slot0 现金为 0 自动完成强制注，选项 0 让其准备成功"));
+			UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] 床对话 OK：slot0 未下注，选项 0 让其准备成功"));
 			M2MerchantSmokeNextActionTime = Now + 0.4;
 			M2_MERCHANT_NEXT(OpenBedCancel);
 		}
@@ -2403,6 +2403,12 @@ void AstudyMultiplayerGameMode::TickM2MerchantSmoke(double Now)
 		return;
 	case EM2MerchantSmokeStep::WaitOpenRoulette:
 		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeChoose(S1, 0); // 同单人：先选择“押一注”。
+		M2MerchantSmokeNextActionTime = Now + 0.5;
+		M2_MERCHANT_NEXT(SubmitRouletteAmount);
+		return;
+	case EM2MerchantSmokeStep::SubmitRouletteAmount:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
 		SendM2MerchantSmokeNumber(S1, 500.f);
 		M2MerchantSmokeNextActionTime = Now + 0.5;
 		M2_MERCHANT_NEXT(WaitRouletteColor);
@@ -2414,9 +2420,9 @@ void AstudyMultiplayerGameMode::TickM2MerchantSmoke(double Now)
 		return;
 	case EM2MerchantSmokeStep::WaitRouletteResult:
 		if (S1->RouletteBetsToday == 1 && S1->Cash == 4500 && S1->RouletteProfit == 500
-			&& S1->LastRouletteNumber == 1 && S1->LastRoulettePayout == 1000 && S1->bMandatoryBetDone)
+			&& S1->LastRouletteNumber == 1 && S1->LastRoulettePayout == 1000)
 		{
-			UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] 轮盘对话 OK：数字页提交 500 -> 颜色页选押红 -> 服务器开 1 号红，现金 4000->4500"));
+			UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] 轮盘对话 OK：押一注 -> 数字页提交 500 -> 颜色页选押红 -> 服务器开 1 号红，现金 4000->4500"));
 			// 给客户端复制 PS 的 GoldGrams 留时间：真实点击“卖金”的可用判断读的是复制状态。
 			S2->GoldGrams = 10.f;
 			M2MerchantSmokeNextActionTime = Now + 2.2;
@@ -2432,6 +2438,18 @@ void AstudyMultiplayerGameMode::TickM2MerchantSmoke(double Now)
 	case EM2MerchantSmokeStep::WaitOpenSell:
 		if (Now < M2MerchantSmokeNextActionTime) { return; }
 		SendM2MerchantSmokeChoose(S2, 0);
+		M2MerchantSmokeNextActionTime = Now + 0.5;
+		M2_MERCHANT_NEXT(ChooseSell);
+		return;
+	case EM2MerchantSmokeStep::ChooseSell:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeChoose(S2, 0); // 老老实实卖
+		M2MerchantSmokeNextActionTime = Now + 0.5;
+		M2_MERCHANT_NEXT(WaitHonestSell);
+		return;
+	case EM2MerchantSmokeStep::WaitHonestSell:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeChoose(S2, 0); // 卖出全部
 		M2_MERCHANT_NEXT(WaitSellResult);
 		return;
 	case EM2MerchantSmokeStep::WaitSellResult:
@@ -2489,6 +2507,19 @@ void AstudyMultiplayerGameMode::TickM2MerchantSmoke(double Now)
 		if (FMath::IsNearlyEqual(S2->LoanBalance, 500.f, 0.01f) && S2->Cash == M2MerchantSmokeCashAfterSell + 500)
 		{
 			UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] 黑社会对话 OK：选还钱并提交 500 -> 现金 -500、欠款剩 500"));
+			if (GS->Shelf.Num() != 8 || GS->Shelf[0].bSold)
+			{
+				FailSmoke(TEXT("当日共享货架缺少可购工艺品")); return;
+			}
+			const int32 ItemId = GS->Shelf[0].Item.ItemId;
+			S0->Cash = GS->Shelf[0].Item.Price + 500;
+			APlayerController* BuyerPC = S0->GetPlayerController();
+			if (!HandleM2EconomyTradeRequest(BuyerPC, nullptr, EStudyTradeAction::BuyCraft, 0.f, 0.f, ItemId, GS->ShelfDay, true)
+				|| !GS->Shelf[0].bSold || S0->HandicraftBag.Num() != 1 || S0->Cash != 500
+				|| HandleM2EconomyTradeRequest(BuyerPC, nullptr, EStudyTradeAction::BuyCraft, 0.f, 0.f, ItemId, GS->ShelfDay, true))
+			{
+				FailSmoke(TEXT("货架购入或防二次销售校验失败")); return;
+			}
 			// 仅测试：跳到第 2 天让正规买家上班（不重置玩家，只验证商人上班日读共享 GameState）。
 			GS->SetClock(AstudyGameState::DayStartMinutes, 2);
 			S3->GoldGrams = 10.f;
@@ -2504,6 +2535,18 @@ void AstudyMultiplayerGameMode::TickM2MerchantSmoke(double Now)
 		M2_MERCHANT_NEXT(WaitOpenBuyer);
 		return;
 	case EM2MerchantSmokeStep::WaitOpenBuyer:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeChoose(S3, 0);
+		M2MerchantSmokeNextActionTime = Now + 0.5;
+		M2_MERCHANT_NEXT(ChooseBuyer);
+		return;
+	case EM2MerchantSmokeStep::ChooseBuyer:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeChoose(S3, 0);
+		M2MerchantSmokeNextActionTime = Now + 0.5;
+		M2_MERCHANT_NEXT(WaitHonestBuyer);
+		return;
+	case EM2MerchantSmokeStep::WaitHonestBuyer:
 		if (Now < M2MerchantSmokeNextActionTime) { return; }
 		SendM2MerchantSmokeChoose(S3, 0);
 		M2_MERCHANT_NEXT(WaitBuyerResult);
@@ -2532,6 +2575,8 @@ void AstudyMultiplayerGameMode::TickM2MerchantSmoke(double Now)
 		return;
 	case EM2MerchantSmokeStep::WaitAppraiserDone:
 		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		if (S0->HandicraftBag.Num() != 1 || !S0->HandicraftBag[0].bAppraised
+			|| S0->Cash != 0 || !FMath::IsNearlyEqual(S0->HandicraftBag[0].AppraisedPurity, S0->HandicraftBag[0].RealPurity)) { return; }
 		M2DailySmokeForcedNumber = -1;
 		LogServerSnapshot(TEXT("商人冒烟通过"));
 		UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] PASS：Camp 原商人对话/选项/数字输入/卸货区 -> Server RPC -> 服务器权威结算 全链路通过（矿长/床/卸货区/轮盘/黑市/黑社会借还/正规买家/鉴宝入口）"));
@@ -2660,7 +2705,7 @@ void AstudyMultiplayerGameMode::TickM2LobbySmoke(double Now)
 		{
 			const AstudyMultiplayerPlayerState* PS = FindPlayerStateBySlot(Slot);
 			if (!PS || PS->IsReady() || PS->Cash != 4000 || PS->RightsBoughtToday != 0
-				|| PS->MyTrips != 0 || PS->bMandatoryBetDone || PS->IsInMine())
+				|| PS->MyTrips != 0 || PS->IsInMine())
 			{
 				FailSmoke(FString::Printf(TEXT("正式开始重置后 slot%d 的初始状态不正确"), Slot));
 				return;
@@ -2823,7 +2868,6 @@ void AstudyMultiplayerGameMode::TickM2MineDailySmoke(double Now)
 		{
 			if (AstudyMultiplayerPlayerState* PS = FindPlayerStateBySlot(Slot))
 			{
-				PS->bMandatoryBetDone = true;
 				SendM2DailySmokeReady(PS, true);
 			}
 		}

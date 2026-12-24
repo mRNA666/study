@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 
+struct FStreamableHandle;
 class ULevel;
 class UMaterialInterface;
 class UWorld;
@@ -22,6 +23,9 @@ namespace StudyMineLevel
 	inline bool IsProceduralMineWorld(const UWorld* World) { return FindMineIndex(World) != INDEX_NONE; }
 	const TCHAR* MapPackage(int32 MineIndex);
 	UMaterialInterface* LoadRockMaterial(int32 MineIndex);
+	// Keep this handle for the match so initial mine creation never needs a cold synchronous asset load.
+	TSharedPtr<FStreamableHandle> PreloadMineAssets();
+	bool AreMineAssetsReady(const TSharedPtr<FStreamableHandle>& Handle);
 
 	// Requests asynchronous load if necessary. Returns the visible child level only when ready.
 	ULevel* EnsureMineLoaded(UWorld* World, int32 MineIndex, bool& bLoadFailed);

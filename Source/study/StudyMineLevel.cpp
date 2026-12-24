@@ -1,5 +1,7 @@
 #include "StudyMineLevel.h"
 #include "Engine/LevelStreamingDynamic.h"
+#include "Engine/AssetManager.h"
+#include "Engine/StreamableManager.h"
 #include "Engine/World.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/PackageName.h"
@@ -86,6 +88,29 @@ const TCHAR* StudyMineLevel::MapPackage(int32 MineIndex)
 UMaterialInterface* StudyMineLevel::LoadRockMaterial(int32 MineIndex)
 {
 	return LoadObject<UMaterialInterface>(nullptr, Mines[MineIndex].RockMaterial);
+}
+
+TSharedPtr<FStreamableHandle> StudyMineLevel::PreloadMineAssets()
+{
+	TArray<FSoftObjectPath> Paths;
+	for (const FMineDefinition& Mine : Mines)
+	{
+		Paths.Emplace(FString(Mine.RockMaterial));
+	}
+	Paths.Emplace(FString(TEXT("/Game/Rock/Texture/M_Rock_Ore.M_Rock_Ore")));
+	Paths.Emplace(FString(TEXT("/Game/Rock/Texture/M_Rock_Rubble.M_Rock_Rubble")));
+	Paths.Emplace(FString(TEXT("/Game/LevelPrototyping/Materials/M_FlatCol.M_FlatCol")));
+	Paths.Emplace(FString(TEXT("/Game/Elevator/SM_MineElevator.SM_MineElevator")));
+	Paths.Emplace(FString(TEXT("/Game/Drop/BP_DropItem.BP_DropItem_C")));
+	return UAssetManager::GetStreamableManager().RequestAsyncLoad(MoveTemp(Paths), FStreamableDelegate(),
+		FStreamableManager::DefaultAsyncLoadPriority);
+}
+
+bool StudyMineLevel::AreMineAssetsReady(const TSharedPtr<FStreamableHandle>& Handle)
+{
+	// A missing optional asset must not leave a player stuck on the loading screen;
+	// existing construction fallbacks still handle missing content.
+	return !Handle.IsValid() || Handle->HasLoadCompleted() || Handle->WasCanceled();
 }
 
 ULevel* StudyMineLevel::EnsureMineLoaded(UWorld* World, int32 MineIndex, bool& bLoadFailed)

@@ -76,11 +76,6 @@ struct FRivalState
 	/** 他欠多少（含已经滚进去的利息） */
 	int32 GetLoanOwed() const { return FMath::RoundToInt(LoanBalance); }
 
-	/** 资产口径：现金 + 囤着的金按正规价折算 - 欠款（工艺品另算，见 UstudyGameInstance::SumCraftValue） */
-	int32 GetAssetTotal() const
-	{
-		return Cash + FMath::RoundToInt(StashGrams * 1000.f) - GetLoanOwed();
-	}
 };
 
 UCLASS()
@@ -305,7 +300,7 @@ public:
 	float FenceStrictness = 0.f;
 
 	/** 黄铜单价（币/g）：黑商从柜台底下摸出来卖给你的 */
-	static constexpr int32 BrassPricePerGram = 40;
+	static constexpr int32 BrassPricePerGram = StudyRules::BrassPricePerGram;
 
 	/** 掺 BrassGrams 克黄铜的"被抓概率"（掂量 + 抽查合一，0~1） */
 	float GetAdulterationCatchChance(float BrassGrams) const;
@@ -365,11 +360,14 @@ public:
 	/** 换天时调：把今天的事 + 名次变化拼成播报，清空事件流。必须在 DayIndex++ 之前调 */
 	void ComposeMorningReport();
 
-	/** 我的总资产：现金 + （口袋/仓库/暂存）金重 × 正规价 + 工艺品真实价值 */
-	int32 GetMyAssetTotal() const;
+	/** 统一净资产：现金 + 黄金按当前实收黑市价 + 工艺品账面 - 负债。 */
+	int64 GetMyAssetTotal() const;
 
-	/** 第 Index 个对手的总资产（现金 + 囤金 + 手上工艺品） */
-	int32 GetRivalAssetTotal(int32 Index) const;
+	/** 第 Index 个模拟对手的同口径净资产。 */
+	int64 GetRivalAssetTotal(int32 Index) const;
+
+	/** 构造单人最终账本（槽位0本人；其他为模拟对手），必须在折现扣债之前调用。 */
+	TArray<FStudyFinalStanding> BuildAssetStandings() const;
 
 	/** 我现在第几名（1 起） */
 	int32 GetMyRank() const;

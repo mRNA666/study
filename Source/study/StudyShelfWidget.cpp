@@ -5,6 +5,8 @@
 #include "studyGameInstance.h"
 #include "Merchant.h"
 #include "StudySounds.h"
+#include "StudyEconomy.h"
+#include "studyPlayerController.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -198,6 +200,9 @@ void UStudyShelfWidget::Open(AMerchant* InOwner)
 	OwnerMerchant = InOwner;
 	bOpen = true;
 	PendingSlot = -1;
+	PendingItemId = INDEX_NONE;
+	bPurchasePending = false;
+	RefreshAccum = 0.f;
 	SetVisibility(ESlateVisibility::Visible);
 	ShowList();
 	Refresh();
@@ -212,6 +217,9 @@ void UStudyShelfWidget::ClosePanel()
 {
 	bOpen = false;
 	PendingSlot = -1;
+	PendingItemId = INDEX_NONE;
+	bPurchasePending = false;
+	RefreshAccum = 0.f;
 	SetVisibility(ESlateVisibility::Collapsed);
 	SetWidgetInputLocked(false);
 }
@@ -256,16 +264,19 @@ void UStudyShelfWidget::ShowList()
 
 void UStudyShelfWidget::ShowDetail(int32 SlotIndex)
 {
-	UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
-	if (!GI || !GI->Shelf.IsValidIndex(SlotIndex))
+	const StudyEconomy::FView View = StudyEconomy::Read(GetOwningPlayer());
+	if (!View.bValid || !View.Shelf().IsValidIndex(SlotIndex))
 	{
 		return;
 	}
 
-	const FShelfSlot& RowRef = GI->Shelf[SlotIndex];
+	const FShelfSlot& RowRef = View.Shelf()[SlotIndex];
 	const FHandicraftItem& It = RowRef.Item;
 
 	PendingSlot = SlotIndex;
+	PendingItemId = It.ItemId;
+	PendingShelfDay = View.ShelfDay;
+	bPurchasePending = false;
 
 	if (DetailText)
 	{
@@ -283,8 +294,8 @@ void UStudyShelfWidget::ShowDetail(int32 SlotIndex)
 
 void UStudyShelfWidget::Refresh()
 {
-	UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
-	if (!GI)
+	const StudyEconomy::FView View = StudyEconomy::Read(GetOwningPlayer());
+	if (!View.bValid)
 	{
 		return;
 	}
@@ -296,7 +307,7 @@ void UStudyShelfWidget::Refresh()
 
 	for (int32 i = 0; i < RowButtons.Num(); ++i)
 	{
-		const bool bHas = GI->Shelf.IsValidIndex(i);
+		const bool bHas = View.Shelf().IsValidIndex(i);
 		if (!bHas)
 		{
 			if (RowTexts[i]) { RowTexts[i]->SetText(FText::GetEmpty()); }
@@ -305,7 +316,7 @@ void UStudyShelfWidget::Refresh()
 			continue;
 		}
 
-		const FShelfSlot& RowRef = GI->Shelf[i];
+		const FShelfSlot& RowRef = View.Shelf()[i];
 		RowSlotIndex.Add(i);
 
 		if (RowTexts[i])
@@ -355,6 +366,7 @@ void UStudyShelfWidget::Refresh()
 
 void UStudyShelfWidget::PickRow(int32 Index)
 {
+	if (bPurchasePending) { return; }
 	if (!RowSlotIndex.IsValidIndex(Index))
 	{
 		return;
@@ -367,50 +379,79 @@ void UStudyShelfWidget::PickRow(int32 Index)
 	ShowDetail(SlotIndex);
 }
 
+void UStudyShelfWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
+{
+	Super::NativeTick(MyGeometry, InDeltaTime);
+	if (!bOpen) { return; }
+	RefreshAccum += InDeltaTime;
+	if (RefreshAccum >= 0.25f)
+	{
+		RefreshAccum = 0.f;
+		Refresh();
+	}
+}
+
+bool UStudyShelfWidget::HandlePurchaseResult(int32 ItemId, bool bSuccess, const FString& Body)
+{
+	if (!bOpen || !bPurchasePending || ItemId != PendingItemId) { return false; }
+	bPurchasePending = false;
+	if (bSuccess)
+	{
+		PendingSlot = INDEX_NONE;
+		PendingItemId = INDEX_NONE;
+		ShowList();
+		Refresh();
+	}
+	else if (DetailText)
+	{
+		DetailText->SetText(FText::FromString(Body));
+	}
+	return true;
+}
+
 void UStudyShelfWidget::DoBuy()
 {
-	UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
-	if (!GI || !GI->Shelf.IsValidIndex(PendingSlot))
-	{
-		return;
-	}
-
-	FShelfSlot& RowRef = GI->Shelf[PendingSlot];
-	if (RowRef.bSold)
+	const StudyEconomy::FView View = StudyEconomy::Read(GetOwningPlayer());
+	if (!View.bValid || bPurchasePending || !View.Shelf().IsValidIndex(PendingSlot)) { return; }
+	const FShelfSlot& SelectedShelfItem = View.Shelf()[PendingSlot];
+	if (SelectedShelfItem.bSold || PendingShelfDay != View.ShelfDay || SelectedShelfItem.Item.ItemId != PendingItemId)
 	{
 		ShowList();
 		Refresh();
 		return;
 	}
-
-	if (GI->Cash < RowRef.Item.Price)
+	if (View.Cash < SelectedShelfItem.Item.Price)
 	{
-		// 钱不够：留在详情页，刷新说明
-		if (DetailText)
+		if (DetailText) { DetailText->SetText(FText::FromString(FString::Printf(TEXT("钱不够。\n\n要 %d 币，你只有 %d 币。"), SelectedShelfItem.Item.Price, View.Cash))); }
+		return;
+	}
+	if (View.bMultiplayer)
+	{
+		if (AstudyPlayerController* PC = Cast<AstudyPlayerController>(GetOwningPlayer()))
 		{
-			DetailText->SetText(FText::FromString(FString::Printf(
-				TEXT("钱不够。\n\n要 %d 币，你只有 %d 币。"), RowRef.Item.Price, GI->Cash)));
+			bPurchasePending = true;
+			if (DetailText) { DetailText->SetText(FText::FromString(TEXT("正在确认购买……"))); }
+			PC->RequestM2EconomyTrade(OwnerMerchant, EStudyTradeAction::BuyCraft, 0.f, 0.f, PendingItemId, PendingShelfDay);
 		}
 		return;
 	}
-
-	GI->Cash -= RowRef.Item.Price;
-
-	FHandicraftItem Bought = RowRef.Item;
-	Bought.bAppraised = false;
-	GI->HandicraftBag.Add(Bought);
-
-	RowRef.bSold = true;
-	RowRef.BuyerName = TEXT("你");
-
-	UGameplayStatics::PlaySound2D(this, StudySounds::Cash(), 0.8f);
-
-	UE_LOG(LogTemp, Log, TEXT("[Shelf] 买下 %s（%.0f g，%d 币，报 %.0f%%，真实 %.0f%%）"),
-		*UstudyGameInstance::GetCategoryName(Bought.Category), Bought.NominalGrams, Bought.Price,
-		Bought.DeclaredPurity * 100.f, Bought.RealPurity * 100.f);
-
-	ShowList();
-	Refresh();
+	UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
+	if (!GI) { return; }
+	const StudyEconomy::FResult Outcome = StudyEconomy::Execute(StudyEconomy::ForSolo(*GI), EStudyTradeAction::BuyCraft,
+		0.f, 0.f, PendingItemId, PendingShelfDay, TEXT("你"));
+	if (Outcome.bSuccess)
+	{
+		if (!Outcome.Feed.IsEmpty()) { GI->PushFeed(TEXT("你") + Outcome.Feed); }
+		UGameplayStatics::PlaySound2D(this, StudySounds::Cash(), 0.8f);
+		PendingSlot = INDEX_NONE;
+		PendingItemId = INDEX_NONE;
+		ShowList();
+		Refresh();
+	}
+	else if (DetailText)
+	{
+		DetailText->SetText(FText::FromString(Outcome.Body));
+	}
 }
 
 void UStudyShelfWidget::OnBuyClicked()
@@ -421,6 +462,8 @@ void UStudyShelfWidget::OnBuyClicked()
 void UStudyShelfWidget::OnBackClicked()
 {
 	PendingSlot = -1;
+	PendingItemId = INDEX_NONE;
+	bPurchasePending = false;
 	ShowList();
 	Refresh();
 }

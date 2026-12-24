@@ -7,6 +7,11 @@
 #include "studyGameInstance.h"
 #include "StudyRun.h"
 #include "StudySounds.h"
+#include "StudyMerchantDialog.h"
+#include "StudyEconomy.h"
+#include "studyPlayerController.h"
+#include "studyMultiplayerPlayerState.h"
+#include "studyMultiplayerGameMode.h"
 
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -649,10 +654,19 @@ int32 ARouletteTable::IndexOfNumber(int32 Number) const
 
 // ==================== 对话 ====================
 
+void ARouletteTable::ResetSharedDialogState()
+{
+	if (!bSpinning && Stage != EStage::CalibrateInput)
+	{
+		Stage = EStage::Idle;
+		PendingBet = 0;
+	}
+}
+
 void ARouletteTable::BuildDialog(AstudyCharacter* Character)
 {
-	UstudyGameInstance* GI = GetRun(this);
-	if (!GI || !Character)
+	const StudyEconomy::FView View = StudyEconomy::Read(Character ? Cast<APlayerController>(Character->GetController()) : nullptr);
+	if (!View.bValid || !Character)
 	{
 		return;
 	}
@@ -672,26 +686,12 @@ void ARouletteTable::BuildDialog(AstudyCharacter* Character)
 
 	if (Stage == EStage::PickColor)
 	{
-		const FString Body = FString::Printf(
-			TEXT("押注：%d 币\n现金：%d 币\n\n押哪个颜色？\n"
-				 "· 红 / 黑：中了返还 2 倍\n"
-				 "· 绿：中了返还 %d 倍"),
-			PendingBet, GI->Cash, GreenMultiplier);
-
-		Character->OpenOptionDialog(DisplayName, Body,
-			{
-				TEXT("押红"),
-				TEXT("押黑"),
-				FString::Printf(TEXT("押绿（%d 倍）"), GreenMultiplier),
-				TEXT("算了")
-			});
+		Character->OpenOptionDialog(DisplayName, StudyMerchantDialog::RouletteColorBody(PendingBet, View.Cash, GreenMultiplier),
+			StudyMerchantDialog::RouletteColorOptions(GreenMultiplier));
 		return;
 	}
 
-	FString Body = FString::Printf(
-		TEXT("「坐下玩一把？」\n\n现金：%d 币\n"
-			 "37 格：18 红 18 黑，0 是绿。\n红黑 1 赔 1，绿 %d 倍。"),
-		GI->Cash, GreenMultiplier);
+	FString Body = StudyMerchantDialog::RouletteMainBody(View.Cash, GreenMultiplier);
 
 	// 网格没指时在页面上提醒一句（只在没指的时候出现）
 	if (!RotorMesh || !RotorMesh->GetStaticMesh())
@@ -700,25 +700,23 @@ void ARouletteTable::BuildDialog(AstudyCharacter* Character)
 	}
 
 	// 校准模式：让人一眼看出现在是强制号码，不是随机
-	if (DebugForceNumber >= 0)
+	if (!View.bMultiplayer && DebugForceNumber >= 0)
 	{
 		Body += FString::Printf(TEXT("\n\n[调试] 强制号码 %d（校准时用，改回 -1 恢复正常）"), DebugForceNumber);
 	}
 
-	Character->OpenOptionDialog(DisplayName, Body,
-		{ TEXT("押一注"), TEXT("算了") });
+	Character->OpenOptionDialog(DisplayName, Body, StudyMerchantDialog::RouletteMainOptions());
 }
 
 void ARouletteTable::AskBet(AstudyCharacter* Character, const FString& Warning)
 {
-	UstudyGameInstance* GI = GetRun(this);
-	if (!GI || !Character)
+	const StudyEconomy::FView View = StudyEconomy::Read(Character ? Cast<APlayerController>(Character->GetController()) : nullptr);
+	if (!View.bValid || !Character)
 	{
 		return;
 	}
 
-	GI->Cash = FMath::Max(GI->Cash, 0);
-	if (GI->Cash <= 0)
+	if (View.Cash <= 0)
 	{
 		Stage = EStage::Idle;
 		ShowResult(Character, TEXT("你身上一分钱都没有。\n\n先去矿里挖一趟再回来。"));
@@ -730,15 +728,15 @@ void ARouletteTable::AskBet(AstudyCharacter* Character, const FString& Warning)
 	const FString Head = Warning.IsEmpty() ? FString() : (Warning + TEXT("\n\n"));
 
 	Character->SetDialogNumberStyle(TEXT("押"), TEXT("赌注"), TEXT("币"));
-	Character->SetDialogNumberEnabled(static_cast<float>(GI->Cash));
+	Character->SetDialogNumberEnabled(static_cast<float>(View.Cash));
 
 	Character->OpenNumberDialog(DisplayName,
-		Head + FString::Printf(TEXT("押多少？\n\n现金：%d 币"), GI->Cash),
+		Head + StudyMerchantDialog::RouletteAmountBody(View.Cash),
 		TEXT("下注金额（币）"),
-		static_cast<float>(GI->Cash));
+		static_cast<float>(View.Cash));
 
 	// 默认填一个方便的手气注：1000 或全部家当（取小）
-	Character->SetDialogNumberPrefill(static_cast<float>(FMath::Min(1000, GI->Cash)));
+	Character->SetDialogNumberPrefill(static_cast<float>(FMath::Min(1000, View.Cash)));
 
 	// OpenNumberDialog 之前 DialogChoose 已经把 DialogMerchant 清了，这里重新认领
 	Character->SetDialogMerchant(this);
@@ -746,16 +744,17 @@ void ARouletteTable::AskBet(AstudyCharacter* Character, const FString& Warning)
 
 void ARouletteTable::OnDialogNumber(AstudyCharacter* Character, float Value)
 {
-	UstudyGameInstance* GI = GetRun(this);
-	if (!GI || !Character)
+	const StudyEconomy::FView View = StudyEconomy::Read(Character ? Cast<APlayerController>(Character->GetController()) : nullptr);
+	if (!View.bValid || !Character)
 	{
 		return;
 	}
 
+	if (!FMath::IsFinite(Value) || static_cast<double>(Value) > MAX_int32) { AskBet(Character, TEXT("金额超出可输入范围。")); return; }
 	const int32 Bet = FMath::RoundToInt(Value);
 
 	// ---- 校准模式：这个数字是"球实际停在几号" ----
-	if (Stage == EStage::CalibrateInput)
+	if (!View.bMultiplayer && Stage == EStage::CalibrateInput)
 	{
 		const int32 SeenNumber = FMath::Clamp(Bet, 0, 36);
 
@@ -790,9 +789,9 @@ void ARouletteTable::OnDialogNumber(AstudyCharacter* Character, float Value)
 		return;
 	}
 
-	if (Bet > GI->Cash)
+	if (Bet > View.Cash)
 	{
-		AskBet(Character, FString::Printf(TEXT("你只有 %d 币，押不了 %d。"), GI->Cash, Bet));
+		AskBet(Character, FString::Printf(TEXT("你只有 %d 币，押不了 %d。"), View.Cash, Bet));
 		return;
 	}
 
@@ -869,26 +868,63 @@ void ARouletteTable::BeginSpinToNumber(int32 Number, float InDuration, bool bInV
 	BallSweep = -(360.f * FMath::Max(BallTurns, 0.f)
 		+ FMath::Fmod(BallStartYaw - BallLandingYaw + 1440.f, 360.f));
 
+	FStudyRouletteSpinPlan Plan = GetSpinPlan();
+	Plan.Duration = FMath::Max(InDuration, 0.1f);
+	ApplySpinPlan(Plan, bInVisualOnly);
+}
+
+FStudyRouletteSpinPlan ARouletteTable::GetSpinPlan() const
+{
+	FStudyRouletteSpinPlan Plan;
+	Plan.Number = ResultNumber;
+	Plan.StartYaw = StartYaw;
+	Plan.TotalSpin = TotalSpin;
+	Plan.BallStartYaw = BallStartYaw;
+	Plan.BallSweep = BallSweep;
+	Plan.BallLandingYaw = BallLandingYaw;
+	Plan.LandingLocalYaw = LastLandingLocalYaw;
+	Plan.Duration = ActiveSpinDuration;
+	return Plan;
+}
+
+void ARouletteTable::ApplySpinPlan(const FStudyRouletteSpinPlan& Plan, bool bInVisualOnly)
+{
+	ResultNumber = Plan.Number;
+	ResultIndex = IndexOfNumber(ResultNumber);
+	StartYaw = Plan.StartYaw;
+	TotalSpin = Plan.TotalSpin;
+	BallStartYaw = Plan.BallStartYaw;
+	BallSweep = Plan.BallSweep;
+	BallLandingYaw = Plan.BallLandingYaw;
+	LastLandingLocalYaw = Plan.LandingLocalYaw;
 	bSpinning = true;
 	bVisualOnlySpin = bInVisualOnly;
-	ActiveSpinDuration = FMath::Max(InDuration, 0.1f);
+	ActiveSpinDuration = FMath::Max(Plan.Duration, 0.1f);
 	SpinTime = 0.f;
 	SetActorTickEnabled(true);
 }
 
 void ARouletteTable::StartSpin(AstudyCharacter* Character, int32 Color)
 {
-	UstudyGameInstance* GI = GetRun(this);
-	if (!GI || !Character)
-	{
-		return;
-	}
-
-	if (PendingBet <= 0 || GI->Cash < PendingBet)
+	if (!Character || bSpinning) { return; }
+	AstudyPlayerController* PC = Cast<AstudyPlayerController>(Character->GetController());
+	const StudyEconomy::FView View = StudyEconomy::Read(PC);
+	if (!View.bValid || !StudyRules::CanPlaceRouletteBet(View.Cash, PendingBet, Color, GreenMultiplier))
 	{
 		Stage = EStage::Idle;
+		ShowResult(Character, TEXT("下注金额不合法或现金不足。"));
 		return;
 	}
+	if (View.bMultiplayer)
+	{
+		const int32 Bet = PendingBet;
+		Stage = EStage::Idle;
+		PendingBet = 0;
+		PC->RequestRouletteBet(Bet, static_cast<EStudyRouletteColor>(Color));
+		return;
+	}
+	UstudyGameInstance* GI = GetRun(this);
+	if (!GI) { return; }
 
 	// ① 先把钱扣掉（押注已经离开口袋）
 	GI->Cash -= PendingBet;
@@ -896,7 +932,7 @@ void ARouletteTable::StartSpin(AstudyCharacter* Character, int32 Color)
 	// ② 先摇结果，再演动画。
 	const int32 ChosenNumber = DebugForceNumber >= 0
 		? FMath::Clamp(DebugForceNumber, 0, GRoulettePockets - 1)
-		: FMath::RandRange(0, GRoulettePockets - 1);
+		: StudyRules::RollRoulettePocket();
 	BeginSpinToNumber(ChosenNumber, SpinDuration, false);
 
 	// ③ 记下这一注，等停稳再结算（视觉和到账同一刻）
@@ -913,18 +949,47 @@ void ARouletteTable::StartSpin(AstudyCharacter* Character, int32 Color)
 		BallLandingYaw, TotalSpin);
 }
 
-void ARouletteTable::PlayM2ResultSpin(int32 InResultNumber)
+void ARouletteTable::PlayM2ResultSpin(const FStudyRouletteSpinPlan& Plan)
 {
-	// M2 的结果由服务器权威生成。本端只复现同一落点，不碰 GI 或现金。
+	// The listen host is already executing the authoritative spin; do not
+	// overwrite its pending bettor or trajectory when its own RPC arrives.
+	if (HasAuthority() && bM2AuthoritativeSpin) { return; }
 	PendingBet = 0;
 	PendingColor = -1;
 	PendingPayout = 0;
 	SpinningChar = nullptr;
 	Stage = EStage::Idle;
-
-	BeginSpinToNumber(InResultNumber, SpinDuration, true);
+	ApplySpinPlan(Plan, true);
 	UGameplayStatics::PlaySound2D(this, StudySounds::Click(), 0.8f);
-	UE_LOG(LogTemp, Log, TEXT("[Roulette][M2] 本端表现转动：结果=%d号，时长=%.1fs"), ResultNumber, ActiveSpinDuration);
+}
+
+bool ARouletteTable::StartM2AuthoritativeSpin(AstudyMultiplayerPlayerState* Bettor, int32 Bet, EStudyRouletteColor Color, int32 ForcedNumber)
+{
+	if (!HasAuthority() || !Bettor || bSpinning
+		|| !StudyRules::CanPlaceRouletteBet(Bettor->Cash, Bet, static_cast<int32>(Color), GreenMultiplier)) { return false; }
+	Bettor->Cash -= Bet;
+	Bettor->ForceNetUpdate();
+	PendingBet = Bet;
+	PendingColor = static_cast<int32>(Color);
+	PendingPayout = 0;
+	M2SpinningPlayer = Bettor;
+	bM2AuthoritativeSpin = true;
+	SpinningChar = nullptr;
+	Stage = EStage::Idle;
+	const int32 Number = ForcedNumber >= 0 ? FMath::Clamp(ForcedNumber, 0, 36) : StudyRules::RollRoulettePocket();
+	BeginSpinToNumber(Number, SpinDuration, false);
+	if (GetNetMode() != NM_DedicatedServer)
+	{
+		UGameplayStatics::PlaySound2D(this, StudySounds::Click(), 0.8f);
+	}
+	return true;
+}
+
+void ARouletteTable::FinishM2ForcedSmokeSpin()
+{
+	if (!HasAuthority() || !bM2AuthoritativeSpin || !bSpinning) { return; }
+	UpdateSpinVisual(1.f);
+	FinishSpin();
 }
 
 void ARouletteTable::UpdateSpinVisual(float Ease)
@@ -984,17 +1049,8 @@ void ARouletteTable::Tick(float DeltaSeconds)
 	}
 }
 
-void ARouletteTable::FinishSpin()
+int32 ARouletteTable::ResolveLandingColor(bool& bFromSurface) const
 {
-	bSpinning = false;
-	Stage = EStage::Idle;
-
-	UstudyGameInstance* GI = GetRun(this);
-	if (!GI)
-	{
-		return;
-	}
-
 	// 结果 = 球压着什么颜色。三种取法，从最可靠往下退：
 	//   ① 几何表（逐三角形分析出来的"角度→颜色"，不需要校准）
 	//   ② 盘面材质射线（需要轮盘有碰撞体）
@@ -1025,7 +1081,7 @@ void ARouletteTable::FinishSpin()
 		FinalColor = PocketColorOf(ResultNumber);
 	}
 
-	const bool bFromSurface = (ColorSource != TEXT("角度映射"));
+	bFromSurface = (ColorSource != TEXT("角度映射"));
 
 	// 红黑对调：如果球明明停在红格、结果却报黑（或反过来），勾上这一个就对了。绿不受影响。
 	if (bSwapRedBlack)
@@ -1040,24 +1096,39 @@ void ARouletteTable::FinishSpin()
 		}
 	}
 
-	const bool bWon = (FinalColor == PendingColor);
-	PendingPayout = bWon ? (PendingBet * (PendingColor == 2 ? GreenMultiplier : 2)) : 0;
+	return FinalColor;
+}
 
-	// 赛季统计：净盈亏（赢了是 +返还-押注，输了是 -押注）
-	GI->RouletteProfit += (PendingPayout - PendingBet);
-
-	if (bWon)
+void ARouletteTable::FinishSpin()
+{
+	bSpinning = false;
+	Stage = EStage::Idle;
+	bool bFromSurface = false;
+	const int32 FinalColor = ResolveLandingColor(bFromSurface);
+	if (bM2AuthoritativeSpin)
 	{
-		GI->Cash += PendingPayout;
-		UGameplayStatics::PlaySound2D(this, StudySounds::Cash(), 0.9f);
+		AstudyMultiplayerPlayerState* Player = M2SpinningPlayer.Get();
+		const int32 Bet = PendingBet;
+		const EStudyRouletteColor BetColor = static_cast<EStudyRouletteColor>(PendingColor);
+		bM2AuthoritativeSpin = false;
+		M2SpinningPlayer.Reset();
+		PendingBet = 0;
+		PendingColor = -1;
+		if (AstudyMultiplayerGameMode* GM = GetWorld() ? GetWorld()->GetAuthGameMode<AstudyMultiplayerGameMode>() : nullptr)
+		{
+			GM->CompleteM2RouletteSpin(Player, Bet, BetColor, ResultNumber, static_cast<EStudyRouletteColor>(FinalColor), bFromSurface, GreenMultiplier);
+		}
+		return;
 	}
+	UstudyGameInstance* GI = GetRun(this);
+	if (!GI) { return; }
 
+	const bool bWon = FinalColor == PendingColor;
+	PendingPayout = StudyRules::SettleRoulettePayout(GI->Cash, GI->RouletteProfit, PendingBet, PendingColor, FinalColor, GreenMultiplier);
+	if (bWon) { UGameplayStatics::PlaySound2D(this, StudySounds::Cash(), 0.9f); }
 	const int32 PocketColor = FinalColor;
-
-	UE_LOG(LogTemp, Log,
-		TEXT("[Roulette] 判定：球下读出 %s（来源=%s），你押 %s → %s，结算 %d 币"),
-		*ColorName(FinalColor), *ColorSource,
-		*ColorName(PendingColor), bWon ? TEXT("中") : TEXT("没中"), PendingPayout);
+	UE_LOG(LogTemp, Log, TEXT("[Roulette] 判定：球下读出 %s，你押 %s → %s，结算 %d 币"),
+		*ColorName(FinalColor), *ColorName(PendingColor), bWon ? TEXT("中") : TEXT("没中"), PendingPayout);
 
 	// 校准模式：转完先问"球停在几号"，不弹普通结果页
 	AstudyCharacter* Char = SpinningChar.Get();
@@ -1085,30 +1156,9 @@ void ARouletteTable::FinishSpin()
 		return;
 	}
 
-	FString Body;
-	if (bFromSurface)
-	{
-		// 颜色是从盘面上读出来的，就不报具体号码（号码是贴图，代码读不到，乱报会矛盾）
-		Body = FString::Printf(TEXT("球停在%s格\n\n你押%s，%s\n\n"),
-			*ColorName(PocketColor), *ColorName(PendingColor),
-			bWon ? TEXT("中了") : TEXT("没中"));
-	}
-	else
-	{
-		Body = FString::Printf(TEXT("「%d —— %s」\n\n你押%s，%s\n\n"),
-			ResultNumber, *ColorName(PocketColor), *ColorName(PendingColor),
-			bWon ? TEXT("中了") : TEXT("没中"));
-	}
-
-	if (bWon)
-	{
-		Body += FString::Printf(TEXT("返还 %d 币（押 %d）\n现金：%d 币"),
-			PendingPayout, PendingBet, GI->Cash);
-	}
-	else
-	{
-		Body += FString::Printf(TEXT("押的 %d 币没了\n现金：%d 币"), PendingBet, GI->Cash);
-	}
+	// 从盘面采样到颜色时不报号码（贴图上的号码可能尚未校准）。
+	FString Body = StudyMerchantDialog::RouletteResultBody(bFromSurface ? INDEX_NONE : ResultNumber,
+		ColorName(PocketColor), ColorName(PendingColor), PendingBet, PendingPayout, GI->Cash);
 
 	GI->PushFeed(FString::Printf(TEXT("你在轮盘押%s %d 币，%s"),
 		*ColorName(PendingColor), PendingBet, bWon ? TEXT("赢了") : TEXT("输了")));
@@ -1123,7 +1173,7 @@ void ARouletteTable::FinishSpin()
 	UE_LOG(LogTemp, Log, TEXT("[Roulette] 结算 %s %d 币（现金 %d）"),
 		bWon ? TEXT("返还") : TEXT("输掉"), bWon ? PendingPayout : PendingBet, GI->Cash);
 
-	if (Char)
+	if (Char && (!Char->IsDialogOpen() || Char->GetDialogTitle() == DisplayName))
 	{
 		ShowResult(Char, Body);
 	}

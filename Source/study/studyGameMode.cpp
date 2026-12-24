@@ -18,6 +18,7 @@
 #include "MineGenerator.h"
 #include "StudyMineLevel.h"
 #include "Merchant.h"
+#include "RouletteTable.h"
 #include "GameFramework/PlayerStart.h"
 #include "EngineUtils.h"
 #include "studyCharacter.h"
@@ -104,9 +105,12 @@ void AstudyGameMode::BeginPlay()
 		GI->bJoinFailedFallback = true;
 		if (UStudyLanRoomSubsystem* Rooms = GI->GetSubsystem<UStudyLanRoomSubsystem>()) { Rooms->CloseHostedRoom(); Rooms->CancelSearch(); }
 		GI->M2RoomCode.Reset();
-		GI->LastJoinError = GI->M2JoinCode.IsEmpty()
-			? FString(TEXT("创建本地服务器失败，请重试。"))
-			: FString::Printf(TEXT("连接失败：无法加入房间 %s。请检查主机是否在线与局域网连接，然后重试。"), *GI->M2JoinCode);
+		if (GI->LastJoinError.IsEmpty())
+		{
+			GI->LastJoinError = GI->M2JoinCode.IsEmpty()
+				? FString(TEXT("创建本地服务器失败，请重试。"))
+				: FString::Printf(TEXT("连接失败：无法加入房间 %s。请检查主机是否在线与局域网连接，然后重试。"), *GI->M2JoinCode);
+		}
 		GI->bMainMenuDone = false;
 		GI->bMultiplayerMode = true;
 		GS->SetPhase(EGamePhase::WaitingToStart);
@@ -429,7 +433,7 @@ void AstudyGameMode::Tick(float DeltaSeconds)
 	}
 
 	// 睡醒后的「昨日播报」：等角色就绪、且没有别的对话框时弹出来，弹完就清
-	if (GI && !GI->PendingReport.IsEmpty())
+	if (GI && !bFinalSettlementRequested && !GI->PendingReport.IsEmpty())
 	{
 		if (AstudyCharacter* Char = Cast<AstudyCharacter>(UGameplayStatics::GetPlayerCharacter(this, 0)))
 		{
@@ -438,17 +442,26 @@ void AstudyGameMode::Tick(float DeltaSeconds)
 				const FString Report = GI->PendingReport;
 				GI->PendingReport.Reset();
 
-				// 播报不长可读：先把上一轮的商人摘掉（免得点「知道了」被当成又点了他菜单第 0 项），
-				// 再让正文进可滚动区域（信息多的时候能滚）。
-				Char->SetDialogMerchant(nullptr);
-				Char->OpenOptionDialog(TEXT("醒 了"), Report, { TEXT("知道了") });
-				Char->SetDialogBodyScrollable(true);
+				Char->OpenMorningReport(Report);
 			}
 		}
 	}
 
 	if (!GS || !GI || GS->GetPhase() != EGamePhase::InProgress)
 	{
+		return;
+	}
+	// A return already scheduled owns its fee, collection and travel. In
+	// particular, do not re-charge the late-return fee on every transition frame.
+	if (bReturnToCampPending)
+	{
+		return;
+	}
+	// The clock/AI market stop at the settlement request; only a previously
+	// accepted physical wheel spin may finish before we take the snapshot.
+	if (bFinalSettlementRequested)
+	{
+		EndMatch();
 		return;
 	}
 	if (StudyMineLevel::IsProceduralMineWorld(GetWorld()))
@@ -482,6 +495,16 @@ void AstudyGameMode::Tick(float DeltaSeconds)
 	const FString MapName = GetWorld() ? GetWorld()->GetMapName() : FString();
 	if (MapName.Contains(TEXT("Mine")) && GI->IsDayOver())
 	{
+		// The mine-guide's voluntary-return timer has already been scheduled
+		// before closing time. Let that transition finish instead of adding a
+		// second travel timer/late fee during its 1.5s black screen.
+		if (GI->MineTimeLeft <= 0.f && GI->MineStopClockMinutes <= 0.f)
+		{
+			if (const AstudyCharacter* ReturningPlayer = Cast<AstudyCharacter>(UGameplayStatics::GetPlayerCharacter(this, 0)))
+			{
+				if (ReturningPlayer->IsTransitioning()) { return; }
+			}
+		}
 		GI->MineTimeLeft = 0.f;
 		GI->MineStopClockMinutes = 0.f;
 
@@ -533,30 +556,97 @@ void AstudyGameMode::EndMatch()
 {
 	AstudyGameState* GS = GetStudyGameState();
 	UstudyGameInstance* GI = Cast<UstudyGameInstance>(UGameplayStatics::GetGameInstance(this));
-	if (!GS || !GI || GS->GetPhase() == EGamePhase::Finished)
+	if (!GS || !GI || GS->GetPhase() == EGamePhase::Finished || bReturnToCampPending)
+	{
+		return;
+	}
+	// On the natural last-day deadline the mine-return code still collects
+	// carried gold, charges any one late fee, and returns to camp first.
+	if (GI->DayIndex >= UstudyGameInstance::TotalDays && GI->IsDayOver()
+		&& GetWorld() && GetWorld()->GetMapName().Contains(TEXT("Mine")))
 	{
 		return;
 	}
 
-	// 剩下没卖的金重按当时的黑市到手价折算（含日价 + 砸价 + 好感度）
-	const float UnsoldGrams = GI->GoldGrams;
-	const int32 UnsoldCash = FMath::RoundToInt(UnsoldGrams * GI->GetFencePricePerGram());
-
-	GI->Cash += UnsoldCash;
-	GI->GoldGrams = 0.f;
-	GI->bRunFinished = true;
-
-	// 黑社会的放数：还没还的部分，直接从最终金额里扣掉
-	const int32 LoanDebt = GI->GetLoanOwed();
-	if (LoanDebt > 0)
+	// A roulette stake is debited at StartSpin but payout is applied at
+	// FinishSpin. Do not capture partially-settled cash or advance rivals while
+	// an already-accepted last spin completes. Block fresh actions via the
+	// existing transition UI, without changing the wheel or its actual result.
+	float RemainingSpin = 0.f;
+	bool bWheelSpinning = false;
+	if (UWorld* World = GetWorld())
 	{
-		GI->Cash -= LoanDebt;
-		GI->LoanBalance = 0.f;		// 结清，免得结算面板之外的地方再扣一次
+		for (TActorIterator<ARouletteTable> It(World); It; ++It)
+		{
+			if (It->IsSpinning())
+			{
+				bWheelSpinning = true;
+				RemainingSpin = FMath::Max(RemainingSpin, It->GetRemainingSpinSeconds());
+			}
+		}
 	}
+	AstudyCharacter* FinalPlayerCharacter = Cast<AstudyCharacter>(UGameplayStatics::GetPlayerCharacter(this, 0));
+	if (bWheelSpinning)
+	{
+		if (!bFinalSettlementRequested && FinalPlayerCharacter)
+		{
+			FinalPlayerCharacter->CloseDialog();
+			FinalPlayerCharacter->ShowTransition(TEXT("最后一注正在结算……"), FMath::Max(0.25f, RemainingSpin + 0.25f));
+		}
+		bFinalSettlementRequested = true;
+		return;
+	}
+
+	// Freeze all rows from the same pre-liquidation state. BuildAssetStandings
+	// includes carried and stashed gold as well as listed crafts and debt.
+	TArray<FStudyFinalStanding> Standings = GI->BuildAssetStandings();
+	const FStudyFinalStanding* LocalRow = Standings.FindByPredicate(
+		[](const FStudyFinalStanding& Row) { return Row.SlotIndex == 0; });
+	if (!ensureMsgf(LocalRow, TEXT("Solo settlement must contain the local player's asset row")))
+	{
+		return;
+	}
+
+	// Preserve existing cash liquidation: only gold is sold at its current
+	// fence price, and owed loans are subtracted. Unliquidated craft assets are
+	// reflected in final NetAssets, not silently converted to additional cash.
+	// Use the captured values (including the shared rounding rule) so the
+	// settlement ledger and actual cash/debt cannot disagree.
+	const float UnsoldGrams = GI->GoldGrams + GI->StashedGoldGrams
+		+ (FinalPlayerCharacter ? FinalPlayerCharacter->GetCarriedGoldGrams() : 0.f);
+	const int64 UnsoldCash64 = LocalRow->GoldValue;
+	const int64 LoanDebt64 = FMath::Max<int64>(0, LocalRow->LoanDebt);
+	const int64 FinalCash64 = LocalRow->Cash + UnsoldCash64 - LoanDebt64;
+	const auto LegacyCashRange = [](int64 Value)
+	{
+		return static_cast<int32>(FMath::Clamp<int64>(Value, MIN_int32, MAX_int32));
+	};
+	const int32 UnsoldCash = LegacyCashRange(UnsoldCash64);
+	const int32 LoanDebt = LegacyCashRange(LoanDebt64);
+
+	// The normal Camp return has already merged its stash. This also handles
+	// debug/forced settlement with carried gold or a residual stash: we have
+	// accounted for it exactly once in the frozen row, so collect/clear those
+	// stores without applying its value to cash a second time.
+	UstudyGameInstance::CollectCarriedGoldFromPlayers(GetWorld());
+	GI->Cash = LegacyCashRange(FinalCash64);
+	GI->GoldGrams = 0.f;
+	GI->StashedGoldGrams = 0.f;
+	GI->LoanBalance = 0.f;
+	GI->bRunFinished = true;
+	bFinalSettlementRequested = false;
 
 	GS->SetFinalUnsoldCash(UnsoldCash);
 	GS->SetFinalLoanDebt(LoanDebt);
 	GS->SetFinalCash(GI->Cash);
+	GS->SetFinalStandings(MoveTemp(Standings));
+	if (FinalPlayerCharacter)
+	{
+		// Stop an old merchant/result popup or transition from covering the
+		// final standings. R remains bound to the existing restart flow.
+		FinalPlayerCharacter->CloseDialog();
+		FinalPlayerCharacter->ShowTransition(FString(), 0.f);
+	}
 	GS->SetPhase(EGamePhase::Finished);
 
 	UGameplayStatics::PlaySound2D(this, StudySounds::GameOver(), 0.9f);

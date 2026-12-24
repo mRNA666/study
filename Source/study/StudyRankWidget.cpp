@@ -4,6 +4,11 @@
 #include "UI/StudyUIFactory.h"
 #include "studyCharacter.h"
 #include "studyGameInstance.h"
+#include "studyGameState.h"
+#include "studyMultiplayerPlayerState.h"
+#include "StudyAssetRanking.h"
+#include "GameFramework/PlayerController.h"
+#include "Engine/World.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -124,78 +129,61 @@ void UStudyRankWidget::Hide()
 
 void UStudyRankWidget::Refresh()
 {
-	UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
-	if (!GI)
+	const UWorld* World = GetWorld();
+	const APlayerController* PC = GetOwningPlayer();
+	const UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
+	if (!World)
 	{
 		return;
 	}
 
-	struct FEntry
+	TArray<FStudyFinalStanding> List;
+	int32 MySlot = 0;
+	float FenceQuote = 0.f;
+	float DailyRate = 0.f;
+	float FenceFloor = 0.f;
+	bool bHasMarket = false;
+	const bool bMultiplayer = World->GetNetMode() != NM_Standalone;
+	if (bMultiplayer)
 	{
-		FString Name;
-		int32 Asset = 0;
-		bool bMe = false;
-	};
-
-	TArray<FEntry> List;
-
-	// 自己和对手走同一个口径（GetMyAssetTotal / GetRivalAssetTotal）：
-	//   现金 + 仓库/暂存/身上背着的金 + 工艺品账面价（没鉴定过按黑商报的含金量）
-	// 这样 Tab 和每日播报永远是同一个数，不会再对不上。
-	FEntry Me;
-	Me.Name = TEXT("你");
-	Me.Asset = GI->GetMyAssetTotal();
-	Me.bMe = true;
-	List.Add(Me);
-
-	for (int32 i = 0; i < GI->Rivals.Num(); ++i)
-	{
-		FEntry E;
-		E.Name = GI->Rivals[i].Name;
-		E.Asset = GI->GetRivalAssetTotal(i);
-		List.Add(E);
+		const AstudyGameState* GS = World->GetGameState<AstudyGameState>();
+		const AstudyMultiplayerPlayerState* Me = PC ? PC->GetPlayerState<AstudyMultiplayerPlayerState>() : nullptr;
+		MySlot = Me ? Me->GetSlotIndex() : INDEX_NONE;
+		if (GS)
+		{
+			List = StudyAssetRanking::BuildMultiplayerStandings(GS);
+			if (Me)
+			{
+				FenceQuote = GS->GetFencePricePerGram(Me->FenceFavor);
+				DailyRate = GS->BlackMarketDailyRate;
+				FenceFloor = StudyRules::FenceTerms(Me->FenceFavor).FloorPrice;
+				bHasMarket = true;
+			}
+		}
 	}
-
-	// 资产从高到低
-	List.Sort([](const FEntry& A, const FEntry& B) { return A.Asset > B.Asset; });
+	else if (GI)
+	{
+		List = GI->BuildAssetStandings();
+		FenceQuote = GI->GetFencePricePerGram();
+		DailyRate = GI->BlackMarketDailyRate;
+		FenceFloor = GI->GetFenceFloorPrice();
+		bHasMarket = true;
+	}
 
 	const FLinearColor Gold = StudyUI::Theme().Accent;
 	const FLinearColor White = StudyUI::Theme().Text;
-
 	for (int32 i = 0; i < RowTexts.Num(); ++i)
 	{
-		if (!RowTexts[i])
-		{
-			continue;
-		}
-
+		if (!RowTexts[i]) { continue; }
 		if (List.IsValidIndex(i))
 		{
-			const FEntry& E = List[i];
-
-			if (E.bMe)
-			{
-				// 自己那一栏给精确值
-				RowTexts[i]->SetText(FText::FromString(
-					FString::Printf(TEXT("%d.  %-6s  %d"), i + 1, *E.Name, E.Asset)));
-			}
-			else
-			{
-				// 别人的资产只给一个模糊数（PRD §2.2：名次精确、金额模糊）
-				if (E.Asset >= 10000)
-				{
-					RowTexts[i]->SetText(FText::FromString(FString::Printf(
-						TEXT("%d.  %-6s  约 %.1f 万"),
-						i + 1, *E.Name, E.Asset / 10000.f)));
-				}
-				else
-				{
-					RowTexts[i]->SetText(FText::FromString(FString::Printf(
-						TEXT("%d.  %-6s  约 %d"), i + 1, *E.Name, E.Asset)));
-				}
-			}
-
-			RowTexts[i]->SetColorAndOpacity(FSlateColor(E.bMe ? Gold : White));
+			const FStudyFinalStanding& E = List[i];
+			const bool bMe = E.SlotIndex == MySlot;
+			FString Name = bMe ? FString(TEXT("你")) : E.Name;
+			if (!bMe && !E.bConnected) { Name += TEXT("（离线）"); }
+			const FString Amount = bMe ? FText::AsNumber(E.NetAssets).ToString() : StudyAssetRanking::FormatOpponentAssets(E.NetAssets);
+			RowTexts[i]->SetText(FText::FromString(FString::Printf(TEXT("%d.  %-6s  %s"), E.Rank, *Name, *Amount)));
+			RowTexts[i]->SetColorAndOpacity(FSlateColor(bMe ? Gold : White));
 		}
 		else
 		{
@@ -205,12 +193,10 @@ void UStudyRankWidget::Refresh()
 
 	if (MarketText)
 	{
-		// 和黑商对话框里那行必须一模一样：显示的必须是"实际到手单价"（含硬地板）。
-		// 以前显示的是"正规价的百分之多少"，加了地板之后会和真实报价对不上。
-		MarketText->SetText(FText::FromString(FString::Printf(
+		// Quote actual transaction price for the local player, including goodwill floor.
+		MarketText->SetText(bHasMarket ? FText::FromString(FString::Printf(
 			TEXT("黑市价：%d 币/g（今日基础 %.0f%%，有人抛售还会被砸，地板 %d）"),
-			FMath::RoundToInt(GI->GetFencePricePerGram()),
-			GI->BlackMarketDailyRate * 100.f,
-			FMath::RoundToInt(GI->GetFenceFloorPrice()))));
+			FMath::RoundToInt(FenceQuote), DailyRate * 100.f, FMath::RoundToInt(FenceFloor)))
+			: FText::FromString(TEXT("正在同步资产和市场行情…")));
 	}
 }

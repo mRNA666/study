@@ -47,6 +47,7 @@ public:
 
 	/** 黑商点「购买工艺品」：打开货架面板 */
 	void OpenShelf(class AMerchant* InOwner);
+	bool HandleShelfPurchaseResult(int32 ItemId, bool bSuccess, const FString& Body);
 
 	/** B：开关工艺品背包 */
 	void ToggleBag();
@@ -66,12 +67,16 @@ public:
 	/** 开局如果还没点过「开始游戏」，就弹主菜单 */
 	void ShowMainMenuIfNeeded();
 
+	/** 第12天终局：等待权威快照后显示一套可交互结算 UI。 */
+	void UpdateSettlementPanel();
+	bool IsSettlementOpen() const;
+
 private:
 	/** 画所有卸货区的红框和"卸货区"标签（屏幕空间投影，不需要任何资产） */
 	void DrawUnloadZones();
 
-	/** 结算面板：对局结束之后盖在屏幕中央 */
-	void DrawSettlement();
+	/** 终局锁定即禁止再打开旧面板；快照可能还在网络途中。 */
+	bool IsSettlementLocked() const;
 
 	/** 商人的对话框（选项列表 / 数字输入） */
 	void DrawDialog();
@@ -98,7 +103,13 @@ private:
 	UPROPERTY()
 	TObjectPtr<class UStudyBagWidget> BagPanel;
 
+	/** 终局账本独立于普通 HUD，覆盖其它所有界面。 */
+	UPROPERTY(Transient)
+	TObjectPtr<class UStudySettlementWidget> SettlementWidget;
+	bool bSettlementCreateAttempted = false;
+
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	/** 卸货区缓存。每 2 秒重扫一次，避免每帧 GetAllActorsOfClass */
 	TArray<TWeakObjectPtr<class AActor>> CachedZones;

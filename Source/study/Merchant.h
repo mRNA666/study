@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "StudyGameRules.h"
+#include "studyMatchTypes.h"
 #include "Merchant.generated.h"
 
 class UStaticMeshComponent;
@@ -109,7 +110,7 @@ public:
 	TArray<int32> AppraiseCandidates;
 
 	/** 正在报价的那一件（背包下标，-1 = 没在报） */
-	int32 PendingCraftSell = -1;
+	int32 PendingCraftSell = -1; // Stable ItemId from the selected row.
 
 	/** 名字（对话框标题） */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Merchant")
@@ -125,6 +126,9 @@ public:
 
 	static constexpr float NpcInteractionReachCm = 250.f;
 	bool IsNpc() const { return Kind != EMerchantKind::Bed && Kind != EMerchantKind::Roulette; }
+	/** These four roles use the original UI callbacks in either mode. */
+	bool UsesSharedEconomyDialog() const { return Kind == EMerchantKind::SellGold || Kind == EMerchantKind::LegitBuyer
+		|| Kind == EMerchantKind::Appraiser || Kind == EMerchantKind::Roulette; }
 
 	/** 隐藏白色机器人（床用它，自己另外摆一个长方体） */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Merchant")
@@ -142,11 +146,13 @@ public:
 
 	/** 玩家按 E 时调用。返回 true = 这次按键被消费掉了 */
 	bool Interact(AstudyCharacter* Character);
+	void OpenSharedDialogue(AstudyCharacter* Character);
 
 	// ---------------- 对话（子类重写这三条） ----------------
 
 	/** 决定弹什么内容、几个选项 */
 	virtual void BuildDialog(AstudyCharacter* Character);
+	virtual void ResetSharedDialogState() {}
 
 	/** 玩家选了第 Index 条（0 起） */
 	virtual void OnDialogOption(AstudyCharacter* Character, int32 Index);
@@ -187,10 +193,8 @@ protected:
 	/** 卖给正规买家：必验，按真实含金量全价 */
 	void SellHandicraftToLegit(AstudyCharacter* Character, int32 BagIndex);
 
-	void SellGold(float Grams);
-
-	/** 卖给正规买家：全额，但要吃配额 */
-	void SellGoldLegit(float Grams);
+	void SubmitSharedTrade(AstudyCharacter* Character, EStudyTradeAction Action, float Amount = 0.f,
+		float Brass = 0.f, int32 ItemId = INDEX_NONE);
 
 	// ---------------- 掺假（卖黄金的两级页面） ----------------
 

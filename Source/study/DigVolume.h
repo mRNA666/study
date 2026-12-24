@@ -267,6 +267,9 @@ protected :
 	void ApplyMeshResult(FStudyDigMeshResult&& Result, uint64 Version, bool bAsync);
 	void OnCollisionCookFinished(bool bSuccess);
 	void MarkCollisionReady(uint64 Version);
+	// Initial shared-cave mesh results are staged until a per-frame game-thread budget allows submission.
+	TSharedPtr<FStudyDigMeshResult, ESPMode::ThreadSafe> QueuedInitialMeshResult;
+	uint64 QueuedInitialMeshVersion = 0;
 	uint64 MeshRequestedVersion = 0;
 	uint64 MeshAppliedVersion = 0;
 	uint64 CollisionCookingVersion = 0;
