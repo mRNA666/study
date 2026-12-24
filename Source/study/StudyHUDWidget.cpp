@@ -585,7 +585,7 @@ void UStudyHUDWidget::Refresh()
 	if (!LastDisplayedLoad.IsSet() || LastDisplayedLoad.GetValue() != Load)
 	{
 		LastDisplayedLoad = Load;
-		if (WeightText) { WeightText->SetText(FText::FromString(FString::Printf(TEXT("%.1f / %.1f kg"), Weight, MaxWeight))); }
+		if (WeightText) { WeightText->SetText(FText::FromString(FString::Printf(TEXT("%.2f / %.1f kg"), Weight, MaxWeight))); }
 		if (PctText) { PctText->SetText(FText::FromString(FString::Printf(TEXT("%.0f%%"), Ratio * 100.f))); }
 		if (LoadBar) { LoadBar->SetPercent(FMath::Clamp(Ratio, 0.f, 1.f)); }
 	}

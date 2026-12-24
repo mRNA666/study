@@ -481,7 +481,7 @@ void AstudyCharacter::TryPickup()
 	if (CarriedWeightKg + Best->WeightKg > MaxCarryKg)
 	{
 		UE_LOG(LogTemplateCharacter, Warning,
-			TEXT("[Bag] 背包装不下 %.1f kg（当前 %.1f / %.1f）"),
+			TEXT("[Bag] 背包装不下 %.3f kg（当前 %.3f / %.1f）"),
 			Best->WeightKg, CarriedWeightKg, MaxCarryKg);
 		return;
 	}
@@ -501,7 +501,7 @@ void AstudyCharacter::TryPickup()
 		FMath::FRandRange(0.95f, 1.08f), PickupSoundStartTime);
 
 	UE_LOG(LogTemplateCharacter, Warning,
-		TEXT("[Bag] 捡起 %.1f kg %s（黄金 %.2f g）→ %.1f / %.1f kg（%.0f%%）移速 x%.2f"),
+		TEXT("[Bag] 捡起 %.3f kg %s（黄金 %.4f g）→ %.3f / %.1f kg（%.0f%%）移速 x%.2f"),
 		Added, bRubble ? TEXT("石渣") : TEXT("矿石"), GoldGrams,
 		CarriedWeightKg, MaxCarryKg,
 		(CarriedWeightKg / MaxCarryKg) * 100.0f,
@@ -516,7 +516,7 @@ float AstudyCharacter::UnloadAll(){
 	}
 
 	UE_LOG(LogTemplateCharacter, Warning,
-		TEXT("[Bag] 卸货：放下 %.1f kg，交回 %.2f g 黄金"), CarriedWeightKg, Delivered);
+		TEXT("[Bag] 卸货：放下 %.3f kg，交回 %.4f g 黄金"), CarriedWeightKg, Delivered);
 
 	CarriedWeightKg = 0.f;
 	CarriedGoldGrams = 0.f;
@@ -1467,7 +1467,7 @@ void AstudyCharacter::ServerRequestPickup_Implementation(ADropItem* TargetDrop)
 
 	if (PS->CarriedWeightKg + TargetDrop->WeightKg > MaxCarryKg + 0.01f)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("[M2Dig] 拒绝拾取：%s 背包已满（%.1f + %.1f > %.1f kg）"),
+		UE_LOG(LogTemp, Warning, TEXT("[M2Dig] 拒绝拾取：%s 背包已满（%.3f + %.3f > %.1f kg）"),
 			*GetNameSafe(this), PS->CarriedWeightKg, TargetDrop->WeightKg, MaxCarryKg);
 		return;
 	}
@@ -1477,7 +1477,7 @@ void AstudyCharacter::ServerRequestPickup_Implementation(ADropItem* TargetDrop)
 	PS->CarriedWeightKg += AddedWeight;
 	PS->CarriedGoldGrams += AddedGold;
 
-	UE_LOG(LogTemp, Log, TEXT("[M2Dig] Pickup OK：%s slot=%d 捡起 %s +%.1fkg +%.2fg → 背负 %.1f/%.1fkg 黄金 %.2fg"),
+	UE_LOG(LogTemp, Log, TEXT("[M2Dig] Pickup OK：%s slot=%d 捡起 %s +%.3fkg +%.4fg → 背负 %.3f/%.1fkg 黄金 %.4fg"),
 		*GetNameSafe(this), PS->GetSlotIndex(), *GetNameSafe(TargetDrop),
 		AddedWeight, AddedGold, PS->CarriedWeightKg, MaxCarryKg, PS->CarriedGoldGrams);
 	TargetDrop->Destroy();

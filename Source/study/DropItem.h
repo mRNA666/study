@@ -21,6 +21,35 @@ struct FProceduralGoldDropVisual
 };
 
 /**
+ * Procedural gold drop rules. All three values are driven by the actual gold-bearing
+ * volume carved from the rock (OreVolumeCm3) — not by the rock brush volume, the fixed
+ * legacy size tiers, or the clamped visual mesh volume.
+ */
+namespace StudyGoldDropRules
+{
+	/** 4000 cm³ of excavated gold ore yields 1 g of recoverable gold. */
+	inline constexpr float CubicCentimetersPerGoldGram = 4000.f;
+	/** 1000 cm³ of excavated gold ore weighs 1 kg (1 g/cm³ for the game's ore). */
+	inline constexpr float CubicCentimetersPerKilogram = 1000.f;
+
+	inline float WeightKgFromOreVolume(float OreVolumeCm3)
+	{
+		return FMath::Max(0.f, OreVolumeCm3) / CubicCentimetersPerKilogram;
+	}
+
+	inline float GoldGramsFromOreVolume(float OreVolumeCm3)
+	{
+		return FMath::Max(0.f, OreVolumeCm3) / CubicCentimetersPerGoldGram;
+	}
+
+	/** Visual-only silhouette size; clamping here must never change weight or gold value. */
+	inline float VisualVolumeCm3FromOreVolume(float OreVolumeCm3)
+	{
+		return FMath::Clamp(OreVolumeCm3 * .5f, 125.f, 8000.f);
+	}
+}
+
+/**
  * 挖下来的一块石头。
  * 由 ADigVolume::DigAt 生成，带着重量和含金系数，等着玩家来捡。
  */
@@ -40,7 +69,7 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Drop")
 	TArray<TObjectPtr<UStaticMesh>> RockMeshes;
 
-	/** 重量（kg）。由 ADigVolume 按"这一下挖掉的体积"决定 */
+	/** 重量（kg）。程序化黄金按这一镐实际挖掉的金矿体积计算；旧矿石仍按档位。 */
 	UPROPERTY(VisibleAnywhere, Replicated, BlueprintReadOnly, Category = "Drop")
 	float WeightKg = 0.0f;
 
@@ -82,12 +111,13 @@ public:
 
 	/**
 	 * 初始化一块掉落的石头。
-	 * @param InWeightKg      重量（kg）。同时作为物理质量，越重越难被踢飞
+	 * @param InWeightKg      旧矿石重量（kg）。程序化黄金会按 InOreVolumeCm3 重算
 	 * @param InGoldContent   含金系数 0~1
 	 * @param TargetSizeCm    目标尺寸（最长边，厘米）。不管源模型多大都会缩放到这个尺寸
 	 * @param InMaterial      材质（可选）。传 nullptr 就沿用模型自带的材质
 	 * @param InGoldGrams     旧版矿石由 ADigVolume 计算的黄金克数
-	 * @param InOreVolumeCm3  程序化黄金从岩壁切下的体积，用于生成掉落物并计算克数
+	 * @param InOreVolumeCm3  实际从岩壁切下的含金矿体积；决定重量、黄金克数，
+	 *                        并单独控制外观网格体积（外观的限幅不影响数值）
 	 */
 	void InitDrop(float InWeightKg, float InGoldContent, float TargetSizeCm,
 		UMaterialInterface* InMaterial = nullptr, float InGoldGrams = 0.0f, bool bDeferLaunch = false,

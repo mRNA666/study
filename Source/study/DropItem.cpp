@@ -223,7 +223,7 @@ void ADropItem::ApplyDropVisual()
 		if (GoldVisual.VolumeCm3 <= 0.f) { return; }
 		BuildProceduralGoldVisual();
 		ApplyDropCollisionPolicy();
-		GoldMeshComp->SetMassOverrideInKg(NAME_None, FMath::Max(WeightKg, .05f), true);
+		GoldMeshComp->SetMassOverrideInKg(NAME_None, FMath::Max(WeightKg, .001f), true);
 		GoldMeshComp->SetSimulatePhysics(!bPendingPhysics);
 		return;
 	}
@@ -259,11 +259,12 @@ void ADropItem::InitDrop(float InWeightKg, float InGoldContent, float TargetSize
 	WeightKg = InWeightKg;
 	if (GoldMeshComp && InOreVolumeCm3 > 0.f)
 	{
-		constexpr float CubicCentimetersPerGoldGram = 3200.f;
+		// Numerical value and physical weight use the whole excavated gold-ore volume.
+		// Only the silhouette volume is clamped; clamping it must not create/destroy value.
+		WeightKg = StudyGoldDropRules::WeightKgFromOreVolume(InOreVolumeCm3);
 		GoldVisual.Seed = FMath::RandRange(1, MAX_int32 - 1);
-		// Preserve the 1:2 visual volume ratio within practical pickup sizes.
-		GoldVisual.VolumeCm3 = FMath::Clamp(InOreVolumeCm3 * .5f, 125.f, 8000.f);
-		GoldGrams = GoldVisual.VolumeCm3 / CubicCentimetersPerGoldGram;
+		GoldVisual.VolumeCm3 = StudyGoldDropRules::VisualVolumeCm3FromOreVolume(InOreVolumeCm3);
+		GoldGrams = StudyGoldDropRules::GoldGramsFromOreVolume(InOreVolumeCm3);
 		GoldContent = 0.f;
 		bIsRubble = false;
 		VisualScale = FVector::OneVector;
@@ -355,7 +356,7 @@ void ADropItem::ActivateDropPhysics(const FVector& AirDirection)
 	Body->SetSimulatePhysics(true);
 	Body->SetEnableGravity(true);
 	Body->SetUseCCD(true);
-	Body->SetMassOverrideInKg(NAME_None, FMath::Max(WeightKg, .05f), true);
+	Body->SetMassOverrideInKg(NAME_None, FMath::Max(WeightKg, .001f), true);
 	Body->SetPhysicsLinearVelocity(FVector::ZeroVector);
 	Body->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
 	const FVector Impulse = AirDirection.GetSafeNormal() * 35.0 + FVector(0,0,12.0);

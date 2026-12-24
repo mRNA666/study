@@ -253,7 +253,7 @@ void ABagHUD::DrawHUD()
 	// ---------------- 对准石头时显示信息 ----------------
 	if (Focused)
 	{
-		const FString InfoText = FString::Printf(TEXT("%.1f kg   %s   [E] 拾取"),
+		const FString InfoText = FString::Printf(TEXT("%.2f kg   %s   [E] 拾取"),
 			Focused->WeightKg, *Focused->GetPickupDescription());
 
 		// 画在准星下方一点。用 Canvas 的 StrLen 估算宽度，让文字水平居中
@@ -300,7 +300,7 @@ void ABagHUD::DrawHUD()
 	};
 
 	const FString BagLabel = TEXT("背包");
-	const FString WeightVal = FString::Printf(TEXT("%.1f / %.1f kg"), Weight, MaxWeight);
+	const FString WeightVal = FString::Printf(TEXT("%.2f / %.1f kg"), Weight, MaxWeight);
 	const FString PctVal = FString::Printf(TEXT("%.0f%%"), Ratio * 100.f);
 	const FString GoldLabel = TEXT("金重");
 	const FString GoldVal = FString::Printf(TEXT("%.1f g"), GoldGrams);
