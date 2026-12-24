@@ -12,7 +12,6 @@ class UInputComponent;
 class USkeletalMeshComponent;
 class UCameraComponent;
 class USpotLightComponent;
-class UStaticMeshComponent;
 class UInputAction;
 class AMerchant;
 class ADropItem;
@@ -36,12 +35,9 @@ class AstudyCharacter : public ACharacter
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
 	UCameraComponent* FirstPersonCameraComponent;
 
-	/**
-	 * M1 联机骨架的占位身体：仓库里没有角色美术资源时，让其他客户端也能看见你。
-	 * 只对“其他玩家”可见（OwnerNoSee）；有第三人称骨骼网格时自动隐藏。
-	 */
+	/** 角色蓝图缺少第三人称网格时，其他玩家看到的模板机器人。 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
-	TObjectPtr<UStaticMeshComponent> MultiplayerFallbackBody;
+	TObjectPtr<USkeletalMeshComponent> MultiplayerMannequinBody;
 
 protected:
 

@@ -13,12 +13,14 @@
 #include "MineElevator.h"
 #include "StudyMineMinimap.h"
 #include "StudyMineLevel.h"
+#include "StudyPlayerIdentity.h"
 #include "DropItem.h"
 #include "BagHUD.h"
 #include "StudySounds.h"
 #include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
 #include "Blueprint/WidgetTree.h"
+#include "Blueprint/WidgetLayoutLibrary.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/VerticalBox.h"
@@ -67,6 +69,12 @@ void UStudyHUDWidget::BuildLayout()
 {
 	UCanvasPanel* Root = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass());
 	WidgetTree->RootWidget = Root;
+	NameplateCanvas = WidgetTree->ConstructWidget<UCanvasPanel>();
+	NameplateCanvas->SetVisibility(ESlateVisibility::HitTestInvisible);
+	NameplateCanvas->SetClipping(EWidgetClipping::ClipToBounds);
+	UCanvasPanelSlot* NameplateSlot = Root->AddChildToCanvas(NameplateCanvas);
+	NameplateSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
+	NameplateSlot->SetOffsets(FMargin(0.f));
 	// Camp remains the persistent world in multiplayer; create the widget here
 	// and only show it while the local player is actually inside the mine.
 	{
@@ -464,6 +472,7 @@ void UStudyHUDWidget::Refresh()
 	const bool bProceduralMineWorld = StudyMineLevel::IsSandstoneWorld(GetWorld());
 	if (!Character)
 	{
+		if (NameplateCanvas) { NameplateCanvas->SetVisibility(ESlateVisibility::Collapsed); }
 		if (bProceduralMineWorld && GetWorld()->GetNetMode() == NM_Standalone)
 		{
 			if (LoadingText) { LoadingText->SetText(FText::FromString(TEXT("正在开挖矿洞……"))); }
@@ -1123,6 +1132,106 @@ void UStudyHUDWidget::Refresh()
 
 	// 最后一步：按"现在到底开着什么界面"把输入状态重算一遍（绝对量写回，永远自愈）
 	SyncInputMode(bWasLoading);
+	RefreshNameplates(*Character, GS);
+}
+
+void UStudyHUDWidget::RefreshNameplates(AstudyCharacter& Viewer, const AstudyGameState* State)
+{
+	APlayerController* PC = GetOwningPlayer();
+	if (!NameplateCanvas || !PC || !GetWorld()) { return; }
+	const ABagHUD* HUD = Cast<ABagHUD>(PC->GetHUD());
+	if (bWasLoading || (HUD && HUD->IsMenuOpen()) || (State && State->GetPhase() == EGamePhase::Finished))
+	{
+		NameplateCanvas->SetVisibility(ESlateVisibility::Collapsed);
+		return;
+	}
+	NameplateCanvas->SetVisibility(ESlateVisibility::HitTestInvisible);
+	const AstudyMultiplayerPlayerState* LocalPS = Viewer.GetPlayerState<AstudyMultiplayerPlayerState>();
+	const bool bInMine = LocalPS ? LocalPS->IsInMine() : StudyMineLevel::IsSandstoneWorld(GetWorld());
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	PC->GetPlayerViewPoint(ViewLocation, ViewRotation);
+	const FVector2D ViewSize = NameplateCanvas->GetCachedGeometry().GetLocalSize();
+	TSet<TWeakObjectPtr<AActor>, DefaultKeyFuncs<TWeakObjectPtr<AActor>>, TInlineSetAllocator<16>> Visible;
+
+	const auto PlaceName = [&](AActor& Target, const FString& Name, const FVector& Anchor,
+		const FLinearColor& Color, float RangeCm, bool bThroughWalls)
+	{
+		if (Name.IsEmpty() || FVector::DistSquared(ViewLocation, Anchor) > FMath::Square(double(RangeCm))) { return; }
+		FVector2D Position;
+		if (!UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(PC, Anchor, Position, true)
+			|| Position.X < 0.f || Position.Y < 0.f || Position.X > ViewSize.X || Position.Y > ViewSize.Y)
+		{
+			return;
+		}
+		if (!bThroughWalls)
+		{
+			FCollisionQueryParams Params(SCENE_QUERY_STAT(StudyNameplate), false, &Viewer);
+			Params.AddIgnoredActor(&Target);
+			if (GetWorld()->LineTraceTestByChannel(ViewLocation, Anchor, ECC_Visibility, Params)) { return; }
+		}
+
+		const TWeakObjectPtr<AActor> Key(&Target);
+		UTextBlock* Label = Nameplates.FindOrAdd(Key).Get();
+		if (!Label)
+		{
+			Label = StudyUI::Text(WidgetTree, Name, 16, Color, true);
+			FSlateFontInfo Font = Label->GetFont();
+			Font.OutlineSettings.OutlineSize = 2;
+			Font.OutlineSettings.OutlineColor = FLinearColor(0.f, 0.f, 0.f, .9f);
+			Label->SetFont(Font);
+			Place(NameplateCanvas, Label, FVector2D::ZeroVector, FVector2D(.5f, 1.f), Position);
+			Nameplates[Key] = Label;
+		}
+		else if (Label->GetText().ToString() != Name)
+		{
+			Label->SetText(FText::FromString(Name));
+		}
+		Label->SetColorAndOpacity(FSlateColor(Color));
+		Label->SetVisibility(ESlateVisibility::HitTestInvisible);
+		CastChecked<UCanvasPanelSlot>(Label->Slot)->SetPosition(Position);
+		Visible.Add(Key);
+	};
+
+	if (LocalPS && State)
+	{
+		for (APlayerState* Entry : State->PlayerArray)
+		{
+			const AstudyMultiplayerPlayerState* PS = Cast<AstudyMultiplayerPlayerState>(Entry);
+			if (!PS || PS == LocalPS || !PS->IsAlive() || PS->IsInMine() != bInMine) { continue; }
+			if (AstudyCharacter* Character = Cast<AstudyCharacter>(PS->GetPawn()))
+			{
+				const double Height = Character->GetSimpleCollisionHalfHeight() + 23.0;
+				PlaceName(*Character, PS->GetPlayerName(), Character->GetActorLocation() + FVector(0, 0, Height),
+					StudyPlayerIdentity::Color(PS->NameColorIndex), bInMine ? 8000.f : 2500.f, bInMine);
+			}
+		}
+	}
+	if (!bInMine)
+	{
+		for (TActorIterator<AMerchant> It(GetWorld()); It; ++It)
+		{
+			AMerchant* Merchant = *It;
+			if (Merchant->IsHidden() || !Merchant->IsNpc() || Merchant->Kind == EMerchantKind::MineGuide) { continue; }
+			FVector Center, Extent;
+			Merchant->GetActorBounds(false, Center, Extent);
+			PlaceName(*Merchant, Merchant->DisplayName, Center + FVector(0, 0, Extent.Z + 18.0),
+				StudyUI::Theme().Accent, 1800.f, false);
+		}
+	}
+	for (auto It = Nameplates.CreateIterator(); It; ++It)
+	{
+		UTextBlock* Label = It.Value().Get();
+		if (!It.Key().IsValid() || !Label)
+		{
+			if (Label) { Label->RemoveFromParent(); }
+			It.RemoveCurrent();
+		}
+		else if (!Visible.Contains(It.Key()))
+		{
+			Label->SetVisibility(ESlateVisibility::Collapsed);
+		}
+	}
 }
 
 // ---------------- 交互 ----------------

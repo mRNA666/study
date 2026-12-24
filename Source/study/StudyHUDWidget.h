@@ -77,6 +77,9 @@ protected:
 	 * 所以这里每帧先 Reset 成 0，再按当前状态决定要不要重新加 1，任何人都算错不了。
 	 */
 	void SyncInputMode(bool bLoading);
+	void RefreshNameplates(AstudyCharacter& Viewer, const AstudyGameState* State);
+	UPROPERTY() TObjectPtr<UCanvasPanel> NameplateCanvas;
+	TMap<TWeakObjectPtr<AActor>, TWeakObjectPtr<UTextBlock>> Nameplates;
 
 	AstudyCharacter* GetStudyCharacter() const;
 	AstudyGameState* GetStudyState() const;

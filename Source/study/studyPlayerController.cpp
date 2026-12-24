@@ -26,6 +26,8 @@
 #include "Merchant.h"
 #include "StudyMerchantDialog.h"
 #include "RouletteTable.h"
+#include "studyGameInstance.h"
+#include "StudyPlayerIdentity.h"
 
 namespace
 {
@@ -110,12 +112,31 @@ void AstudyPlayerController::Tick(float DeltaSeconds)
 
 	const AstudyGameState* GS = GetWorld()->GetGameState<AstudyGameState>();
 	const AstudyMultiplayerPlayerState* LocalPS = GetPlayerState<AstudyMultiplayerPlayerState>();
-	if (!GS || !LocalPS || !GS->bM2MineLoadRequested)
+	if (LocalPS && LocalPS->GetSlotIndex() >= 0 && IdentitySubmittedFor.Get() != LocalPS)
+	{
+		if (const UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>())
+		{
+			IdentitySubmittedFor = GetPlayerState<APlayerState>();
+			ServerSetPlayerIdentity(GI->LocalPlayerName, GI->LocalNameColorIndex);
+		}
+	}
+	if (!GS || !LocalPS)
 	{
 		return;
 	}
 
 	const int32 Revision = GS->M2MineRevision;
+	if (M2MineClientStreamingRevision > 0
+		&& (!GS->bM2MineLoadRequested || M2MineClientStreamingRevision != Revision))
+	{
+		StudyMineLevel::ReleaseSandstone(GetWorld());
+		M2MineClientStreamingRevision = 0;
+	}
+	if (!GS->bM2MineLoadRequested
+		|| (!HasAuthority() && !bM2MineEntryPending && M2MineClientStreamingRevision != Revision))
+	{
+		return;
+	}
 	if (M2MineSeenRevision != Revision)
 	{
 		// 换日清场或新一天首次生成都会改版本；上一天已上报的标志必须作废。
@@ -125,6 +146,7 @@ void AstudyPlayerController::Tick(float DeltaSeconds)
 	}
 
 	if (bM2MineReadyReported) { return; }
+	if (!HasAuthority()) { M2MineClientStreamingRevision = Revision; }
 	bool bLoadFailed = false;
 	ULevel* MineLevel = StudyMineLevel::EnsureSandstoneLoaded(GetWorld(), bLoadFailed);
 	if (bLoadFailed && bM2MineEntryPending)
@@ -168,6 +190,17 @@ void AstudyPlayerController::Tick(float DeltaSeconds)
 		TEXT("[M2Mine] 客户端矿洞网格就绪：%d/%d 块，版本=%d，slot=%d，帧=%llu"),
 		Ready, GS->M2MineExpectedVolumes, Revision, LocalPS->GetSlotIndex(),
 		static_cast<unsigned long long>(GFrameCounter));
+}
+
+void AstudyPlayerController::ServerSetPlayerIdentity_Implementation(const FString& Name, uint8 ColorIndex)
+{
+	AstudyMultiplayerPlayerState* PS = GetPlayerState<AstudyMultiplayerPlayerState>();
+	if (!PS || PS->GetSlotIndex() < 0 || bPlayerIdentityAccepted) { return; }
+	bPlayerIdentityAccepted = true;
+	const FString CleanName = StudyPlayerIdentity::SanitizeName(Name);
+	if (!CleanName.IsEmpty()) { PS->SetPlayerName(CleanName); }
+	PS->NameColorIndex = StudyPlayerIdentity::SanitizeColor(ColorIndex);
+	PS->ForceNetUpdate();
 }
 
 bool AstudyPlayerController::IsM2MineEntryLoading() const

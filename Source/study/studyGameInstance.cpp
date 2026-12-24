@@ -7,6 +7,34 @@
 #include "Kismet/GameplayStatics.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "Misc/ConfigCacheIni.h"
+#include "StudyPlayerIdentity.h"
+
+namespace
+{
+	constexpr const TCHAR* PlayerIdentitySection = TEXT("Study.PlayerIdentity");
+}
+
+void UstudyGameInstance::Init()
+{
+	Super::Init();
+	if (!GConfig) { return; }
+	GConfig->GetString(PlayerIdentitySection, TEXT("Name"), LocalPlayerName, GGameUserSettingsIni);
+	int32 ColorIndex = 0;
+	GConfig->GetInt(PlayerIdentitySection, TEXT("Color"), ColorIndex, GGameUserSettingsIni);
+	LocalPlayerName = StudyPlayerIdentity::SanitizeName(LocalPlayerName);
+	LocalNameColorIndex = StudyPlayerIdentity::SanitizeColor(ColorIndex);
+}
+
+void UstudyGameInstance::SavePlayerIdentity(const FString& Name, int32 ColorIndex)
+{
+	LocalPlayerName = StudyPlayerIdentity::SanitizeName(Name);
+	LocalNameColorIndex = StudyPlayerIdentity::SanitizeColor(ColorIndex);
+	if (!GConfig) { return; }
+	GConfig->SetString(PlayerIdentitySection, TEXT("Name"), *LocalPlayerName, GGameUserSettingsIni);
+	GConfig->SetInt(PlayerIdentitySection, TEXT("Color"), LocalNameColorIndex, GGameUserSettingsIni);
+	GConfig->Flush(false, GGameUserSettingsIni);
+}
 
 void UstudyGameInstance::ResetRun()
 {

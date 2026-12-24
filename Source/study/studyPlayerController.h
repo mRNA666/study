@@ -254,6 +254,9 @@ protected:
 	void ServerM2MineMeshesReady(int32 Revision);
 
 	UFUNCTION(Server, Reliable)
+	void ServerSetPlayerIdentity(const FString& Name, uint8 ColorIndex);
+
+	UFUNCTION(Server, Reliable)
 	void ServerRequestUnload();
 
 	UFUNCTION(Server, Reliable)
@@ -305,6 +308,9 @@ protected:
 	// ---------------- M2 每日共享矿洞：客户端就绪握手 ----------------
 	/** 本端最近一次看到的矿洞实例版本；版本变化时重新等待本端全部矿块就绪。 */
 	int32 M2MineSeenRevision = 0;
+	int32 M2MineClientStreamingRevision = 0;
+	TWeakObjectPtr<APlayerState> IdentitySubmittedFor;
+	bool bPlayerIdentityAccepted = false;
 	/** 仅客户端：当前版本是否已经上报过就绪（每个版本只报一次）。 */
 	bool bM2MineReadyReported = false;
 	float M2MineMeshProgress = 0.f;

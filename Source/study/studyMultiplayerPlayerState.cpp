@@ -239,6 +239,7 @@ void AstudyMultiplayerPlayerState::OnRep_Zone()
 void AstudyMultiplayerPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(AstudyMultiplayerPlayerState, NameColorIndex);
 
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, SlotIndex);
 

@@ -255,6 +255,11 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "UI")
 	float HeadLightScale = 1.f;
 
+	virtual void Init() override;
+	void SavePlayerIdentity(const FString& Name, int32 ColorIndex);
+	FString LocalPlayerName;
+	uint8 LocalNameColorIndex = 0;
+
 	// ---------------- 工艺品 ----------------
 
 	/** 当天的 8 件货 */

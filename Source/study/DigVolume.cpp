@@ -342,7 +342,122 @@ struct FStudyDigMeshResult
 	double ComputeMs = 0.0;
 };
 
-static bool PruneSmallContinuousRockFragments(UE::Geometry::FDynamicMesh3& Mesh, double MinVolumeCm3)
+struct FRockFragment
+{
+	FBox Bounds = FBox(ForceInit);
+	double SignedVolumeTimesSix = 0.0;
+	bool bClosed = true;
+
+	bool CanBeSmallFlake(double MinVolumeCm3) const
+	{
+		const FVector Dimensions = Bounds.GetSize();
+		const double Thickness = Dimensions.GetMin();
+		const double Length = Dimensions.GetMax();
+		const double Width = Dimensions.X + Dimensions.Y + Dimensions.Z - Thickness - Length;
+		return (Length <= 40.0 && Dimensions.X * Dimensions.Y * Dimensions.Z <= MinVolumeCm3)
+			|| (Thickness <= 32.0 && Width <= 95.0 && Length <= 170.0);
+	}
+
+	bool IsSmallSolid(double MinVolumeCm3) const
+	{
+		// The rock field is inverted for Marching Cubes. This sign distinguishes rock from enclosed air.
+		return bClosed && SignedVolumeTimesSix > 0.0
+			&& (SignedVolumeTimesSix <= 6.0 * MinVolumeCm3 || CanBeSmallFlake(MinVolumeCm3));
+	}
+};
+
+static FRockFragment MeasureRockFragment(const UE::Geometry::FDynamicMesh3& Mesh, TConstArrayView<int32> Triangles,
+	double MinVolumeCm3)
+{
+	using namespace UE::Geometry;
+	FRockFragment Fragment;
+	for (int32 Tid : Triangles)
+	{
+		const FIndex3i Edges = Mesh.GetTriEdges(Tid);
+		Fragment.bClosed &= !Mesh.IsBoundaryEdge(Edges.A) && !Mesh.IsBoundaryEdge(Edges.B) && !Mesh.IsBoundaryEdge(Edges.C);
+		const FIndex3i Vertices = Mesh.GetTriangle(Tid);
+		const FVector A = Mesh.GetVertex(Vertices.A);
+		const FVector B = Mesh.GetVertex(Vertices.B);
+		const FVector C = Mesh.GetVertex(Vertices.C);
+		Fragment.Bounds += A;
+		Fragment.Bounds += B;
+		Fragment.Bounds += C;
+		if (Fragment.bClosed)
+		{
+			Fragment.SignedVolumeTimesSix += FVector::DotProduct(A, FVector::CrossProduct(C, B));
+		}
+		else if (!Fragment.CanBeSmallFlake(MinVolumeCm3))
+		{
+			break;
+		}
+	}
+	return Fragment;
+}
+
+static bool IsDetachedAcrossChunkBoundary(const FDigFieldView& Field, const UE::Geometry::FDynamicMesh3& Mesh,
+	TConstArrayView<int32> Triangles, const FBox& Bounds, double MinVolumeCm3)
+{
+	using namespace UE::Geometry;
+	// Sample the immutable rock in a small region on the original lattice. Only remove the
+	// current piece if all its vertices belong to a closed fragment in that larger region.
+	const double Step = Field.SampleStepCm;
+	const double HalfSize = Field.SizeCm * .5;
+	const auto Floor = [Step, HalfSize](double Value)
+	{
+		return FMath::FloorToDouble((Value + HalfSize) / Step) * Step - HalfSize;
+	};
+	const auto Ceil = [Step, HalfSize](double Value)
+	{
+		return FMath::CeilToDouble((Value + HalfSize) / Step) * Step - HalfSize;
+	};
+	const FBox SampleBounds = Bounds.ExpandBy(3.0 * Step);
+	FMarchingCubes Probe;
+	Probe.Reset();
+	Probe.CubeSize = Step;
+	Probe.bParallelCompute = false;
+	Probe.bEnableValueCaching = true;
+	Probe.Bounds = FAxisAlignedBox3d(
+		FVector(Floor(SampleBounds.Min.X), Floor(SampleBounds.Min.Y), Floor(SampleBounds.Min.Z)),
+		FVector(Ceil(SampleBounds.Max.X), Ceil(SampleBounds.Max.Y), Ceil(SampleBounds.Max.Z)) - FVector(Step * .5));
+	Probe.Implicit = [&Field](const FVector3d& P) { return -Field.Layout->RockDistance(Field.MinePoint(P)); };
+	Probe.Generate();
+	FDynamicMesh3 ProbeMesh;
+	if (!ProbeMesh.Copy(&Probe) || ProbeMesh.TriangleCount() == 0) { return false; }
+
+	const auto VertexKey = [](const FVector& P)
+	{
+		return FIntVector(FMath::RoundToInt(P.X * 100.0), FMath::RoundToInt(P.Y * 100.0), FMath::RoundToInt(P.Z * 100.0));
+	};
+	TSet<FIntVector> CandidateVertices;
+	for (int32 Tid : Triangles)
+	{
+		const FIndex3i Tri = Mesh.GetTriangle(Tid);
+		for (int32 Corner = 0; Corner < 3; ++Corner) { CandidateVertices.Add(VertexKey(Mesh.GetVertex(Tri[Corner]))); }
+	}
+	FMeshConnectedComponents Components(&ProbeMesh);
+	Components.FindConnectedTriangles();
+	for (int32 Index = 0; Index < Components.Num(); ++Index)
+	{
+		const TArray<int32>& Piece = Components.GetComponent(Index).Indices;
+		const FRockFragment Fragment = MeasureRockFragment(ProbeMesh, Piece, MinVolumeCm3);
+		if (!Fragment.IsSmallSolid(MinVolumeCm3)) { continue; }
+		TSet<FIntVector> Matched;
+		for (int32 Tid : Piece)
+		{
+			const FIndex3i Tri = ProbeMesh.GetTriangle(Tid);
+			for (int32 Corner = 0; Corner < 3; ++Corner)
+			{
+				const FIntVector Key = VertexKey(ProbeMesh.GetVertex(Tri[Corner]));
+				if (CandidateVertices.Contains(Key)) { Matched.Add(Key); }
+			}
+		}
+		if (Matched.Num() == CandidateVertices.Num()) { return true; }
+	}
+	return false;
+}
+
+static bool PruneSmallContinuousRockFragments(UE::Geometry::FDynamicMesh3& Mesh, const FDigFieldView& Field,
+	double MinVolumeCm3)
 {
 	using namespace UE::Geometry;
 	FMeshConnectedComponents Components(&Mesh);
@@ -351,33 +466,19 @@ static bool PruneSmallContinuousRockFragments(UE::Geometry::FDynamicMesh3& Mesh,
 	for (int32 Index = 0; Index < Components.Num(); ++Index)
 	{
 		const TArray<int32>& Triangles = Components.GetComponent(Index).Indices;
-		double SignedVolumeTimesSix = 0.0;
-		bool bClosed = true;
+		const FRockFragment Fragment = MeasureRockFragment(Mesh, Triangles, MinVolumeCm3);
+		const double HalfSize = Field.SizeCm * .5;
+		const bool bTouchesSeam = Fragment.Bounds.Min.GetMin() <= -HalfSize + UE_KINDA_SMALL_NUMBER
+			|| Fragment.Bounds.Max.GetMax() >= HalfSize - UE_KINDA_SMALL_NUMBER;
+		const bool bDetachedAtSeam = !Fragment.bClosed && Fragment.CanBeSmallFlake(MinVolumeCm3)
+			&& bTouchesSeam
+			&& IsDetachedAcrossChunkBoundary(Field, Mesh, Triangles, Fragment.Bounds, MinVolumeCm3);
+		if (!Fragment.IsSmallSolid(MinVolumeCm3) && !bDetachedAtSeam) { continue; }
 		for (int32 Tid : Triangles)
 		{
-			const FIndex3i Edges = Mesh.GetTriEdges(Tid);
-			if (Mesh.IsBoundaryEdge(Edges.A) || Mesh.IsBoundaryEdge(Edges.B) || Mesh.IsBoundaryEdge(Edges.C))
-			{
-				// Open surfaces can continue in a neighboring chunk.
-				bClosed = false;
-				break;
-			}
-			const FIndex3i Vertices = Mesh.GetTriangle(Tid);
-			const FVector A = Mesh.GetVertex(Vertices.A);
-			const FVector B = Mesh.GetVertex(Vertices.B);
-			const FVector C = Mesh.GetVertex(Vertices.C);
-			SignedVolumeTimesSix += FVector::DotProduct(A, FVector::CrossProduct(C, B));
+			Mesh.RemoveTriangle(Tid, /*bRemoveIsolatedVertices*/ true, /*bPreserveManifold*/ false);
 		}
-		// Marching Cubes receives -SDF: this winding gives solid rock positive
-		// volume and enclosed air cavities negative volume.
-		if (bClosed && SignedVolumeTimesSix > 0.0 && SignedVolumeTimesSix <= 6.0 * MinVolumeCm3)
-		{
-			for (int32 Tid : Triangles)
-			{
-				Mesh.RemoveTriangle(Tid, /*bRemoveIsolatedVertices*/ true, /*bPreserveManifold*/ false);
-			}
-			bPruned = true;
-		}
+		bPruned = true;
 	}
 	if (bPruned) { Mesh.CompactInPlace(); }
 	return bPruned;
@@ -555,7 +656,7 @@ static FStudyDigMeshResult BuildDigMesh(const FDigFieldView& Field, float Deplet
 		{
 			// Reuse the old 15 cm depletion size as a cube-equivalent volume.
 			const double Size = DepletedSizeCm;
-			Result.bPruned = PruneSmallContinuousRockFragments(Mesh, Size * Size * Size);
+			Result.bPruned = PruneSmallContinuousRockFragments(Mesh, Field, Size * Size * Size);
 		}
 		FDynamicMesh3& Gold = Result.GoldMesh;
 		BuildFixedGoldMesh(Field, Gold, Result.GoldBodies, Result.ExposedGold);

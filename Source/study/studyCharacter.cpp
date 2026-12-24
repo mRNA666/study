@@ -7,8 +7,7 @@
 #include "Components/BoxComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SpotLightComponent.h"
-#include "Components/StaticMeshComponent.h"
-#include "Engine/StaticMesh.h"
+#include "Engine/SkeletalMesh.h"
 #include "EnhancedInputComponent.h"
 #include "InputActionValue.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -233,23 +232,22 @@ AstudyCharacter::AstudyCharacter()
 	HeadLight->SetSpecularScale(0.25f);
 	HeadLight->SetCastShadows(true);
 
-	// 没有角色模型（别人 clone 仓库后没有 Content/Characters）时，其他玩家只能看到一个胶囊。
-	// 这里给远程视角加一个最简占位柱，让 M1 的“四人在同一世界互相看见”可验证。
-	// 它只对非拥有者可见（OwnerNoSee）；真模型存在时在 BeginPlay 里隐藏。
-	MultiplayerFallbackBody = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("MultiplayerFallbackBody"));
-	MultiplayerFallbackBody->SetupAttachment(GetCapsuleComponent());
-	MultiplayerFallbackBody->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	MultiplayerFallbackBody->SetGenerateOverlapEvents(false);
-	MultiplayerFallbackBody->SetOnlyOwnerSee(false);
-	MultiplayerFallbackBody->SetOwnerNoSee(true);
-	MultiplayerFallbackBody->SetRelativeLocation(FVector(0.f, 0.f, -12.f));
-	MultiplayerFallbackBody->SetRelativeScale3D(FVector(0.42f, 0.42f, 1.6f));
+	MultiplayerMannequinBody = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("MultiplayerMannequinBody"));
+	MultiplayerMannequinBody->SetupAttachment(GetCapsuleComponent());
+	MultiplayerMannequinBody->SetCollisionProfileName(FName("NoCollision"));
+	MultiplayerMannequinBody->SetGenerateOverlapEvents(false);
+	MultiplayerMannequinBody->SetOwnerNoSee(true);
+	MultiplayerMannequinBody->SetRelativeRotation(FRotator(0.f, -90.f, 0.f));
+	MultiplayerMannequinBody->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
 
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> FallbackCylinderMesh(
-		TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
-	if (FallbackCylinderMesh.Succeeded())
+	static ConstructorHelpers::FObjectFinderOptional<USkeletalMesh> MannyMesh(
+		TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"));
+	if (USkeletalMesh* MeshAsset = MannyMesh.Get())
 	{
-		MultiplayerFallbackBody->SetStaticMesh(FallbackCylinderMesh.Object);
+		MultiplayerMannequinBody->SetSkeletalMeshAsset(MeshAsset);
+		static ConstructorHelpers::FClassFinder<UAnimInstance> MannyAnimation(
+			TEXT("/Game/Characters/Mannequins/Anims/Unarmed/ABP_Unarmed"));
+		MultiplayerMannequinBody->SetAnimInstanceClass(MannyAnimation.Class);
 	}
 
 }
@@ -264,11 +262,13 @@ void AstudyCharacter::BeginPlay()
 {
 	Super::BeginPlay();
 
-	// M1：有完整角色网格就显示网格；没有网格才显示占位柱（只对远程玩家可见）。
-	if (MultiplayerFallbackBody)
+	if (MultiplayerMannequinBody)
 	{
 		const bool bHasThirdPersonMesh = GetMesh() && GetMesh()->GetSkeletalMeshAsset() != nullptr;
-		MultiplayerFallbackBody->SetVisibility(!bHasThirdPersonMesh);
+		const bool bShowMannequin = !bHasThirdPersonMesh && MultiplayerMannequinBody->GetSkeletalMeshAsset();
+		MultiplayerMannequinBody->SetRelativeLocation(FVector(0.f, 0.f, -GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight()));
+		MultiplayerMannequinBody->SetVisibility(bShowMannequin);
+		MultiplayerMannequinBody->SetComponentTickEnabled(bShowMannequin);
 	}
 
 #if !UE_BUILD_SHIPPING

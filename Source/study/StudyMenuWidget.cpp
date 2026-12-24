@@ -4,6 +4,7 @@
 #include "UI/StudyUIFactory.h"
 #include "studyCharacter.h"
 #include "studyGameInstance.h"
+#include "StudyPlayerIdentity.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -125,6 +126,25 @@ void UStudyMenuWidget::BuildLayout()
 		UButton* Btn = nullptr;
 		MenuUIRow(MainPage, MakeButton(WidgetTree, TEXT("开始游戏"), 360.f, 64.f, Btn, 26, EStudyButtonStyle::Primary));
 		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnStartClicked); }
+	}
+	{
+		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
+		PlayerNameBox = WidgetTree->ConstructWidget<UEditableTextBox>();
+		StudyUI::Input(PlayerNameBox, 19);
+		PlayerNameBox->SetHintText(FText::FromString(TEXT("用户名（最多 24 字符）")));
+		PlayerNameBox->OnTextCommitted.AddDynamic(this, &UStudyMenuWidget::OnNameCommitted);
+		UHorizontalBoxSlot* NameSlot = Row->AddChildToHorizontalBox(MenuUIWidthBox(WidgetTree, PlayerNameBox, 219.f));
+		NameSlot->SetVerticalAlignment(VAlign_Fill);
+		NameSlot->SetPadding(FMargin(0.f, 0.f, 8.f, 0.f));
+
+		UButton* ColorButton = nullptr;
+		Row->AddChildToHorizontalBox(MakeButton(WidgetTree, TEXT("名字颜色"), 133.f, 44.f, ColorButton, 18));
+		if (ColorButton)
+		{
+			PlayerNameColorText = Cast<UTextBlock>(ColorButton->GetChildAt(0));
+			ColorButton->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnNameColorClicked);
+		}
+		MenuUIRow(MainPage, Row, 2.f);
 	}
 	{
 		UButton* Btn = nullptr;
@@ -368,6 +388,7 @@ void UStudyMenuWidget::NativeConstruct()
 		if (HeadLightSlider) { HeadLightSlider->SetValue(GI->HeadLightScale); }
 	}
 	UpdateLabels();
+	RefreshIdentityControls();
 	if (!bMenuOpen)
 	{
 		SetVisibility(ESlateVisibility::Collapsed);
@@ -664,7 +685,41 @@ void UStudyMenuWidget::OnHeadLightChanged(float Value)
 
 void UStudyMenuWidget::OnStartClicked()
 {
+	if (PlayerNameBox) { OnNameCommitted(PlayerNameBox->GetText(), ETextCommit::Default); }
 	ShowPage(EStudyMenuPage::ModeSelect);
+}
+
+void UStudyMenuWidget::OnNameCommitted(const FText& Text, ETextCommit::Type)
+{
+	if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>())
+	{
+		GI->SavePlayerIdentity(Text.ToString(), GI->LocalNameColorIndex);
+		RefreshIdentityControls();
+	}
+}
+
+void UStudyMenuWidget::OnNameColorClicked()
+{
+	if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>())
+	{
+		const FString Name = PlayerNameBox ? PlayerNameBox->GetText().ToString() : GI->LocalPlayerName;
+		GI->SavePlayerIdentity(Name, (GI->LocalNameColorIndex + 1) % StudyPlayerIdentity::ColorCount);
+		RefreshIdentityControls();
+	}
+}
+
+void UStudyMenuWidget::RefreshIdentityControls()
+{
+	const UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
+	if (!GI) { return; }
+	if (PlayerNameBox) { PlayerNameBox->SetText(FText::FromString(GI->LocalPlayerName)); }
+	if (PlayerNameColorText)
+	{
+		static const TCHAR* ColorNames[] = {TEXT("颜色：白"), TEXT("颜色：蓝"), TEXT("颜色：绿"), TEXT("颜色：金"), TEXT("颜色：紫")};
+		const uint8 Index = StudyPlayerIdentity::SanitizeColor(GI->LocalNameColorIndex);
+		PlayerNameColorText->SetText(FText::FromString(ColorNames[Index]));
+		PlayerNameColorText->SetColorAndOpacity(FSlateColor(StudyPlayerIdentity::Color(Index)));
+	}
 }
 
 void UStudyMenuWidget::OnSinglePlayerClicked()

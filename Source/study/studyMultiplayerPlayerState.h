@@ -28,6 +28,9 @@ public:
 	UPROPERTY(ReplicatedUsing = OnRep_SlotIndex, BlueprintReadOnly, Category = "Multiplayer")
 	int32 SlotIndex = -1;
 
+	UPROPERTY(Replicated)
+	uint8 NameColorIndex = 0;
+
 	UFUNCTION(BlueprintPure, Category = "Multiplayer")
 	int32 GetSlotIndex() const { return SlotIndex; }
 

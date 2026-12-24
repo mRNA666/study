@@ -15,4 +15,5 @@ namespace StudyMineLevel
 
 	// Requests asynchronous load if necessary. Returns the visible child level only when ready.
 	ULevel* EnsureSandstoneLoaded(UWorld* World, bool& bLoadFailed);
+	void ReleaseSandstone(UWorld* World);
 }

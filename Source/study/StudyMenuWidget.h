@@ -62,6 +62,9 @@ protected:
 	virtual FReply NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
 
 	UFUNCTION() void OnStartClicked();
+	UFUNCTION() void OnNameCommitted(const FText& Text, ETextCommit::Type CommitMethod);
+	UFUNCTION() void OnNameColorClicked();
+	void RefreshIdentityControls();
 	UFUNCTION() void OnSinglePlayerClicked();
 	UFUNCTION() void OnMultiplayerClicked();
 	UFUNCTION() void OnHelpClicked();
@@ -86,6 +89,8 @@ protected:
 	UPROPERTY() TObjectPtr<UBorder> RootBorder;
 
 	UPROPERTY() TObjectPtr<UVerticalBox> MainPage;
+	UPROPERTY() TObjectPtr<UEditableTextBox> PlayerNameBox;
+	UPROPERTY() TObjectPtr<UTextBlock> PlayerNameColorText;
 	UPROPERTY() TObjectPtr<UVerticalBox> ModePage;
 	UPROPERTY() TObjectPtr<UVerticalBox> HelpPage;
 	UPROPERTY() TObjectPtr<UVerticalBox> MultiplayerPage;
