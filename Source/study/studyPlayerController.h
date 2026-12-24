@@ -254,6 +254,10 @@ protected:
 	UFUNCTION(Server, Reliable)
 	void ServerRequestMiningToolUpgrade(int32 TargetLevel);
 
+	/** Cosmetic only: server validates the approached camp merchant, then broadcasts the gesture. */
+	UFUNCTION(Server, Unreliable)
+	void ServerPlayCampMerchantInteraction(AMerchant* Merchant);
+
 	/** 客户端 -> 服务器：本端当前版本的共享矿洞已全部建好网格并烘焙碰撞，可以传送了。 */
 	UFUNCTION(Server, Reliable)
 	void ServerM2MineMeshesReady(int32 Revision, int32 MineIndex);

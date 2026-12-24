@@ -1,0 +1,46 @@
+{
+  "AN_Pickaxe_TP_Idle": {
+    "keys": [
+      1,
+      61
+    ],
+    "duration_sec": 2.0,
+    "fps": 30,
+    "max_key_grip_error_mm": 0.0011372817696983924,
+    "loop": true,
+    "impact_sec": null
+  },
+  "AN_Pickaxe_TP_Swing": {
+    "keys": [
+      1,
+      16
+    ],
+    "duration_sec": 0.5,
+    "fps": 30,
+    "max_key_grip_error_mm": 0.0011127087296601815,
+    "loop": false,
+    "impact_sec": 0.2
+  },
+  "AN_Pickaxe_FP_Idle": {
+    "keys": [
+      1,
+      61
+    ],
+    "duration_sec": 2.0,
+    "fps": 30,
+    "max_key_grip_error_mm": 0.000987532229768091,
+    "loop": true,
+    "impact_sec": null
+  },
+  "AN_Pickaxe_FP_Swing": {
+    "keys": [
+      1,
+      16
+    ],
+    "duration_sec": 0.5,
+    "fps": 30,
+    "max_key_grip_error_mm": 0.0012320295935031407,
+    "loop": false,
+    "impact_sec": 0.2
+  }
+}

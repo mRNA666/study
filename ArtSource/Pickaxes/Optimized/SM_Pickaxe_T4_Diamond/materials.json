@@ -1,0 +1,112 @@
+[
+  {
+    "name": "M_Pickaxe_T4_Diamond_metal",
+    "base_color_hex": "445d69",
+    "base_color_linear": [
+      0.05780543019106723,
+      0.10946171077829933,
+      0.14126329114027164
+    ],
+    "metallic": 0.88,
+    "roughness": 0.31
+  },
+  {
+    "name": "M_Pickaxe_T4_Diamond_edge",
+    "base_color_hex": "b3d1d5",
+    "base_color_linear": [
+      0.45078578283822346,
+      0.6375968739940326,
+      0.665387298282272
+    ],
+    "metallic": 0.92,
+    "roughness": 0.26
+  },
+  {
+    "name": "M_Pickaxe_T4_Diamond_wood",
+    "base_color_hex": "42504e",
+    "base_color_linear": [
+      0.05448027644244237,
+      0.08021982031446832,
+      0.07618538148130785
+    ],
+    "metallic": 0.3,
+    "roughness": 0.57
+  },
+  {
+    "name": "M_Pickaxe_T4_Diamond_grain",
+    "base_color_hex": "28383c",
+    "base_color_linear": [
+      0.021219010376003555,
+      0.03954623527673284,
+      0.04518620438567554
+    ],
+    "metallic": 0.43,
+    "roughness": 0.68
+  },
+  {
+    "name": "M_Pickaxe_T4_Diamond_grip",
+    "base_color_hex": "304246",
+    "base_color_linear": [
+      0.0295568344378088,
+      0.05448027644244237,
+      0.06124605423161761
+    ],
+    "metallic": 0,
+    "roughness": 0.68
+  },
+  {
+    "name": "M_Pickaxe_T4_Diamond_accent",
+    "base_color_hex": "a78943",
+    "base_color_linear": [
+      0.386429433787049,
+      0.25015828472995344,
+      0.05612849004960009
+    ],
+    "metallic": 0.68,
+    "roughness": 0.42
+  },
+  {
+    "name": "M_Pickaxe_T4_Diamond_bolt",
+    "base_color_hex": "839da4",
+    "base_color_linear": [
+      0.22696587351009836,
+      0.33716361504833037,
+      0.3712376804741491
+    ],
+    "metallic": 0.83,
+    "roughness": 0.31
+  },
+  {
+    "name": "M_Pickaxe_T4_Diamond_crystal",
+    "base_color_hex": "69d4e2",
+    "base_color_linear": [
+      0.14126329114027164,
+      0.6583748172794485,
+      0.7605245046752924
+    ],
+    "metallic": 0.52,
+    "roughness": 0.24
+  },
+  {
+    "name": "M_Pickaxe_T4_Diamond_crystal_dark",
+    "base_color_hex": "3d8798",
+    "base_color_linear": [
+      0.046665086336880095,
+      0.24228112246555486,
+      0.31398871337571754
+    ],
+    "metallic": 0.61,
+    "roughness": 0.35
+  },
+  {
+    "name": "M_Pickaxe_T4_Diamond_crystal_lite",
+    "base_color_hex": "b6edf1",
+    "base_color_linear": [
+      0.467783796112159,
+      0.846873231509858,
+      0.8796223968878317
+    ],
+    "metallic": 0.42,
+    "roughness": 0.26
+  }
+]

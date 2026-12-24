@@ -1,0 +1,48 @@
+{
+  "asset": "SM_Pickaxe_T3_Alloy",
+  "grip_origin_m": [
+    0,
+    0,
+    0
+  ],
+  "shaft_axis": "+Z",
+  "head_span_axis": "X",
+  "target": {
+    "height": 0.716,
+    "width": 0.512,
+    "depth_multiplier": 1.0
+  },
+  "bounds_m": {
+    "min": [
+      -0.26551857590675354,
+      -0.053000010550022125,
+      -0.13318733870983124
+    ],
+    "max": [
+      0.24648141860961914,
+      0.053000010550022125,
+      0.5828126668930054
+    ],
+    "dimensions": [
+      0.5119999945163727,
+      0.10600002110004425,
+      0.7160000056028366
+    ]
+  },
+  "vertices": 6684,
+  "triangles": 13160,
+  "materials": [
+    "M_Pickaxe_T3_Alloy_wood",
+    "M_Pickaxe_T3_Alloy_grip",
+    "M_Pickaxe_T3_Alloy_grain",
+    "M_Pickaxe_T3_Alloy_accent",
+    "M_Pickaxe_T3_Alloy_metal",
+    "M_Pickaxe_T3_Alloy_edge",
+    "M_Pickaxe_T3_Alloy_bolt"
+  ],
+  "uv_count": 1,
+  "fbx_units": 100.0,
+  "fbx_up_axis": 2,
+  "roundtrip": true,
+  "source_parts": 52
+}

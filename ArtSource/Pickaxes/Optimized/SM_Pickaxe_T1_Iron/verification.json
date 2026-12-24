@@ -1,0 +1,47 @@
+{
+  "asset": "SM_Pickaxe_T1_Iron",
+  "grip_origin_m": [
+    0,
+    0,
+    0
+  ],
+  "shaft_axis": "+Z",
+  "head_span_axis": "X",
+  "target": {
+    "height": 0.716,
+    "width": 0.458,
+    "depth_multiplier": 1.0
+  },
+  "bounds_m": {
+    "min": [
+      -0.23221240937709808,
+      -0.05100000649690628,
+      -0.13318733870983124
+    ],
+    "max": [
+      0.22578758001327515,
+      0.05100000649690628,
+      0.5828126668930054
+    ],
+    "dimensions": [
+      0.45799998939037323,
+      0.10200001299381256,
+      0.7160000056028366
+    ]
+  },
+  "vertices": 5426,
+  "triangles": 10692,
+  "materials": [
+    "M_Pickaxe_T1_Iron_wood",
+    "M_Pickaxe_T1_Iron_grip",
+    "M_Pickaxe_T1_Iron_grain",
+    "M_Pickaxe_T1_Iron_metal",
+    "M_Pickaxe_T1_Iron_edge",
+    "M_Pickaxe_T1_Iron_bolt"
+  ],
+  "uv_count": 1,
+  "fbx_units": 100.0,
+  "fbx_up_axis": 2,
+  "roundtrip": true,
+  "source_parts": 40
+}

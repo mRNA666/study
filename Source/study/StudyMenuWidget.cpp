@@ -5,6 +5,7 @@
 #include "studyCharacter.h"
 #include "studyGameInstance.h"
 #include "StudyPlayerIdentity.h"
+#include "StudyLanRoomSubsystem.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -79,6 +80,7 @@ namespace
 		case EStudyMenuPage::ModeSelect: return TEXT("选择模式");
 		case EStudyMenuPage::Help: return TEXT("游戏说明");
 		case EStudyMenuPage::Multiplayer: return TEXT("多人游戏");
+		case EStudyMenuPage::JoinGame: return TEXT("加入游戏");
 		case EStudyMenuPage::Settings: return TEXT("设置");
 		default: return TEXT("关闭");
 		}
@@ -216,7 +218,7 @@ void UStudyMenuWidget::BuildLayout()
 			TEXT("· 轮盘赌台：0 绿、18 红、18 黑。押红或黑命中返还 2 倍（含本金），押绿命中返还 36 倍。\n")
 			TEXT("· 床：睡到下一天，时间回到 08:00，并在新的一天收到昨日播报。\n\n")
 			TEXT("【多人游戏】\n")
-			TEXT("四名真人共用一个营地。其他玩家输入房主地址加入，选择同一矿洞的玩家共享当天的挖掘进度。\n")
+			TEXT("四名真人共用一个营地。其他玩家输入六位房间码加入，选择同一矿洞的玩家共享当天的挖掘进度。\n")
 			TEXT("· 走到原营地 NPC 前按 E 交互：矿长买开采权下矿、床准备/取消准备、黄金黑商按当前行情整批卖金、正规买家双数日按 1,000 币/g 收金、黑社会借还钱、轮盘输入金额后选颜色。\n")
 			TEXT("· 矿洞入口的红框是卸货区：走进去把石头和含金暂存，回到营地时自动并入库存黄金；直接从矿洞回营地也会自动收取随身金。每天至少下注 1 注才能准备；20:00 还在矿洞会被收晚归费并自动入库，黑市收摊。\n")
 			TEXT("· 多人版目前暂未开放工艺品、听泉鉴宝鉴定、黑市掺黄铜和部分卖金；四人全部准备后进入下一天，第 12 天只锁定对局，等待后续终局规则。\n\n")
@@ -243,55 +245,56 @@ void UStudyMenuWidget::BuildLayout()
 		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnBackClicked); }
 	}
 
-	// ---------------- 多人游戏：创建 / 加入 ----------------
+	// ---------------- 多人游戏：仅三个入口 ----------------
 	MultiplayerPage = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	PlaceCenter(Canvas, MultiplayerPage);
-	MenuUIRow(MultiplayerPage, StudyUI::Text(WidgetTree, TEXT("多人游戏"), 54, Gold, true), 0.f);
-	MenuUIRow(MultiplayerPage, StudyUI::Text(WidgetTree,
-		TEXT("四名真人在同一座营地与矿洞中冒险，不启用 AI 对手。\n")
-		TEXT("由一名玩家创建房间，其余玩家输入主机地址加入。请尽量在同一个局域网内连接。"), 18, Dim), 10.f);
+	MenuUIRow(MultiplayerPage, StudyUI::Text(WidgetTree, TEXT("多人游戏"), 54, Gold, true), 10.f);
 	{
 		UButton* Btn = nullptr;
-		MenuUIRow(MultiplayerPage, MakeButton(WidgetTree, TEXT("创建房间（主机）"), 380.f, 64.f, Btn, 26, EStudyButtonStyle::Primary), 16.f);
+		MenuUIRow(MultiplayerPage, MakeButton(WidgetTree, TEXT("创建房间"), 380.f, 64.f, Btn, 26, EStudyButtonStyle::Primary), 10.f);
+		HostButton = Btn;
 		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnHostClicked); }
 	}
 	{
-		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-		UTextBlock* Label = StudyUI::Text(WidgetTree, TEXT("主机地址"), 22, WarmWhite, true);
-		if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(Label))
-		{
-			S->SetVerticalAlignment(VAlign_Center);
-			S->SetPadding(FMargin(0.f, 0.f, 12.f, 0.f));
-		}
-
-		JoinAddressBox = WidgetTree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass());
-		StudyUI::Input(JoinAddressBox, 20);
-		JoinAddressBox->SetHintText(FText::FromString(TEXT("例如 127.0.0.1:7777")));
-		JoinAddressBox->SetText(FText::FromString(TEXT("127.0.0.1:7777")));
-		if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(MenuUIWidthBox(WidgetTree, JoinAddressBox, 300.f)))
-		{
-			S->SetVerticalAlignment(VAlign_Center);
-			S->SetPadding(FMargin(0.f, 0.f, 12.f, 0.f));
-		}
-
 		UButton* Btn = nullptr;
-		if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(MakeButton(WidgetTree, TEXT("加入房间"), 190.f, 54.f, Btn, 22, EStudyButtonStyle::Primary)))
-		{
-			S->SetVerticalAlignment(VAlign_Center);
-		}
-		JoinButton = Btn;
-		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnJoinClicked); }
-		MenuUIRow(MultiplayerPage, Row, 8.f);
+		MenuUIRow(MultiplayerPage, MakeButton(WidgetTree, TEXT("加入游戏"), 380.f, 64.f, Btn, 26, EStudyButtonStyle::Primary), 10.f);
+		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnJoinPageClicked); }
 	}
-	JoinStatusText = StudyUI::Text(WidgetTree, TEXT(""), 16, Dim);
-	JoinStatusText->SetAutoWrapText(true);
-	JoinStatusText->SetVisibility(ESlateVisibility::Collapsed);
-	MenuUIRow(MultiplayerPage, JoinStatusText, 2.f);
-	MenuUIRow(MultiplayerPage, StudyUI::Text(WidgetTree,
-		TEXT("默认端口 7777。主机创建房间后请保持运行；四人到齐并在床边全部准备后才会开始计时。"), 15, Dim), 4.f);
 	{
 		UButton* Btn = nullptr;
-		MenuUIRow(MultiplayerPage, MakeButton(WidgetTree, TEXT("返回"), 240.f, 52.f, Btn, 22), 14.f);
+		MenuUIRow(MultiplayerPage, MakeButton(WidgetTree, TEXT("返回"), 380.f, 64.f, Btn, 26), 10.f);
+		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnBackClicked); }
+	}
+	HostStatusText = StudyUI::Text(WidgetTree, TEXT(""), 17, Dim);
+	HostStatusText->SetAutoWrapText(true);
+	HostStatusText->SetVisibility(ESlateVisibility::Collapsed);
+	MenuUIRow(MultiplayerPage, HostStatusText, 8.f);
+
+	// ---------------- 加入：单独输入六码 ----------------
+	JoinPage = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	PlaceCenter(Canvas, JoinPage);
+	MenuUIRow(JoinPage, StudyUI::Text(WidgetTree, TEXT("加入游戏"), 54, Gold, true), 10.f);
+	MenuUIRow(JoinPage, StudyUI::Text(WidgetTree, TEXT("输入主机分享的六位房间码（数字或大写字母）"), 20, WarmWhite), 8.f);
+	JoinCodeBox = WidgetTree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass());
+	StudyUI::Input(JoinCodeBox, 32);
+	JoinCodeBox->SetHintText(FText::FromString(TEXT("例如 A7K2Q9")));
+	JoinCodeBox->OnTextChanged.AddDynamic(this, &UStudyMenuWidget::OnJoinCodeChanged);
+	JoinCodeBox->OnTextCommitted.AddDynamic(this, &UStudyMenuWidget::OnJoinCodeCommitted);
+	MenuUIRow(JoinPage, MenuUIWidthBox(WidgetTree, JoinCodeBox, 380.f), 8.f);
+	{
+		UButton* Btn = nullptr;
+		MenuUIRow(JoinPage, MakeButton(WidgetTree, TEXT("加入游戏"), 380.f, 64.f, Btn, 26, EStudyButtonStyle::Primary), 8.f);
+		JoinButton = Btn;
+		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnJoinClicked); }
+	}
+	JoinStatusText = StudyUI::Text(WidgetTree, TEXT(""), 17, Dim);
+	JoinStatusText->SetAutoWrapText(true);
+	JoinStatusText->SetVisibility(ESlateVisibility::Collapsed);
+	MenuUIRow(JoinPage, JoinStatusText, 4.f);
+	MenuUIRow(JoinPage, StudyUI::Text(WidgetTree, TEXT("主机需保持运行；当前支持同一局域网。"), 16, Dim), 6.f);
+	{
+		UButton* Btn = nullptr;
+		MenuUIRow(JoinPage, MakeButton(WidgetTree, TEXT("返回"), 240.f, 52.f, Btn, 22), 8.f);
 		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnBackClicked); }
 	}
 
@@ -373,6 +376,7 @@ void UStudyMenuWidget::BuildLayout()
 	ModePage->SetVisibility(ESlateVisibility::Collapsed);
 	HelpPage->SetVisibility(ESlateVisibility::Collapsed);
 	MultiplayerPage->SetVisibility(ESlateVisibility::Collapsed);
+	JoinPage->SetVisibility(ESlateVisibility::Collapsed);
 	PausePage->SetVisibility(ESlateVisibility::Collapsed);
 }
 
@@ -448,43 +452,33 @@ void UStudyMenuWidget::ShowMainMenu()
 		return;
 	}
 
-	// 开发冒烟：-M2MenuJoinFailSmoke 自动向本机不可用端口发一次真实 ClientTravel，
-	// 验证连接失败会回到多人页显示错误，而不是正常落入单人玩法。
-	if (FParse::Param(FCommandLine::Get(), TEXT("M2MenuJoinFailSmoke")) && !bJoinFailSmokeAttempted)
+	// 项目内端到端冒烟：经过真实的加入代码页面和加入回调。
+	const bool bInvalidSmoke = FParse::Param(FCommandLine::Get(), TEXT("M2MenuJoinInvalidSmoke"));
+	const bool bNotFoundSmoke = FParse::Param(FCommandLine::Get(), TEXT("M2MenuJoinFailSmoke"));
+	const bool bJoinSmoke = FParse::Param(FCommandLine::Get(), TEXT("M2MenuJoinSmoke"));
+	if ((bInvalidSmoke || bNotFoundSmoke || bJoinSmoke) && !bJoinFailSmokeAttempted)
 	{
 		bJoinFailSmokeAttempted = true;
-		if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>())
+		FString SmokeCode;
+		if (!FParse::Value(FCommandLine::Get(), TEXT("M2JoinCode="), SmokeCode))
 		{
-			GI->M2JoinAddress = TEXT("127.0.0.1:1");
-		}
-		ShowPage(EStudyMenuPage::Multiplayer);
-		UE_LOG(LogTemp, Log, TEXT("[MenuSmoke] 自动走：加入不可用主机 127.0.0.1:1，验证失败提示"));
-		StartJoin();
-		return;
-	}
-
-	// 开发端到端：-M2MenuJoinSmoke -M2JoinAddress=127.0.0.1:7777 自动走真实“加入房间”。
-	if (FParse::Param(FCommandLine::Get(), TEXT("M2MenuJoinSmoke")) && !bJoinFailSmokeAttempted)
-	{
-		bJoinFailSmokeAttempted = true;
-		FString SmokeAddress;
-		if (!FParse::Value(FCommandLine::Get(), TEXT("M2JoinAddress="), SmokeAddress))
-		{
-			SmokeAddress = TEXT("127.0.0.1:7777");
+			SmokeCode = bInvalidSmoke ? TEXT("AB12") : (bNotFoundSmoke ? TEXT("ZZZZZZ") : TEXT("M2TEST"));
 		}
 		if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>())
 		{
-			GI->M2JoinAddress = SmokeAddress;
+			GI->M2JoinCode = SmokeCode;
 		}
-		ShowPage(EStudyMenuPage::Multiplayer);
-		UE_LOG(LogTemp, Log, TEXT("[MenuSmoke] 自动走：加入可用主机 %s"), *SmokeAddress);
-		StartJoin();
+		ShowPage(EStudyMenuPage::JoinGame);
+		UE_LOG(LogTemp, Log, TEXT("[MenuSmoke] JoinCode=%s"), *SmokeCode);
+		JoinCodeBox->SetText(FText::FromString(SmokeCode));
+		OnJoinClicked();
 	}
 }
 
 void UStudyMenuWidget::ShowJoinFailedPage()
 {
-	ShowPage(EStudyMenuPage::Multiplayer);
+	const UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
+	ShowPage(GI && !GI->M2JoinCode.IsEmpty() ? EStudyMenuPage::JoinGame : EStudyMenuPage::Multiplayer);
 }
 
 void UStudyMenuWidget::ShowPauseMenu()
@@ -520,6 +514,7 @@ void UStudyMenuWidget::ShowPage(EStudyMenuPage Page)
 	if (ModePage) { ModePage->SetVisibility(Page == EStudyMenuPage::ModeSelect ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
 	if (HelpPage) { HelpPage->SetVisibility(Page == EStudyMenuPage::Help ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
 	if (MultiplayerPage) { MultiplayerPage->SetVisibility(Page == EStudyMenuPage::Multiplayer ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
+	if (JoinPage) { JoinPage->SetVisibility(Page == EStudyMenuPage::JoinGame ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
 	if (PausePage) { PausePage->SetVisibility(Page == EStudyMenuPage::Settings ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
 
 	const bool bPauseStyle = (Page == EStudyMenuPage::Settings && !bSettingsFromMain);
@@ -535,35 +530,28 @@ void UStudyMenuWidget::ShowPage(EStudyMenuPage Page)
 			if (VolumeSlider) { VolumeSlider->SetValue(GI->MasterVolume); }
 			if (HeadLightSlider) { HeadLightSlider->SetValue(GI->HeadLightScale); }
 		}
-		if (Page == EStudyMenuPage::Multiplayer && JoinAddressBox)
+		if (Page == EStudyMenuPage::Multiplayer)
 		{
-			JoinAddressBox->SetText(FText::FromString(GI->M2JoinAddress));
-			const bool bConnecting = GI->bWaitingForHostJoin;
-			if (JoinStatusText)
-			{
-				FString Status = bConnecting ? TEXT("正在连接主机，请稍候……") : GI->LastJoinError;
-				JoinStatusText->SetText(FText::FromString(Status));
-				JoinStatusText->SetColorAndOpacity(FSlateColor(bConnecting
-					? StudyUI::Theme().Accent
-					: StudyUI::Theme().Danger));
-				JoinStatusText->SetVisibility(Status.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
-			}
-			if (JoinButton)
-			{
-				JoinButton->SetIsEnabled(!bConnecting);
-			}
+			SetHostStatus(GI->M2JoinCode.IsEmpty() ? GI->LastJoinError : FString(), bHostCreating);
+		}
+		if (Page == EStudyMenuPage::JoinGame && JoinCodeBox)
+		{
+			JoinCodeBox->SetText(FText::FromString(GI->M2JoinCode));
+			SetJoinStatus(bJoinSearching ? TEXT("正在查找房间，请稍候……") : GI->LastJoinError, bJoinSearching);
 		}
 	}
 
 	SetInputLocked(true);
 	UpdateLabels();
 	UGameplayStatics::SetGamePaused(this, true);
-	SetKeyboardFocus();
+	if (Page == EStudyMenuPage::JoinGame && JoinCodeBox) { JoinCodeBox->SetKeyboardFocus(); }
+	else { SetKeyboardFocus(); }
 	UE_LOG(LogTemp, Log, TEXT("[Menu] 页面 -> %s | 设置来自主菜单=%d"), PageName(Page), bSettingsFromMain ? 1 : 0);
 }
 
 void UStudyMenuWidget::GoBack()
 {
+	if (bHostCreating) { return; }
 	switch (CurrentPage)
 	{
 	case EStudyMenuPage::ModeSelect:
@@ -572,6 +560,15 @@ void UStudyMenuWidget::GoBack()
 		break;
 	case EStudyMenuPage::Multiplayer:
 		ShowPage(EStudyMenuPage::ModeSelect);
+		break;
+	case EStudyMenuPage::JoinGame:
+		if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>())
+		{
+			if (UStudyLanRoomSubsystem* Rooms = GI->GetSubsystem<UStudyLanRoomSubsystem>()) { Rooms->CancelSearch(); }
+			GI->LastJoinError.Reset();
+		}
+		bJoinSearching = false;
+		ShowPage(EStudyMenuPage::Multiplayer);
 		break;
 	case EStudyMenuPage::Settings:
 		if (bSettingsFromMain)
@@ -613,15 +610,23 @@ void UStudyMenuWidget::SetInputLocked(bool bLocked)
 		Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
 		Mode.SetHideCursorDuringCapture(false);
 		PC->SetInputMode(Mode);
-		PC->SetIgnoreMoveInput(true);
-		PC->SetIgnoreLookInput(true);
+		if (!bMenuInputLockApplied)
+		{
+			PC->SetIgnoreMoveInput(true);
+			PC->SetIgnoreLookInput(true);
+			bMenuInputLockApplied = true;
+		}
 	}
 	else
 	{
 		PC->SetShowMouseCursor(false);
 		PC->SetInputMode(FInputModeGameOnly());
-		PC->SetIgnoreMoveInput(false);
-		PC->SetIgnoreLookInput(false);
+		if (bMenuInputLockApplied)
+		{
+			PC->SetIgnoreMoveInput(false);
+			PC->SetIgnoreLookInput(false);
+			bMenuInputLockApplied = false;
+		}
 	}
 }
 
@@ -650,10 +655,13 @@ void UStudyMenuWidget::ApplySettings()
 	{
 		return;
 	}
-	FAudioDeviceHandle Handle = FAudioDevice::GetMainAudioDevice();
-	if (FAudioDevice* Device = Handle.GetAudioDevice())
+	if (GEngine && GEngine->GetAudioDeviceManager())
 	{
-		Device->SetTransientPrimaryVolume(FMath::Clamp(GI->MasterVolume, 0.f, 1.f));
+		FAudioDeviceHandle Handle = FAudioDevice::GetMainAudioDevice();
+		if (FAudioDevice* Device = Handle.GetAudioDevice())
+		{
+			Device->SetTransientPrimaryVolume(FMath::Clamp(GI->MasterVolume, 0.f, 1.f));
+		}
 	}
 	if (AstudyCharacter* Char = Cast<AstudyCharacter>(GetOwningPlayerPawn()))
 	{
@@ -729,6 +737,8 @@ void UStudyMenuWidget::OnSinglePlayerClicked()
 	{
 		GI->bMainMenuDone = true;
 		GI->bMultiplayerMode = false;
+		GI->M2RoomCode.Reset();
+		if (UStudyLanRoomSubsystem* Rooms = GI->GetSubsystem<UStudyLanRoomSubsystem>()) { Rooms->CloseHostedRoom(); Rooms->CancelSearch(); }
 		GI->bWaitingForHostJoin = false;
 		GI->bRoomTravelPending = false;
 		GI->bJoinFailedFallback = false;
@@ -764,70 +774,181 @@ void UStudyMenuWidget::OnHostClicked()
 	StartHost();
 }
 
+void UStudyMenuWidget::OnJoinPageClicked()
+{
+	ShowPage(EStudyMenuPage::JoinGame);
+}
+
+void UStudyMenuWidget::OnJoinCodeChanged(const FText& Text)
+{
+	if (bUpdatingJoinCode || !JoinCodeBox) { return; }
+	const FString Raw = Text.ToString();
+	const FString Code = UStudyLanRoomSubsystem::NormalizeCode(Raw);
+	if (Raw != Code)
+	{
+		TGuardValue<bool> Guard(bUpdatingJoinCode, true);
+		JoinCodeBox->SetText(FText::FromString(Code));
+	}
+	if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>()) { GI->M2JoinCode = Code; }
+	if (!bJoinSearching) { SetJoinStatus(FString()); }
+}
+
+void UStudyMenuWidget::OnJoinCodeCommitted(const FText& Text, ETextCommit::Type CommitMethod)
+{
+	if (CommitMethod == ETextCommit::OnEnter && CurrentPage == EStudyMenuPage::JoinGame)
+	{
+		StartJoin();
+	}
+}
+
 void UStudyMenuWidget::OnJoinClicked()
 {
 	StartJoin();
+}
+
+void UStudyMenuWidget::SetHostStatus(const FString& Status, bool bPending)
+{
+	if (HostStatusText)
+	{
+		HostStatusText->SetText(FText::FromString(Status));
+		HostStatusText->SetColorAndOpacity(FSlateColor(bPending ? StudyUI::Theme().Accent : StudyUI::Theme().Danger));
+		HostStatusText->SetVisibility(Status.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
+	if (HostButton) { HostButton->SetIsEnabled(!bPending); }
+}
+
+void UStudyMenuWidget::SetJoinStatus(const FString& Status, bool bPending)
+{
+	if (JoinStatusText)
+	{
+		JoinStatusText->SetText(FText::FromString(Status));
+		JoinStatusText->SetColorAndOpacity(FSlateColor(bPending ? StudyUI::Theme().Accent : StudyUI::Theme().Danger));
+		JoinStatusText->SetVisibility(Status.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
+	if (JoinButton) { JoinButton->SetIsEnabled(!bPending); }
+	if (JoinCodeBox) { JoinCodeBox->SetIsEnabled(!bPending); }
 }
 
 void UStudyMenuWidget::StartHost()
 {
 	UWorld* World = GetWorld();
 	UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
-	if (!World)
+	UStudyLanRoomSubsystem* Rooms = GI ? GI->GetSubsystem<UStudyLanRoomSubsystem>() : nullptr;
+	if (!World || !GI || !Rooms || bHostCreating) { return; }
+	FString Code = UStudyLanRoomSubsystem::GenerateCode();
+	// Deterministic room identifier is available only to project smoke runs.
+	FString SmokeCode;
+	if (FParse::Param(FCommandLine::Get(), TEXT("M2MenuHostSmoke"))
+		&& FParse::Value(FCommandLine::Get(), TEXT("M2TestRoomCode="), SmokeCode)
+		&& UStudyLanRoomSubsystem::IsValidCode(SmokeCode))
 	{
-		return;
+		Code = SmokeCode;
 	}
-	if (GI)
+	bHostCreating = true;
+	GI->M2JoinCode.Reset();
+	GI->LastJoinError.Reset();
+	SetHostStatus(TEXT("正在创建房间……"), true);
+	const TWeakObjectPtr<UStudyMenuWidget> Weak(this);
+	Rooms->CreateRoom(Code, [Weak, Code](bool bSuccess, const FString& Error)
 	{
-		GI->bMainMenuDone = true;
-		GI->bMultiplayerMode = true;
-		GI->bWaitingForHostJoin = false;
-		GI->bRoomTravelPending = true;
-		GI->bJoinFailedFallback = false;
-		GI->LastJoinError.Reset();
-	}
-	UE_LOG(LogTemp, Log, TEXT("[Menu] 创建多人房间：ServerTravel Camp Listen，GameMode=studyMultiplayerGameMode"));
-	CloseMenu();
-	// 先让现有 HUD 的全屏黑幕绘制出来，再发起可能阻塞的切图。
-	FTimerHandle TravelTimer;
-	World->GetTimerManager().SetTimer(TravelTimer, FTimerDelegate::CreateWeakLambda(World, [World]()
-	{
-		World->ServerTravel(TEXT("/Game/Maps/Camp?listen?game=/Script/study.studyMultiplayerGameMode"));
-	}), 0.15f, false);
+		UStudyMenuWidget* Menu = Weak.Get();
+		if (!Menu) { return; }
+		Menu->bHostCreating = false;
+		UstudyGameInstance* Instance = Menu->GetGameInstance<UstudyGameInstance>();
+		UWorld* CurrentWorld = Menu->GetWorld();
+		if (!Instance || !CurrentWorld) { return; }
+		if (!bSuccess)
+		{
+			Instance->LastJoinError = Error;
+			Menu->SetHostStatus(Error);
+			return;
+		}
+		Instance->bMainMenuDone = true;
+		Instance->bMultiplayerMode = true;
+		Instance->bWaitingForHostJoin = false;
+		Instance->bRoomTravelPending = true;
+		Instance->bJoinFailedFallback = false;
+		Instance->M2RoomCode = Code;
+		Instance->M2JoinAddress.Reset();
+		Instance->LastJoinError.Reset();
+		UE_LOG(LogTemp, Log, TEXT("[RoomCode] HostTravel code=%s"), *Code);
+		Menu->CloseMenu();
+		FTimerHandle TravelTimer;
+		CurrentWorld->GetTimerManager().SetTimer(TravelTimer, FTimerDelegate::CreateWeakLambda(CurrentWorld, [Weak, CurrentWorld]()
+		{
+			if (!CurrentWorld->ServerTravel(TEXT("/Game/Maps/Camp?listen?game=/Script/study.studyMultiplayerGameMode")))
+			{
+				if (UStudyMenuWidget* Existing = Weak.Get())
+				{
+					if (UstudyGameInstance* Failed = Existing->GetGameInstance<UstudyGameInstance>())
+					{
+						Failed->bMainMenuDone = false;
+						Failed->bRoomTravelPending = false;
+						Failed->M2RoomCode.Reset();
+						Failed->LastJoinError = TEXT("无法启动本地服务器，请重试。");
+						if (UStudyLanRoomSubsystem* Service = Failed->GetSubsystem<UStudyLanRoomSubsystem>()) { Service->CloseHostedRoom(); }
+					}
+					Existing->ShowPage(EStudyMenuPage::Multiplayer);
+				}
+			}
+		}), 0.15f, false);
+	});
 }
 
 void UStudyMenuWidget::StartJoin()
 {
-	APlayerController* PC = GetOwningPlayer();
 	UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
-	if (!PC)
+	UStudyLanRoomSubsystem* Rooms = GI ? GI->GetSubsystem<UStudyLanRoomSubsystem>() : nullptr;
+	if (!GI || !Rooms || !GetOwningPlayer() || bJoinSearching || !JoinCodeBox) { return; }
+	const FString Code = JoinCodeBox->GetText().ToString();
+	GI->M2JoinCode = Code;
+	if (!UStudyLanRoomSubsystem::IsValidCode(Code))
 	{
+		SetJoinStatus(TEXT("请输入完整的六位房间码。"));
+		UE_LOG(LogTemp, Log, TEXT("[RoomCode] InvalidCode length=%d"), Code.Len());
 		return;
 	}
-	FString Address = JoinAddressBox ? JoinAddressBox->GetText().ToString().TrimStartAndEnd() : FString();
-	if (Address.IsEmpty())
+	bJoinSearching = true;
+	GI->LastJoinError.Reset();
+	SetJoinStatus(TEXT("正在查找房间，请稍候……"), true);
+	const TWeakObjectPtr<UStudyMenuWidget> Weak(this);
+	Rooms->FindRoom(Code, [Weak, Code](bool bSuccess, const FString& Result)
 	{
-		Address = TEXT("127.0.0.1:7777");
-	}
-	if (GI)
-	{
-		// 加入成功之前不把主菜单标记为已完成；ClientTravel 失败回落到默认图时，
-		// 由单人 GameMode/ABagHUD 根据 bWaitingForHostJoin 显示失败页而不是正常单人开局。
-		GI->bMainMenuDone = false;
-		GI->bMultiplayerMode = true;
-		GI->M2JoinAddress = Address;
-		GI->bWaitingForHostJoin = true;
-		GI->bRoomTravelPending = true;
-		GI->bJoinFailedFallback = false;
-		GI->LastJoinError.Reset();
-	}
-	UE_LOG(LogTemp, Log, TEXT("[Menu] 加入多人房间：%s"), *Address);
-	// 复用 HUD 的矿洞黑屏；失败回退仍由 GameMode/BagHUD 恢复多人页。
+		UStudyMenuWidget* Menu = Weak.Get();
+		if (!Menu || Menu->CurrentPage != EStudyMenuPage::JoinGame) { return; }
+		Menu->bJoinSearching = false;
+		if (!bSuccess)
+		{
+			if (UstudyGameInstance* Instance = Menu->GetGameInstance<UstudyGameInstance>()) { Instance->LastJoinError = Result; }
+			Menu->SetJoinStatus(Result);
+			UE_LOG(LogTemp, Warning, TEXT("[RoomCode] JoinNotFoundOrFailed code=%s"), *Code);
+			return;
+		}
+		Menu->StartJoinTravel(Result, Code);
+	});
+}
+
+void UStudyMenuWidget::StartJoinTravel(const FString& Address, const FString& Code)
+{
+	APlayerController* PC = GetOwningPlayer();
+	UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
+	if (!PC || !GI) { return; }
+	GI->bMainMenuDone = false;
+	GI->bMultiplayerMode = true;
+	GI->M2JoinAddress = Address; // Internal resolved address, not user input.
+	GI->M2RoomCode = Code;
+	GI->M2JoinCode = Code;
+	GI->bWaitingForHostJoin = true;
+	GI->bRoomTravelPending = true;
+	GI->bJoinFailedFallback = false;
+	GI->LastJoinError.Reset();
+	UE_LOG(LogTemp, Log, TEXT("[RoomCode] JoinTravel code=%s address=%s"), *Code, *Address);
 	CloseMenu();
+	const FString URL = Address + TEXT("?RoomCode=") + Code;
 	FTimerHandle TravelTimer;
-	PC->GetWorldTimerManager().SetTimer(TravelTimer, FTimerDelegate::CreateWeakLambda(PC, [PC, Address]()
+	PC->GetWorldTimerManager().SetTimer(TravelTimer, FTimerDelegate::CreateWeakLambda(PC, [PC, URL]()
 	{
-		PC->ClientTravel(Address, TRAVEL_Absolute);
+		PC->ClientTravel(URL, TRAVEL_Absolute);
 	}), 0.15f, false);
 }
 

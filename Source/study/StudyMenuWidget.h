@@ -21,6 +21,7 @@ enum class EStudyMenuPage : uint8
 	ModeSelect,
 	Help,
 	Multiplayer,
+	JoinGame,
 	Settings
 };
 
@@ -71,6 +72,9 @@ protected:
 	UFUNCTION() void OnSettingsClicked();
 	UFUNCTION() void OnBackClicked();
 	UFUNCTION() void OnHostClicked();
+	UFUNCTION() void OnJoinPageClicked();
+	UFUNCTION() void OnJoinCodeChanged(const FText& Text);
+	UFUNCTION() void OnJoinCodeCommitted(const FText& Text, ETextCommit::Type CommitMethod);
 	UFUNCTION() void OnJoinClicked();
 	UFUNCTION() void OnResumeClicked();
 	UFUNCTION() void OnQuitClicked();
@@ -84,6 +88,9 @@ protected:
 	void UpdateLabels();
 	void StartHost();
 	void StartJoin();
+	void StartJoinTravel(const FString& Address, const FString& Code);
+	void SetJoinStatus(const FString& Status, bool bPending = false);
+	void SetHostStatus(const FString& Status, bool bPending = false);
 
 	/** 整块黑底（主菜单系列页不透明 / ESC 设置页半透明）。 */
 	UPROPERTY() TObjectPtr<UBorder> RootBorder;
@@ -94,6 +101,7 @@ protected:
 	UPROPERTY() TObjectPtr<UVerticalBox> ModePage;
 	UPROPERTY() TObjectPtr<UVerticalBox> HelpPage;
 	UPROPERTY() TObjectPtr<UVerticalBox> MultiplayerPage;
+	UPROPERTY() TObjectPtr<UVerticalBox> JoinPage;
 	UPROPERTY() TObjectPtr<UVerticalBox> PausePage;
 
 	UPROPERTY() TObjectPtr<USlider> VolumeSlider;
@@ -101,10 +109,16 @@ protected:
 	UPROPERTY() TObjectPtr<UTextBlock> VolumeValueText;
 	UPROPERTY() TObjectPtr<UTextBlock> HeadLightValueText;
 	UPROPERTY() TObjectPtr<UTextBlock> SettingsBackText;
-	UPROPERTY() TObjectPtr<UEditableTextBox> JoinAddressBox;
+	UPROPERTY() TObjectPtr<UEditableTextBox> JoinCodeBox;
+	UPROPERTY() TObjectPtr<UButton> HostButton;
+	UPROPERTY() TObjectPtr<UTextBlock> HostStatusText;
 	UPROPERTY() TObjectPtr<UButton> JoinButton;
 	UPROPERTY() TObjectPtr<UTextBlock> JoinStatusText;
 
+	bool bJoinSearching = false;
+	bool bHostCreating = false;
+	bool bUpdatingJoinCode = false;
+	bool bMenuInputLockApplied = false;
 	bool bMenuOpen = false;
 	EStudyMenuPage CurrentPage = EStudyMenuPage::None;
 

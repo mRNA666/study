@@ -234,7 +234,14 @@ public:
 
 	/** 上次在多人游戏页填写的直连地址（仅本机 UI 记忆） */
 	UPROPERTY(BlueprintReadOnly, Category = "UI")
-	FString M2JoinAddress = TEXT("127.0.0.1:7777");
+	FString M2JoinAddress;
+
+	/** Current six-character room code; host publishes it, clients retain the entered code. */
+	UPROPERTY(BlueprintReadOnly, Category = "UI")
+	FString M2RoomCode;
+
+	UPROPERTY(BlueprintReadOnly, Category = "UI")
+	FString M2JoinCode;
 
 	/** 已发出 ClientTravel、还没成功进入 M2 主机；失败回到默认地图时用它识别这不是一次正常单人开局。 */
 	UPROPERTY(BlueprintReadOnly, Category = "UI")

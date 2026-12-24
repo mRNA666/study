@@ -1540,6 +1540,16 @@ bool AstudyMultiplayerGameMode::TryAdvanceDay()
 
 void AstudyMultiplayerGameMode::PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage)
 {
+	if (const UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>())
+	{
+		const FString Supplied = UGameplayStatics::ParseOption(Options, TEXT("RoomCode"));
+		if (!GI->M2RoomCode.IsEmpty() && Supplied != GI->M2RoomCode)
+		{
+			ErrorMessage = TEXT("房间码不匹配，请从加入游戏页重新输入。");
+			UE_LOG(LogTemp, Warning, TEXT("[RoomCode] PreLogin rejected wrong code"));
+			return;
+		}
+	}
 	if (GetNumPlayers() >= MaxStudyPlayers)
 	{
 		ErrorMessage = TEXT("房间已满（最多 4 人）");

@@ -608,12 +608,38 @@ bool AstudyPlayerController::BeginM2MerchantInteraction(AMerchant* Merchant, Ast
 			: TEXT("对局已经锁定，商人们都收摊了。"));
 		return true;
 	}
+	if (Merchant->HasCampAppearance() && !Merchant->IsHidden() && Merchant->IsInRange(InCharacter))
+	{
+		Merchant->PlayMerchantInteraction();
+		ServerPlayCampMerchantInteraction(Merchant);
+	}
 	M2DialogMerchant = Merchant;
 	M2DialogPendingStake = 0;
 	M2DialogPendingMine = INDEX_NONE;
 	M2DialogPage = EStudyM2DialogPage::MerchantMain;
 	OpenM2MerchantPage(EStudyM2DialogPage::MerchantMain);
 	return true;
+}
+
+void AstudyPlayerController::ServerPlayCampMerchantInteraction_Implementation(AMerchant* Merchant)
+{
+	UWorld* World = GetWorld();
+	const AstudyGameState* GS = World ? World->GetGameState<AstudyGameState>() : nullptr;
+	const AstudyMultiplayerPlayerState* PS = GetPlayerState<AstudyMultiplayerPlayerState>();
+	if (!World || !IsValid(Merchant) || Merchant->GetLevel() != World->PersistentLevel
+		|| !GetPawn() || !M2CanUseCampService(GS, PS)
+		|| Merchant->IsHidden() || !Merchant->HasCampAppearance())
+	{
+		return;
+	}
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	GetPlayerViewPoint(ViewLocation, ViewRotation);
+	if (Merchant->GetComponentsBoundingBox(true).ComputeSquaredDistanceToPoint(ViewLocation)
+		<= FMath::Square(AMerchant::NpcInteractionReachCm))
+	{
+		Merchant->MulticastMerchantInteraction();
+	}
 }
 
 void AstudyPlayerController::OpenM2MerchantPage(EStudyM2DialogPage Page, const FString& Warning)

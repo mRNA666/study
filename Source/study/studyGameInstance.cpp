@@ -54,6 +54,7 @@ void UstudyGameInstance::ResetRun()
 	// 重开一局 → 开场主菜单重新弹一次
 	bMainMenuDone = false;
 	bMultiplayerMode = false;
+	M2RoomCode.Reset();
 	bWaitingForHostJoin = false;
 	bJoinFailedFallback = false;
 	LastJoinError.Reset();

@@ -1,0 +1,79 @@
+[
+  {
+    "name": "M_Pickaxe_T1_Iron_metal",
+    "base_color_hex": "42484a",
+    "base_color_linear": [
+      0.05448027644244237,
+      0.06480326669290577,
+      0.06847816984440017
+    ],
+    "metallic": 0.82,
+    "roughness": 0.51
+  },
+  {
+    "name": "M_Pickaxe_T1_Iron_edge",
+    "base_color_hex": "949c9d",
+    "base_color_linear": [
+      0.2961382707983211,
+      0.33245153634617935,
+      0.33716361504833037
+    ],
+    "metallic": 0.92,
+    "roughness": 0.36
+  },
+  {
+    "name": "M_Pickaxe_T1_Iron_wood",
+    "base_color_hex": "775135",
+    "base_color_linear": [
+      0.184474994500441,
+      0.0822827071298148,
+      0.03560131487502034
+    ],
+    "metallic": 0,
+    "roughness": 0.74
+  },
+  {
+    "name": "M_Pickaxe_T1_Iron_grain",
+    "base_color_hex": "503722",
+    "base_color_linear": [
+      0.08021982031446832,
+      0.0382043715953465,
+      0.01599629336550963
+    ],
+    "metallic": 0,
+    "roughness": 0.78
+  },
+  {
+    "name": "M_Pickaxe_T1_Iron_grip",
+    "base_color_hex": "4b382b",
+    "base_color_linear": [
+      0.07036009569659588,
+      0.03954623527673284,
+      0.024157632448504756
+    ],
+    "metallic": 0,
+    "roughness": 0.7
+  },
+  {
+    "name": "M_Pickaxe_T1_Iron_accent",
+    "base_color_hex": "af8540",
+    "base_color_linear": [
+      0.4286904966139066,
+      0.23455058216100522,
+      0.05126945837404324
+    ],
+    "metallic": 0.63,
+    "roughness": 0.52
+  },
+  {
+    "name": "M_Pickaxe_T1_Iron_bolt",
+    "base_color_hex": "746a54",
+    "base_color_linear": [
+      0.17464740365558504,
+      0.14412847085805777,
+      0.08865558628577294
+    ],
+    "metallic": 0.83,
+    "roughness": 0.45
+  }
+]

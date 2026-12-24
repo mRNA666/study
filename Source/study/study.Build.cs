@@ -30,7 +30,11 @@ public class study : ModuleRules
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[] {
-			"AssetRegistry"
+			"AssetRegistry",
+			"OnlineSubsystem",
+			"OnlineSubsystemUtils",
+			"Sockets",
+			"Networking"
 		});
 
 		// 矿洞初始网格的离线烘焙工具（UStudyMineTemplateBakeCommandlet）。

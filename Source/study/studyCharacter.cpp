@@ -254,6 +254,7 @@ AstudyCharacter::AstudyCharacter()
 		MultiplayerMannequinBody->SetAnimInstanceClass(MannyAnimation.Class);
 	}
 
+	CreateMiningVisualComponents();
 }
 
 void AstudyCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -313,6 +314,7 @@ void AstudyCharacter::BeginPlay()
 		HeadLight->SetSpecularScale(0.25f);
 		HeadLight->SetAttenuationRadius(HeadLightRadiusCm);
 	}
+	InitializeMiningVisuals();
 	const UstudyGameInstance* GI = IsLocallyControlled() ? GetGameInstance<UstudyGameInstance>() : nullptr;
 	SetHeadLightScale(GI ? GI->HeadLightScale : 1.f);
 	OnRep_HeadLightOn();
@@ -372,6 +374,7 @@ void AstudyCharacter::ShowTransition(const FString& Text, float Seconds)
 void AstudyCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	RefreshMiningToolVisuals();
 
 	if (TransitionTimeLeft > 0.f)
 	{
@@ -1322,11 +1325,17 @@ void AstudyCharacter::PerformDig()
 	if (GetPlayerState<AstudyMultiplayerPlayerState>())
 	{
 		// No local old-collision hit is required; server resolves the authoritative direction and hit.
-		if (IsLocallyControlled()) { RequestDigAtAimPoint(End); }
+		if (IsLocallyControlled())
+		{
+			const AstudyMultiplayerPlayerState* PS = GetPlayerState<AstudyMultiplayerPlayerState>();
+			if (PS && PS->IsInMine() && PS->IsAlive()) { PlayMiningFirstPersonSwing(); }
+			RequestDigAtAimPoint(End);
+		}
 		return;
 	}
 	const FStudyDigHit Hit = FindStudyDigHit(World, this, Start, End);
 	if (!Hit.Primary) { return; }
+	PlayMiningFirstPersonSwing();
 	const UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
 	const int32 ToolLevel = GI ? GI->MiningToolLevel : StudyRules::StartingMiningToolLevel;
 	const float Radius = StudyMineLevel::DigRadiusCm(Hit.Primary->MineIndex, ToolLevel, DigRadiusCm);
@@ -1402,6 +1411,7 @@ void AstudyCharacter::ServerRequestDig_Implementation(FVector_NetQuantize Impact
 		return;
 	}
 	LastServerDigTime = Now;
+	MulticastMiningSwing();
 	const float Radius = StudyMineLevel::DigRadiusCm(Primary->MineIndex, PS->MiningToolLevel, DigRadiusCm);
 	if (Radius <= 0.f) { return; }
 	const FVector ServerImpact = Hit.Point;

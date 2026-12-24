@@ -572,6 +572,13 @@ void UStudyHUDWidget::Refresh()
 					M2Line = FString::Printf(TEXT("已准备 %d/4 · 今日强制注：%s（%d/%d 注）"),
 						GS->GetReadyPlayerCount(), BetText, M2PS->RouletteBetsToday, AstudyGameState::RouletteMaxBetsPerDay);
 				}
+				if (const UstudyGameInstance* RoomGI = GetGameInstance<UstudyGameInstance>())
+				{
+					if (!RoomGI->M2RoomCode.IsEmpty())
+					{
+						M2Line = FString::Printf(TEXT("房间码：%s  ·  %s"), *RoomGI->M2RoomCode, *M2Line);
+					}
+				}
 				M2StatusText->SetText(FText::FromString(M2Line));
 				M2StatusText->SetVisibility(ESlateVisibility::HitTestInvisible);
 			}

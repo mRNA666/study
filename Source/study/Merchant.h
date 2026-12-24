@@ -8,6 +8,9 @@
 #include "Merchant.generated.h"
 
 class UStaticMeshComponent;
+class USkeletalMeshComponent;
+class UBoxComponent;
+class UAnimSequence;
 class AstudyCharacter;
 
 /** 商人的职能 */
@@ -67,6 +70,26 @@ public:
 	/** 身体（B 方案：引擎自带的圆柱，零项目素材依赖） */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Merchant")
 	TObjectPtr<UStaticMeshComponent> BodyMesh;
+
+	// Visual-only skeletal body; BodyMesh remains the original interaction collider.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Merchant|Appearance")
+	TObjectPtr<USkeletalMeshComponent> CampVisual;
+
+	// Generous aim-only bounds, independent of the movement-blocking BodyMesh.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Merchant|Appearance")
+	TObjectPtr<UBoxComponent> CampFocusVolume;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Merchant|Appearance")
+	float VisualYawOffset = 0.f;
+
+	UFUNCTION(BlueprintCallable, CallInEditor, Category = "Merchant|Appearance")
+	void RefreshCampAppearance();
+
+	bool HasCampAppearance() const;
+	void PlayMerchantInteraction();
+
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastMerchantInteraction();
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Merchant")
 	EMerchantKind Kind = EMerchantKind::BuyMineRight;
@@ -143,6 +166,13 @@ public:
 protected:
 	virtual void BeginPlay() override;
 	virtual void OnConstruction(const FTransform& Transform) override;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimSequence> CampIdle;
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimSequence> CampInteract;
+	FTimerHandle CampInteractTimer;
+	void ResumeCampIdle();
 
 	/** 把玩家的金重按黑市价卖出指定克数 */
 	/** 列出可卖的工艺品（一页 5 件，↑↓ / 滚轮翻页） */

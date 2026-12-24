@@ -14,6 +14,10 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/BoxComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "Animation/AnimSequence.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Kismet/GameplayStatics.h"
 #include "TimerManager.h"
@@ -51,6 +55,122 @@ AMerchant::AMerchant()
 	// 挡路用：玩家不能从商人身体里穿过去
 	BodyMesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 	BodyMesh->SetCollisionResponseToAllChannels(ECR_Block);
+
+	CampVisual = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("CampVisual"));
+	CampVisual->SetupAttachment(SceneRoot);
+	CampVisual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	CampVisual->SetGenerateOverlapEvents(false);
+	CampVisual->SetVisibility(false);
+	CampVisual->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+
+	CampFocusVolume = CreateDefaultSubobject<UBoxComponent>(TEXT("CampFocusVolume"));
+	CampFocusVolume->SetupAttachment(SceneRoot);
+	CampFocusVolume->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	CampFocusVolume->SetGenerateOverlapEvents(false);
+	CampFocusVolume->SetCollisionResponseToAllChannels(ECR_Ignore);
+	CampFocusVolume->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+	CampFocusVolume->SetCanEverAffectNavigation(false);
+	CampFocusVolume->SetHiddenInGame(true);
+}
+
+namespace
+{
+	const TCHAR* CampRole(EMerchantKind Kind)
+	{
+		switch (Kind)
+		{
+		case EMerchantKind::BuyMineRight: return TEXT("MineForeman");
+		case EMerchantKind::SellGold: return TEXT("GoldBroker");
+		case EMerchantKind::LegitBuyer: return TEXT("LicensedBuyer");
+		case EMerchantKind::Appraiser: return TEXT("AntiqueAppraiser");
+		case EMerchantKind::Banker: return TEXT("CampEnforcer");
+		case EMerchantKind::Blacksmith: return TEXT("Blacksmith");
+		default: return nullptr;
+		}
+	}
+
+	template<typename T>
+	T* LoadCampAsset(const TCHAR* Role, const FString& Asset)
+	{
+		return LoadObject<T>(nullptr, *FString::Printf(TEXT("/Game/MineCamp/NPC/%s/%s.%s"), Role, *Asset, *Asset));
+	}
+}
+
+bool AMerchant::HasCampAppearance() const
+{
+	return CampVisual && CampVisual->GetSkeletalMeshAsset() && CampInteract;
+}
+
+void AMerchant::RefreshCampAppearance()
+{
+	if (!CampVisual || !BodyMesh || !CampFocusVolume)
+	{
+		return;
+	}
+	const TCHAR* AssetRole = CampRole(Kind);
+	USkeletalMesh* Mesh = AssetRole ? LoadCampAsset<USkeletalMesh>(AssetRole, FString(TEXT("SK_")) + AssetRole) : nullptr;
+	CampIdle = Mesh ? LoadCampAsset<UAnimSequence>(AssetRole, FString(TEXT("AN_")) + AssetRole + TEXT("_Idle")) : nullptr;
+	CampInteract = Mesh ? LoadCampAsset<UAnimSequence>(AssetRole, FString(TEXT("AN_")) + AssetRole + TEXT("_Interact")) : nullptr;
+	// If content is absent, retain the original collider/visible placeholder.
+	BodyMesh->SetVisibility(!Mesh && !bHideBody);
+	CampVisual->SetSkeletalMeshAsset(Mesh);
+	// Existing Camp actors were scaled to stretch their old cylinders. Do not
+	// inherit that non-uniform scale on the authored character or collider.
+	CampVisual->SetAbsolute(false, false, true);
+	CampVisual->SetWorldScale3D(FVector::OneVector);
+	CampFocusVolume->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	if (Mesh && BodyMesh->GetStaticMesh())
+	{
+		const FBoxSphereBounds VisualBounds = Mesh->GetBounds();
+		const FVector ColliderExtent = BodyMesh->GetStaticMesh()->GetBounds().BoxExtent;
+		const float ParentZ = FMath::Max(KINDA_SMALL_NUMBER, FMath::Abs(GetActorScale3D().Z));
+		BodyMesh->SetAbsolute(false, false, true);
+		BodyMesh->SetRelativeLocation(FVector(0.f, 0.f, VisualBounds.Origin.Z / ParentZ));
+		BodyMesh->SetWorldScale3D(FVector(
+			30.f / FMath::Max(1.f, ColliderExtent.X),
+			30.f / FMath::Max(1.f, ColliderExtent.Y),
+			VisualBounds.BoxExtent.Z / FMath::Max(1.f, ColliderExtent.Z)));
+
+		// Cover the head and shoulders at a level aiming angle, including
+		// shorter NPCs. This does not enlarge their movement collision.
+		const double Bottom = FMath::Min(0.0, VisualBounds.Origin.Z - VisualBounds.BoxExtent.Z);
+		const double Top = FMath::Max(195.0, VisualBounds.Origin.Z + VisualBounds.BoxExtent.Z + 12.0);
+		const double Radius = FMath::Clamp(
+			FMath::Max(VisualBounds.BoxExtent.X, VisualBounds.BoxExtent.Y) + 8.0, 38.0, 58.0);
+		CampFocusVolume->SetAbsolute(false, false, true);
+		CampFocusVolume->SetWorldScale3D(FVector::OneVector);
+		CampFocusVolume->SetRelativeLocation(FVector(0.0, 0.0, (Top + Bottom) / (2.0 * ParentZ)));
+		CampFocusVolume->SetBoxExtent(FVector(Radius, Radius, (Top - Bottom) / 2.0));
+		CampFocusVolume->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	}
+	CampVisual->SetRelativeRotation(FRotator(0.f, VisualYawOffset, 0.f));
+	CampVisual->SetVisibility(Mesh != nullptr);
+	ResumeCampIdle();
+}
+
+void AMerchant::ResumeCampIdle()
+{
+	if (CampVisual && CampIdle)
+	{
+		CampVisual->PlayAnimation(CampIdle, true);
+	}
+}
+
+void AMerchant::PlayMerchantInteraction()
+{
+	if (!HasCampAppearance() || IsHidden() || !GetWorld()
+		|| GetWorldTimerManager().IsTimerActive(CampInteractTimer))
+	{
+		return;
+	}
+	CampVisual->PlayAnimation(CampInteract, false);
+	GetWorldTimerManager().SetTimer(CampInteractTimer, this, &AMerchant::ResumeCampIdle,
+		FMath::Max(0.05f, CampInteract->GetPlayLength()), false);
+}
+
+void AMerchant::MulticastMerchantInteraction_Implementation()
+{
+	PlayMerchantInteraction();
 }
 
 void AMerchant::OnConstruction(const FTransform& Transform)
@@ -62,6 +182,7 @@ void AMerchant::OnConstruction(const FTransform& Transform)
 	{
 		BodyMesh->SetVisibility(!bHideBody);
 	}
+	RefreshCampAppearance();
 
 	// 黑社会：旧名字（商人 / 银行行长）自动换成新称呼；你自己起的名不会被覆盖
 	if (Kind == EMerchantKind::Banker
@@ -80,6 +201,11 @@ void AMerchant::OnConstruction(const FTransform& Transform)
 void AMerchant::BeginPlay()
 {
 	Super::BeginPlay();
+	RefreshCampAppearance();
+	if (GetNetMode() != NM_Client && GetNetMode() != NM_Standalone && HasAuthority() && HasCampAppearance())
+	{
+		SetReplicates(true);
+	}
 
 	// 配了 MinDay 的 NPC（正规买家）需要每帧检查日子，见 UpdateDayGate 的注释
 	if (MinDay > 0)
@@ -161,6 +287,7 @@ bool AMerchant::Interact(AstudyCharacter* Character)
 		return false;
 	}
 
+	PlayMerchantInteraction();
 	Character->SetDialogMerchant(this);
 	FailedMinePrice = 0;
 	MineAwaitingConfirmation = INDEX_NONE;

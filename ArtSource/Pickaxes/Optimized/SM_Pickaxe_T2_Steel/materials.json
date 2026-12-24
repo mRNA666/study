@@ -1,0 +1,79 @@
+[
+  {
+    "name": "M_Pickaxe_T2_Steel_metal",
+    "base_color_hex": "7c8d9a",
+    "base_color_linear": [
+      0.20155625379439707,
+      0.26635560480286247,
+      0.32314320911295075
+    ],
+    "metallic": 0.84,
+    "roughness": 0.37
+  },
+  {
+    "name": "M_Pickaxe_T2_Steel_edge",
+    "base_color_hex": "c3c7c7",
+    "base_color_linear": [
+      0.5457244613701866,
+      0.5711248294648731,
+      0.5711248294648731
+    ],
+    "metallic": 0.92,
+    "roughness": 0.3
+  },
+  {
+    "name": "M_Pickaxe_T2_Steel_wood",
+    "base_color_hex": "624630",
+    "base_color_linear": [
+      0.12213877222960187,
+      0.06124605423161761,
+      0.0295568344378088
+    ],
+    "metallic": 0,
+    "roughness": 0.65
+  },
+  {
+    "name": "M_Pickaxe_T2_Steel_grain",
+    "base_color_hex": "3b2c25",
+    "base_color_linear": [
+      0.043735029256973465,
+      0.02518685962736163,
+      0.018500220128379697
+    ],
+    "metallic": 0,
+    "roughness": 0.77
+  },
+  {
+    "name": "M_Pickaxe_T2_Steel_grip",
+    "base_color_hex": "443f3a",
+    "base_color_linear": [
+      0.05780543019106723,
+      0.04970656598412723,
+      0.042311410620809675
+    ],
+    "metallic": 0,
+    "roughness": 0.68
+  },
+  {
+    "name": "M_Pickaxe_T2_Steel_accent",
+    "base_color_hex": "c39b48",
+    "base_color_linear": [
+      0.5457244613701866,
+      0.3277780980565422,
+      0.06480326669290577
+    ],
+    "metallic": 0.6,
+    "roughness": 0.43
+  },
+  {
+    "name": "M_Pickaxe_T2_Steel_bolt",
+    "base_color_hex": "929ba1",
+    "base_color_linear": [
+      0.2874408377269175,
+      0.3277780980565422,
+      0.3564001441459435
+    ],
+    "metallic": 0.86,
+    "roughness": 0.38
+  }
+]

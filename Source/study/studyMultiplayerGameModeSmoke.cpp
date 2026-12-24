@@ -2596,9 +2596,12 @@ void AstudyMultiplayerGameMode::TickM2LobbySmoke(double Now)
 	{
 		if (GS->GetPhase() != EGamePhase::WaitingToStart || GS->GetReadyPlayerCount() != 0
 			|| GS->GetDayIndex() != 1 || !FMath::IsNearlyEqual(GS->GetClockMinutes(), 480.f, 0.001f)
-			|| GS->GetM2MineVolumeCount(StudyMineLevel::SandstoneIndex) != 223)
+			|| GS->GetM2MineVolumeCount(StudyMineLevel::SandstoneIndex) != INDEX_NONE)
 		{
-			FailSmoke(TEXT("创建房间/四人等待时不是 WaitingToStart 或时钟已经被推进"));
+			// The current mine system is lazy: waiting rooms must not generate a mine.
+			FailSmoke(FString::Printf(TEXT("等待大厅状态异常：Phase=%d Day=%d Clock=%.2f Ready=%d MineVolumes=%d"),
+				static_cast<int32>(GS->GetPhase()), GS->GetDayIndex(), GS->GetClockMinutes(),
+				GS->GetReadyPlayerCount(), GS->GetM2MineVolumeCount(StudyMineLevel::SandstoneIndex)));
 			return;
 		}
 		if (Now - M2LobbySmokeClockStartTime < 2.0)
@@ -2607,7 +2610,8 @@ void AstudyMultiplayerGameMode::TickM2LobbySmoke(double Now)
 		}
 
 		AstudyPlayerController* PC0 = Cast<AstudyPlayerController>(FindPlayerStateBySlot(0) ? FindPlayerStateBySlot(0)->GetPlayerController() : nullptr);
-		if (!PC0 || HandleMineActionRequest(PC0, true) || HandleRouletteBetRequest(PC0, 500, EStudyRouletteColor::Red))
+		if (!PC0 || HandleMineActionRequest(PC0, true) || HandleRouletteBetRequest(PC0, 500, EStudyRouletteColor::Red)
+			|| GS->GetM2MineVolumeCount(StudyMineLevel::SandstoneIndex) != INDEX_NONE)
 		{
 			FailSmoke(TEXT("等待大厅冻结期间仍接受了采矿权购买/轮盘下注"));
 			return;

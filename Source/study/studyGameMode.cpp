@@ -4,6 +4,7 @@
 #include "BagHUD.h"
 #include "studyGameState.h"
 #include "studyGameInstance.h"
+#include "StudyLanRoomSubsystem.h"
 #include "UObject/ConstructorHelpers.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
@@ -101,9 +102,11 @@ void AstudyGameMode::BeginPlay()
 		GI->bWaitingForHostJoin = false;
 		GI->bRoomTravelPending = false;
 		GI->bJoinFailedFallback = true;
-		GI->LastJoinError = FString::Printf(
-			TEXT("连接失败：无法加入 %s。请确认主机已经创建房间并保持运行、地址和端口正确，然后再试一次。"),
-			*GI->M2JoinAddress);
+		if (UStudyLanRoomSubsystem* Rooms = GI->GetSubsystem<UStudyLanRoomSubsystem>()) { Rooms->CloseHostedRoom(); Rooms->CancelSearch(); }
+		GI->M2RoomCode.Reset();
+		GI->LastJoinError = GI->M2JoinCode.IsEmpty()
+			? FString(TEXT("创建本地服务器失败，请重试。"))
+			: FString::Printf(TEXT("连接失败：无法加入房间 %s。请检查主机是否在线与局域网连接，然后重试。"), *GI->M2JoinCode);
 		GI->bMainMenuDone = false;
 		GI->bMultiplayerMode = true;
 		GS->SetPhase(EGamePhase::WaitingToStart);

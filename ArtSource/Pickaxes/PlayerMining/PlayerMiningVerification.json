@@ -1,0 +1,150 @@
+[
+  {
+    "file": "SK_PlayerMiningReference",
+    "bones": 88,
+    "rig_name": "root",
+    "vertices": 46098,
+    "bounds_m": [
+      [
+        -0.28099486231803894,
+        0.1439233422279358
+      ],
+      [
+        -0.5543703436851501,
+        0.5543702244758606
+      ],
+      [
+        -0.000202838666155003,
+        1.8052362203598022
+      ]
+    ],
+    "rest_head_max_delta_m": 2.334494117208259e-06,
+    "rest_angle_max_delta_deg": 0.03956468205889273
+  },
+  {
+    "file": "SK_PlayerMiningArms",
+    "bones": 88,
+    "rig_name": "root",
+    "vertices": 22096,
+    "bounds_m": [
+      [
+        -0.28099486231803894,
+        0.125011146068573
+      ],
+      [
+        -0.5543703436851501,
+        0.5543702244758606
+      ],
+      [
+        0.8926130533218384,
+        1.5682200193405151
+      ]
+    ],
+    "rest_head_max_delta_m": 2.334494117208259e-06,
+    "rest_angle_max_delta_deg": 0.03956468205889273
+  },
+  {
+    "file": "AN_Pickaxe_TP_Idle",
+    "bones": 88,
+    "rig_name": "root",
+    "vertices": 46098,
+    "bounds_m": [
+      [
+        -0.28099486231803894,
+        0.1439233422279358
+      ],
+      [
+        -0.5543703436851501,
+        0.5543702244758606
+      ],
+      [
+        -0.000202838666155003,
+        1.8052362203598022
+      ]
+    ],
+    "rest_head_max_delta_m": 2.334494117208259e-06,
+    "rest_angle_max_delta_deg": 0.03956468205889273,
+    "duration_sec": 2.0,
+    "actual_grip_error_m": 2.3912795991333154e-05,
+    "grip_loop_delta_m": 0.0,
+    "swing_excursion_m": 0.010488162318496386
+  },
+  {
+    "file": "AN_Pickaxe_TP_Swing",
+    "bones": 88,
+    "rig_name": "root",
+    "vertices": 46098,
+    "bounds_m": [
+      [
+        -0.28099486231803894,
+        0.1439233422279358
+      ],
+      [
+        -0.5543703436851501,
+        0.5543702244758606
+      ],
+      [
+        -0.000202838666155003,
+        1.8052362203598022
+      ]
+    ],
+    "rest_head_max_delta_m": 2.334494117208259e-06,
+    "rest_angle_max_delta_deg": 0.03956468205889273,
+    "duration_sec": 0.5,
+    "actual_grip_error_m": 2.7586900273478225e-06,
+    "grip_loop_delta_m": 0.0,
+    "swing_excursion_m": 0.2703600253410842
+  },
+  {
+    "file": "AN_Pickaxe_FP_Idle",
+    "bones": 88,
+    "rig_name": "root",
+    "vertices": 22096,
+    "bounds_m": [
+      [
+        -0.28099486231803894,
+        0.125011146068573
+      ],
+      [
+        -0.5543703436851501,
+        0.5543702244758606
+      ],
+      [
+        0.8926130533218384,
+        1.5682200193405151
+      ]
+    ],
+    "rest_head_max_delta_m": 2.334494117208259e-06,
+    "rest_angle_max_delta_deg": 0.03956468205889273,
+    "duration_sec": 2.0,
+    "actual_grip_error_m": 1.872403095865313e-05,
+    "grip_loop_delta_m": 0.0,
+    "swing_excursion_m": 0.010487802873245177
+  },
+  {
+    "file": "AN_Pickaxe_FP_Swing",
+    "bones": 88,
+    "rig_name": "root",
+    "vertices": 22096,
+    "bounds_m": [
+      [
+        -0.28099486231803894,
+        0.125011146068573
+      ],
+      [
+        -0.5543703436851501,
+        0.5543702244758606
+      ],
+      [
+        0.8926130533218384,
+        1.5682200193405151
+      ]
+    ],
+    "rest_head_max_delta_m": 2.334494117208259e-06,
+    "rest_angle_max_delta_deg": 0.03956468205889273,
+    "duration_sec": 0.5,
+    "actual_grip_error_m": 2.5874145836005354e-06,
+    "grip_loop_delta_m": 0.0,
+    "swing_excursion_m": 0.28131637849572816
+  }
+]

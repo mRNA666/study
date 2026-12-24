@@ -1,0 +1,51 @@
+{
+  "asset": "SM_Pickaxe_T4_Diamond",
+  "grip_origin_m": [
+    0,
+    0,
+    0
+  ],
+  "shaft_axis": "+Z",
+  "head_span_axis": "X",
+  "target": {
+    "height": 0.716,
+    "width": 0.539,
+    "depth_multiplier": 1.0
+  },
+  "bounds_m": {
+    "min": [
+      -0.2762765884399414,
+      -0.053000010550022125,
+      -0.13318733870983124
+    ],
+    "max": [
+      0.2627234160900116,
+      0.053000010550022125,
+      0.5828126668930054
+    ],
+    "dimensions": [
+      0.539000004529953,
+      0.10600002110004425,
+      0.7160000056028366
+    ]
+  },
+  "vertices": 7400,
+  "triangles": 14564,
+  "materials": [
+    "M_Pickaxe_T4_Diamond_wood",
+    "M_Pickaxe_T4_Diamond_grip",
+    "M_Pickaxe_T4_Diamond_grain",
+    "M_Pickaxe_T4_Diamond_accent",
+    "M_Pickaxe_T4_Diamond_metal",
+    "M_Pickaxe_T4_Diamond_edge",
+    "M_Pickaxe_T4_Diamond_crystal",
+    "M_Pickaxe_T4_Diamond_crystal_dark",
+    "M_Pickaxe_T4_Diamond_crystal_lite",
+    "M_Pickaxe_T4_Diamond_bolt"
+  ],
+  "uv_count": 1,
+  "fbx_units": 100.0,
+  "fbx_up_axis": 2,
+  "roundtrip": true,
+  "source_parts": 59
+}

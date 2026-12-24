@@ -10,6 +10,9 @@
 
 class UInputComponent;
 class USkeletalMeshComponent;
+class UStaticMeshComponent;
+class UAnimSequence;
+class UAnimMontage;
 class UCameraComponent;
 class USpotLightComponent;
 class UInputAction;
@@ -38,6 +41,56 @@ class AstudyCharacter : public ACharacter
 	/** 角色蓝图缺少第三人称网格时，其他玩家看到的模板机器人。 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<USkeletalMeshComponent> MultiplayerMannequinBody;
+
+	/** Owner-only mining view arms; independent of the camera-driving body mesh. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Mining|Visual", meta=(AllowPrivateAccess="true"))
+	TObjectPtr<USkeletalMeshComponent> MiningFirstPersonArms;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Mining|Visual", meta=(AllowPrivateAccess="true"))
+	TObjectPtr<UStaticMeshComponent> FirstPersonPickaxe;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Mining|Visual", meta=(AllowPrivateAccess="true"))
+	TObjectPtr<UStaticMeshComponent> ThirdPersonPickaxe;
+
+	/** All four authored tools use the same grip origin and shaft axis. */
+	UPROPERTY(EditAnywhere, Category="Mining|Visual", meta=(AllowPrivateAccess="true"))
+	FVector PickaxeGripLocation = FVector(-6.664878f, 1.495783f, 0.345809f);
+	UPROPERTY(EditAnywhere, Category="Mining|Visual", meta=(AllowPrivateAccess="true"))
+	FRotator PickaxeGripRotation = FRotator::ZeroRotator;
+	UPROPERTY(EditAnywhere, Category="Mining|Visual", meta=(AllowPrivateAccess="true"))
+	FName PickaxeGripBone = FName(TEXT("hand_r"));
+
+	UPROPERTY(EditAnywhere, Category="Mining|Visual", meta=(AllowPrivateAccess="true"))
+	FVector MiningArmsCameraLocation = FVector(6.f, 0.f, -146.f);
+	UPROPERTY(EditAnywhere, Category="Mining|Visual", meta=(AllowPrivateAccess="true"))
+	FRotator MiningArmsCameraRotation = FRotator(0.f, -90.f, 0.f);
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimSequence> MiningFPIdle;
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimSequence> MiningFPSwing;
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimSequence> MiningTPSwing;
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimSequence> MiningTPIdle;
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimMontage> MiningTPIdleMontage;
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimMontage> MiningTPSwingMontage;
+
+	FTimerHandle MiningFPIdleTimer;
+	int32 DisplayedMiningToolLevel = INDEX_NONE;
+	bool bMiningArmsLocallyActive = false;
+	double LastMiningFPSwingTime = -1000.0;
+
+	void CreateMiningVisualComponents();
+	void InitializeMiningVisuals();
+	void RefreshMiningToolVisuals();
+	USkeletalMeshComponent* GetMiningWorldMesh() const;
+	void PlayMiningFirstPersonSwing();
+	void ResumeMiningFirstPersonIdle();
+	void PlayMiningThirdPersonSwing();
+	void UpdateMiningThirdPersonIdle();
 
 protected:
 
@@ -513,6 +566,10 @@ public:
 	void ServerRequestDig(FVector_NetQuantize ImpactPoint);
 	UFUNCTION(Client, Unreliable)
 	void ClientPlayMineDigFeedback();
+
+	/** Server-approved cosmetic world swing; no gameplay state is changed. */
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastMiningSwing();
 
 	/** 客户端 -> 服务器：尝试捡起指定的掉落物。服务器校验位置/遮挡/容量后再改自己的 PlayerState。 */
 	UFUNCTION(Server, Reliable)
