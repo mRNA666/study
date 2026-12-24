@@ -60,8 +60,12 @@ class AstudyCharacter : public ACharacter
 	UPROPERTY(EditAnywhere, Category="Mining|Visual", meta=(AllowPrivateAccess="true"))
 	FName PickaxeGripBone = FName(TEXT("hand_r"));
 
+	/** Shrink all held tiers around their common palm origin, not the bone. */
+	UPROPERTY(EditAnywhere, Category="Mining|Visual", meta=(AllowPrivateAccess="true", ClampMin="0.2", ClampMax="1.5"))
+	float PickaxeModelScale = 0.72f;
+
 	UPROPERTY(EditAnywhere, Category="Mining|Visual", meta=(AllowPrivateAccess="true"))
-	FVector MiningArmsCameraLocation = FVector(6.f, 0.f, -146.f);
+	FVector MiningArmsCameraLocation = FVector(16.f, 2.5f, -142.f);
 	UPROPERTY(EditAnywhere, Category="Mining|Visual", meta=(AllowPrivateAccess="true"))
 	FRotator MiningArmsCameraRotation = FRotator(0.f, -90.f, 0.f);
 

@@ -1,0 +1,54 @@
+{
+  "AN_Pickaxe_TP_Idle": {
+    "keys": [
+      1,
+      61
+    ],
+    "duration_sec": 2.0,
+    "fps": 30,
+    "max_right_grip_error_mm": 0.0007166513595826059,
+    "loop": true,
+    "impact_sec": null,
+    "strikes": 0,
+    "hand": "right only"
+  },
+  "AN_Pickaxe_TP_Swing": {
+    "keys": [
+      1,
+      13
+    ],
+    "duration_sec": 0.4,
+    "fps": 30,
+    "max_right_grip_error_mm": 0.0008259061849445711,
+    "loop": false,
+    "impact_sec": 0.16666666666666666,
+    "strikes": 1,
+    "hand": "right only"
+  },
+  "AN_Pickaxe_FP_Idle": {
+    "keys": [
+      1,
+      61
+    ],
+    "duration_sec": 2.0,
+    "fps": 30,
+    "max_right_grip_error_mm": 0.0010299063441531345,
+    "loop": true,
+    "impact_sec": null,
+    "strikes": 0,
+    "hand": "right only"
+  },
+  "AN_Pickaxe_FP_Swing": {
+    "keys": [
+      1,
+      13
+    ],
+    "duration_sec": 0.4,
+    "fps": 30,
+    "max_right_grip_error_mm": 0.0012563897072214686,
+    "loop": false,
+    "impact_sec": 0.16666666666666666,
+    "strikes": 1,
+    "hand": "right only"
+  }
+}

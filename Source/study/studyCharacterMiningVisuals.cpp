@@ -30,7 +30,7 @@ namespace
 	template <typename T>
 	T* MiningAsset(const TCHAR* Name)
 	{
-		return LoadObject<T>(nullptr, *FString::Printf(TEXT("/Game/Pickaxe/Animations/%s.%s"), Name, Name));
+		return LoadObject<T>(nullptr, *FString::Printf(TEXT("/Game/Pickaxe/Animations/OneHand/%s.%s"), Name, Name));
 	}
 
 	UStaticMesh* LoadPickaxeVisual(int32 Level)
@@ -70,6 +70,7 @@ void AstudyCharacter::CreateMiningVisualComponents()
 	FirstPersonPickaxe->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	FirstPersonPickaxe->SetGenerateOverlapEvents(false);
 	FirstPersonPickaxe->SetCastShadow(false);
+	FirstPersonPickaxe->SetRelativeScale3D(FVector(PickaxeModelScale));
 	FirstPersonPickaxe->SetVisibility(false);
 
 	ThirdPersonPickaxe = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ThirdPersonPickaxe"));
@@ -77,6 +78,7 @@ void AstudyCharacter::CreateMiningVisualComponents()
 	ThirdPersonPickaxe->SetOwnerNoSee(true);
 	ThirdPersonPickaxe->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	ThirdPersonPickaxe->SetGenerateOverlapEvents(false);
+	ThirdPersonPickaxe->SetRelativeScale3D(FVector(PickaxeModelScale));
 	ThirdPersonPickaxe->SetVisibility(false);
 }
 
@@ -133,6 +135,11 @@ void AstudyCharacter::InitializeMiningVisuals()
 			ThirdPersonPickaxe->SetRelativeLocationAndRotation(PickaxeGripLocation, PickaxeGripRotation);
 		}
 	}
+	// The grip stays fixed; scaling the mesh around its authored pivot
+	// keeps the small tool centered in the right palm at every upgrade tier.
+	const FVector HeldScale(FMath::Clamp(PickaxeModelScale, 0.2f, 1.5f));
+	FirstPersonPickaxe->SetRelativeScale3D(HeldScale);
+	ThirdPersonPickaxe->SetRelativeScale3D(HeldScale);
 	RefreshMiningToolVisuals();
 }
 
@@ -192,9 +199,13 @@ void AstudyCharacter::ResumeMiningFirstPersonIdle()
 void AstudyCharacter::PlayMiningFirstPersonSwing()
 {
 	if (!IsLocallyControlled() || !GetWorld()) { return; }
-	LastMiningFPSwingTime = GetWorld()->GetTimeSeconds();
 	if (MiningFirstPersonArms && MiningFPSwing && MiningFirstPersonArms->GetSkeletalMeshAsset())
 	{
+		const double Now = GetWorld()->GetTimeSeconds();
+		// PerformDig produces one event per original mining cooldown. Suppress
+		// accidental repeat callbacks for that event without changing dig logic.
+		if (Now - LastMiningFPSwingTime < FMath::Max(0.02f, DigCooldownSeconds * 0.75f)) { return; }
+		LastMiningFPSwingTime = Now;
 		const float Length = MiningFPSwing->GetPlayLength();
 		const float Duration = FMath::Max(0.08f, FMath::Min(Length, DigCooldownSeconds));
 		MiningFirstPersonArms->PlayAnimation(MiningFPSwing, false);
@@ -248,16 +259,9 @@ void AstudyCharacter::UpdateMiningThirdPersonIdle()
 void AstudyCharacter::MulticastMiningSwing_Implementation()
 {
 	if (GetNetMode() == NM_DedicatedServer || !GetWorld()) { return; }
-	if (IsLocallyControlled())
-	{
-		// Local prediction starts the hands immediately; do not restart the
-		// animation upon its server confirmation.
-		if (GetWorld()->GetTimeSeconds() - LastMiningFPSwingTime > DigCooldownSeconds * 0.7)
-		{
-			PlayMiningFirstPersonSwing();
-		}
-	}
-	else
+	// The owning player already swung exactly once when PerformDig was
+	// triggered. Even a slow server confirmation must never replay that swing.
+	if (!IsLocallyControlled())
 	{
 		PlayMiningThirdPersonSwing();
 	}

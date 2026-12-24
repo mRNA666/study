@@ -1,0 +1,51 @@
+{
+  "parent_bone": "hand_r",
+  "location_cm": [
+    -6.6648783683776855,
+    1.4957832098007202,
+    0.3458089828491211
+  ],
+  "rotation_quat_xyzw": [
+    -0.09865407645702362,
+    -0.057468146085739136,
+    0.9923952221870422,
+    -0.04600554704666138
+  ],
+  "reference_wrist_component_cm": [
+    -47.76831817626953,
+    15.69880485534668,
+    104.4664306640625
+  ],
+  "reference_grip_component_cm": [
+    -49.642311096191406,
+    19.716144561767578,
+    99.25810241699219
+  ],
+  "right_palm_inward_sign": 1,
+  "socket_frame_in_ue_component": {
+    "head_positive_x": [
+      -0.6214830279350281,
+      0.47974905371665955,
+      -0.619354248046875
+    ],
+    "shaft_positive_z": [
+      0.4287263751029968,
+      0.8699551820755005,
+      0.2436634749174118
+    ]
+  },
+  "first_person_camera_relative_cm": [
+    16.0,
+    2.5,
+    -142.0
+  ],
+  "first_person_camera_relative_yaw": -90,
+  "pickaxe_local_axes": "shaft +Z, head +/-X (mesh bounding-box verify after UE import)",
+  "right_hand_only": true,
+  "tool_scale": 0.72,
+  "strike_count_per_clip": 1,
+  "swing_duration_sec": 0.4,
+  "impact_sec": 0.16666666666666666,
+  "pickaxe_ue_head_axis": "Y, adjust previous quaternion by local Z +90° per actual UE import",
+  "first_person_visual_calibration": "70-degree FOV CamB QA2/4/7/9 PNGs use actual 72% pickaxe; right-only hand and forearm visible; one forward trajectory peak, left hand clear; UE gameplay inspection remains with user."
+}
