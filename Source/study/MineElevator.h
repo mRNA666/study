@@ -55,6 +55,8 @@ public:
 
 	/** True only when the character's body is inside the cab, not when aiming from outside. */
 	bool IsCharacterInside(const AstudyCharacter* Character) const;
+	/** Also called after a pickup made while already overlapping the cab. */
+	bool TryUnloadCharacter(AstudyCharacter* Character);
 
 protected:
 	virtual void BeginPlay() override;

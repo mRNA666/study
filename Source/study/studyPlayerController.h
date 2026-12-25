@@ -364,6 +364,7 @@ protected:
 	TArray<FM2PendingMorningReport> M2PendingMorningReports;
 	int32 LastM2MorningReportReceivedDay = 0;
 	int32 LastM2MorningReportShownDay = 0;
+	int32 ActiveM2MorningReportDay = 0; // acknowledged when the player dismisses the report
 
 	TWeakObjectPtr<AMerchant> M2DialogMerchant;
 	EStudyM2DialogPage M2DialogPage = EStudyM2DialogPage::None;

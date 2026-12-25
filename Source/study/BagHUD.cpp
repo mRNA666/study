@@ -194,7 +194,8 @@ void ABagHUD::ShowMainMenuIfNeeded()
 
 void ABagHUD::TogglePauseMenu()
 {
-	if (IsSettlementLocked()) { return; }
+	// Esc closes the visible informational panel before toggling the pause menu.
+	if (CloseRank() || IsSettlementLocked()) { return; }
 	const UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
 	const AstudyGameState* GS = GetWorld() ? GetWorld()->GetGameState<AstudyGameState>() : nullptr;
 	const AstudyPlayerController* PC = Cast<AstudyPlayerController>(PlayerOwner);
@@ -769,24 +770,27 @@ void ABagHUD::DrawUnloadZones()
 	}
 }
 
+bool ABagHUD::CloseRank()
+{
+	if (!RankWidget || !RankWidget->IsShown()) { return false; }
+	RankWidget->Hide();
+	return true;
+}
+
 void ABagHUD::ToggleRank()
 {
-	if (IsSettlementLocked()) { return; }
-	// 暂停菜单开着的时候不响应 Tab，免得两个面板叠在一起
-	if (MenuWidget && MenuWidget->IsMenuOpen())
-	{
-		return;
-	}
-
-	if (RankWidget)
-	{
-		RankWidget->Toggle();
-	}
+	if (CloseRank() || IsSettlementLocked() || !RankWidget || IsMenuOpen() || IsHandicraftPanelOpen()) { return; }
+	const AstudyCharacter* Character = PlayerOwner ? Cast<AstudyCharacter>(PlayerOwner->GetPawn()) : nullptr;
+	// A hit-test-invisible leaderboard must never obscure an actionable dialog.
+	// Walking/looking while reading it remains unrestricted in ordinary gameplay.
+	if (!Character || Character->IsDialogOpen() || Character->IsTransitioning() || Character->IsGameplayInputBlocked()) { return; }
+	RankWidget->Show();
 }
 
 void ABagHUD::OpenShelf(AMerchant* InOwner)
 {
 	if (IsSettlementLocked()) { return; }
+	CloseRank();
 	if (ShelfWidget)
 	{
 		ShelfWidget->Open(InOwner);
@@ -800,16 +804,13 @@ bool ABagHUD::HandleShelfPurchaseResult(int32 ItemId, bool bSuccess, const FStri
 
 void ABagHUD::ToggleBag()
 {
-	if (IsSettlementLocked()) { return; }
-	// 货架开着的时候不许开背包，免得两个面板叠一起
-	if (ShelfWidget && ShelfWidget->IsOpen())
-	{
-		return;
-	}
-	if (BagPanel)
-	{
-		BagPanel->Toggle();
-	}
+	if (IsSettlementLocked() || !BagPanel) { return; }
+	if (BagPanel->IsOpen()) { BagPanel->CloseBag(); return; }
+	if (IsMenuOpen() || (ShelfWidget && ShelfWidget->IsOpen())) { return; }
+	const AstudyCharacter* Character = PlayerOwner ? Cast<AstudyCharacter>(PlayerOwner->GetPawn()) : nullptr;
+	if (!Character || Character->IsDialogOpen() || Character->IsTransitioning() || Character->IsGameplayInputBlocked()) { return; }
+	CloseRank();
+	BagPanel->Toggle();
 }
 
 bool ABagHUD::IsHandicraftPanelOpen() const

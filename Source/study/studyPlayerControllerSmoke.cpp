@@ -773,6 +773,7 @@ bool AstudyPlayerController::ValidateM2DailySnapshot(int32 Phase) const
 
 		Expect(S1->Cash == 2000 && S1->IsInMine(), TEXT("[首注] slot1 应已下矿且现金 2000"));
 		Expect(S1->RightsBoughtToday == 1 && S1->MyTrips == 1, TEXT("[首注] slot1 开采次数/总下矿应为 1"));
+		// This fixture now acquires the test ore OUTSIDE the cab, after entry on the authority.
 		Expect(FMath::IsNearlyEqual(S1->CarriedWeightKg, 5.f, 0.01f)
 			&& FMath::IsNearlyEqual(S1->CarriedGoldGrams, 25.f, 0.01f),
 			TEXT("[首注] slot1 背负/含金 5kg/25g 未正确复制"));
@@ -834,13 +835,19 @@ bool AstudyPlayerController::ValidateM2DailySnapshot(int32 Phase) const
 			Report = M2PendingMorningReports[0].Body;
 		}
 		Expect(!Report.IsEmpty(), TEXT("[次日] 每日播报没有显示或排队"));
-		const int32 ExpectedAsset[] = { 5400, 25000, 21500, 0 };
-		const int32 ExpectedRank[] = { 3, 1, 2, 4 };
+		// Approved valuation changed from an artificial 1,000/g to the actual player-specific fence quote.
+		// Keep the regression independent of the production ranking helper: explicitly recompute from
+		// the known cash/gold/debt seed and the day-2 replicated quote.
+		const int64 ExpectedAsset[] = {
+			4500 + FMath::RoundToInt64(2.f * GS->GetFencePricePerGram(S0->FenceFavor)) - 1100,
+			FMath::RoundToInt64(25.f * GS->GetFencePricePerGram(S1->FenceFavor)), 21500, 0 };
 		const int32 LocalSlot = LocalPS->GetSlotIndex();
 		if (LocalSlot >= 0 && LocalSlot < UE_ARRAY_COUNT(ExpectedAsset))
 		{
-			Expect(Report.Contains(FString::Printf(TEXT("资产 %d 币 · 第 %d 名"), ExpectedAsset[LocalSlot], ExpectedRank[LocalSlot])),
-				TEXT("[次日] 报告不符合本地真人净资产和真实排名"));
+			int32 ExpectedRank = 1;
+			for (const int64 Other : ExpectedAsset) { if (Other > ExpectedAsset[LocalSlot]) { ++ExpectedRank; } }
+			Expect(Report.Contains(FString::Printf(TEXT("资产 %lld 币 · 第 %d 名"), ExpectedAsset[LocalSlot], ExpectedRank)),
+				TEXT("[次日] 报告不符合实际黑市价折算的本地真人净资产和真实排名"));
 			Expect(Report.Contains(TEXT("第 1 天 · 收工")) && Report.Contains(TEXT("收购额还剩 300 g"))
 				&& Report.Contains(TEXT("从矿洞带回 25.0 g 黄金")) && Report.Contains(TEXT("在轮盘押绿 500 币，中了 18000 币")),
 				TEXT("[次日] 报告缺少真实昨日事件或重置后的买家额度"));

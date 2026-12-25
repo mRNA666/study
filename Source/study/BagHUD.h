@@ -44,6 +44,8 @@ public:
 
 	/** Tab：开关资产排行面板 */
 	void ToggleRank();
+	/** 关闭只读排行，不改变移动或输入模式；返回是否已关闭。 */
+	bool CloseRank();
 
 	/** 黑商点「购买工艺品」：打开货架面板 */
 	void OpenShelf(class AMerchant* InOwner);

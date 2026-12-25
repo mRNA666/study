@@ -9,6 +9,7 @@
 #include "Animation/AnimMontage.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Camera/CameraComponent.h"
 #include "Engine/SkeletalMesh.h"
@@ -44,6 +45,28 @@ namespace
 		// Retain the original project assets as a visual fallback.
 		return LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/Pickaxe/%s.%s"), Name, Name));
 	}
+
+	bool HasGrip(const USkeletalMeshComponent* Mesh, FName Grip)
+	{
+		return Mesh && Mesh->GetSkeletalMeshAsset() && !Grip.IsNone() && Mesh->DoesSocketExist(Grip);
+	}
+
+	bool EnsureMiningAttachment(UStaticMeshComponent* Tool, USceneComponent* Parent, FName Socket,
+		const FVector& Offset, const FRotator& Rotation, bool bForceLocalTransform = false)
+	{
+		if (!Tool || !Parent) { return false; }
+		if (!Socket.IsNone() && !HasGrip(Cast<USkeletalMeshComponent>(Parent), Socket)) { return false; }
+		const bool bChanged = Tool->GetAttachParent() != Parent || Tool->GetAttachSocketName() != Socket;
+		if (bChanged && !Tool->AttachToComponent(Parent, FAttachmentTransformRules::SnapToTargetNotIncludingScale, Socket))
+		{
+			return false;
+		}
+		if (bChanged || bForceLocalTransform) { Tool->SetRelativeLocationAndRotation(Offset, Rotation); }
+		return true;
+	}
+
+	const FVector FallbackFirstPersonLocation(42.f, 22.f, -24.f);
+	const FRotator FallbackFirstPersonRotation(-25.f, 0.f, -15.f);
 }
 
 void AstudyCharacter::CreateMiningVisualComponents()
@@ -64,7 +87,10 @@ void AstudyCharacter::CreateMiningVisualComponents()
 	MiningFirstPersonArms->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 
 	FirstPersonPickaxe = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("FirstPersonPickaxe"));
-	FirstPersonPickaxe->SetupAttachment(MiningFirstPersonArms, PickaxeGripBone);
+	// Default subobjects are registered before BeginPlay has loaded the arms mesh.
+	// A socket on an empty component causes engine queries on every transform update,
+	// forever on a dedicated server. Runtime rendering attaches only a verified grip.
+	FirstPersonPickaxe->SetupAttachment(FirstPersonCameraComponent);
 	FirstPersonPickaxe->SetOnlyOwnerSee(true);
 	FirstPersonPickaxe->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::FirstPerson;
 	FirstPersonPickaxe->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -74,7 +100,7 @@ void AstudyCharacter::CreateMiningVisualComponents()
 	FirstPersonPickaxe->SetVisibility(false);
 
 	ThirdPersonPickaxe = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ThirdPersonPickaxe"));
-	ThirdPersonPickaxe->SetupAttachment(MultiplayerMannequinBody, PickaxeGripBone);
+	ThirdPersonPickaxe->SetupAttachment(GetCapsuleComponent());
 	ThirdPersonPickaxe->SetOwnerNoSee(true);
 	ThirdPersonPickaxe->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	ThirdPersonPickaxe->SetGenerateOverlapEvents(false);
@@ -103,38 +129,20 @@ void AstudyCharacter::InitializeMiningVisuals()
 		MiningFirstPersonArms->SetComponentTickEnabled(false);
 		MiningFirstPersonArms->SetRelativeLocationAndRotation(MiningArmsCameraLocation, MiningArmsCameraRotation);
 		MiningFirstPersonArms->SetAnimationMode(EAnimationMode::AnimationSingleNode);
-		// A real body mesh can remain the camera/pose source; only its duplicate
-		// first-person pixels are hidden when the dedicated hands are present.
-		if (FirstPersonMesh && FirstPersonMesh->GetSkeletalMeshAsset())
+		// Hide the original owner-only pixels only when the dedicated arm rig
+		// actually supplies the authored grip; do not hide a useful fallback mesh.
+		if (HasGrip(MiningFirstPersonArms, PickaxeGripBone) && FirstPersonMesh && FirstPersonMesh->GetSkeletalMeshAsset())
 		{
 			FirstPersonMesh->SetVisibility(false, false);
 			FirstPersonMesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 		}
-		FirstPersonPickaxe->AttachToComponent(MiningFirstPersonArms,
-			FAttachmentTransformRules::SnapToTargetNotIncludingScale, PickaxeGripBone);
-		FirstPersonPickaxe->SetRelativeLocationAndRotation(PickaxeGripLocation, PickaxeGripRotation);
 	}
-	else if (FirstPersonMesh && FirstPersonMesh->GetSkeletalMeshAsset())
-	{
-		FirstPersonPickaxe->AttachToComponent(FirstPersonMesh,
-			FAttachmentTransformRules::SnapToTargetNotIncludingScale, PickaxeGripBone);
-		FirstPersonPickaxe->SetRelativeLocationAndRotation(PickaxeGripLocation, PickaxeGripRotation);
-	}
-	else if (FirstPersonCameraComponent)
-	{
-		// Missing art does not block play. Keep a visible tool-only fallback.
-		FirstPersonPickaxe->AttachToComponent(FirstPersonCameraComponent, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
-		FirstPersonPickaxe->SetRelativeLocationAndRotation(FVector(42.f, 22.f, -24.f), FRotator(-25.f, 0.f, -15.f));
-	}
-	if (USkeletalMeshComponent* Body = GetMiningWorldMesh())
-	{
-		if (Body->GetSkeletalMeshAsset())
-		{
-			ThirdPersonPickaxe->AttachToComponent(Body,
-				FAttachmentTransformRules::SnapToTargetNotIncludingScale, PickaxeGripBone);
-			ThirdPersonPickaxe->SetRelativeLocationAndRotation(PickaxeGripLocation, PickaxeGripRotation);
-		}
-	}
+	// Reset old serialized/default attachments to socket-free parents first.
+	// Refresh will defer owner-only hand binding until possession has resolved.
+	EnsureMiningAttachment(FirstPersonPickaxe, FirstPersonCameraComponent, NAME_None,
+		FallbackFirstPersonLocation, FallbackFirstPersonRotation, true);
+	EnsureMiningAttachment(ThirdPersonPickaxe, GetCapsuleComponent(), NAME_None,
+		FVector::ZeroVector, FRotator::ZeroRotator, true);
 	// The grip stays fixed; scaling the mesh around its authored pivot
 	// keeps the small tool centered in the right palm at every upgrade tier.
 	const FVector HeldScale(FMath::Clamp(PickaxeModelScale, 0.2f, 1.5f));
@@ -171,12 +179,37 @@ void AstudyCharacter::RefreshMiningToolVisuals()
 		UE_LOG(LogTemplateCharacter, Log, TEXT("[MiningVisual] %s level=%d model=%s"),
 			*GetName(), Level, *GetNameSafe(Model));
 	}
-	if (USkeletalMeshComponent* Body = GetMiningWorldMesh())
+	USkeletalMeshComponent* Body = GetMiningWorldMesh();
+	const FVector HeldScale(FMath::Clamp(PickaxeModelScale, 0.2f, 1.5f));
+	const bool bWorldGripAttached = EnsureMiningAttachment(ThirdPersonPickaxe, Body, PickaxeGripBone,
+		PickaxeGripLocation, PickaxeGripRotation);
+	if (!bWorldGripAttached)
 	{
-		ThirdPersonPickaxe->SetVisibility(Body->GetSkeletalMeshAsset() && ThirdPersonPickaxe->GetStaticMesh());
+		// No valid hand on the visible body: keep the hidden tool off its missing socket.
+		EnsureMiningAttachment(ThirdPersonPickaxe, GetCapsuleComponent(), NAME_None,
+			FVector::ZeroVector, FRotator::ZeroRotator);
 	}
+	ThirdPersonPickaxe->SetRelativeScale3D(HeldScale);
+	ThirdPersonPickaxe->SetVisibility(bWorldGripAttached && ThirdPersonPickaxe->GetStaticMesh());
+
 	const bool bLocal = IsLocallyControlled();
-	const bool bShowArms = bLocal && MiningFirstPersonArms->GetSkeletalMeshAsset();
+	const bool bShowArms = bLocal && HasGrip(MiningFirstPersonArms, PickaxeGripBone);
+	USkeletalMeshComponent* OwnerGrip = bShowArms ? MiningFirstPersonArms.Get()
+		: (bLocal && HasGrip(FirstPersonMesh, PickaxeGripBone) ? FirstPersonMesh : nullptr);
+	bool bOwnerToolAttached = false;
+	if (OwnerGrip)
+	{
+		bOwnerToolAttached = EnsureMiningAttachment(FirstPersonPickaxe, OwnerGrip, PickaxeGripBone,
+			PickaxeGripLocation, PickaxeGripRotation);
+	}
+	if (!bOwnerToolAttached)
+	{
+		// No owner at spawn, remote pawn, or missing art: a plain camera attachment
+		// cannot evaluate a hand bone. The local tool-only fallback stays visible.
+		bOwnerToolAttached = EnsureMiningAttachment(FirstPersonPickaxe, FirstPersonCameraComponent, NAME_None,
+			FallbackFirstPersonLocation, FallbackFirstPersonRotation);
+	}
+	FirstPersonPickaxe->SetRelativeScale3D(HeldScale);
 	if (bMiningArmsLocallyActive != bShowArms)
 	{
 		bMiningArmsLocallyActive = bShowArms;
@@ -184,13 +217,13 @@ void AstudyCharacter::RefreshMiningToolVisuals()
 		MiningFirstPersonArms->SetComponentTickEnabled(bShowArms);
 		if (bShowArms) { ResumeMiningFirstPersonIdle(); }
 	}
-	FirstPersonPickaxe->SetVisibility(bLocal && FirstPersonPickaxe->GetStaticMesh());
-	if (!bLocal) { UpdateMiningThirdPersonIdle(); }
+	FirstPersonPickaxe->SetVisibility(bLocal && bOwnerToolAttached && FirstPersonPickaxe->GetStaticMesh());
+	if (!bLocal && bWorldGripAttached) { UpdateMiningThirdPersonIdle(); }
 }
 
 void AstudyCharacter::ResumeMiningFirstPersonIdle()
 {
-	if (IsLocallyControlled() && MiningFirstPersonArms && MiningFPIdle)
+	if (IsLocallyControlled() && MiningFPIdle && HasGrip(MiningFirstPersonArms, PickaxeGripBone))
 	{
 		MiningFirstPersonArms->PlayAnimation(MiningFPIdle, true);
 	}
@@ -199,7 +232,7 @@ void AstudyCharacter::ResumeMiningFirstPersonIdle()
 void AstudyCharacter::PlayMiningFirstPersonSwing()
 {
 	if (!IsLocallyControlled() || !GetWorld()) { return; }
-	if (MiningFirstPersonArms && MiningFPSwing && MiningFirstPersonArms->GetSkeletalMeshAsset())
+	if (MiningFPSwing && HasGrip(MiningFirstPersonArms, PickaxeGripBone))
 	{
 		const double Now = GetWorld()->GetTimeSeconds();
 		// PerformDig produces one event per original mining cooldown. Suppress
@@ -217,7 +250,7 @@ void AstudyCharacter::PlayMiningFirstPersonSwing()
 
 void AstudyCharacter::PlayMiningThirdPersonSwing()
 {
-	if (USkeletalMeshComponent* Body = GetMiningWorldMesh())
+	if (USkeletalMeshComponent* Body = GetMiningWorldMesh(); HasGrip(Body, PickaxeGripBone))
 	{
 		if (UAnimInstance* Anim = Body->GetAnimInstance(); Anim && MiningTPSwing)
 		{
@@ -232,7 +265,7 @@ void AstudyCharacter::PlayMiningThirdPersonSwing()
 void AstudyCharacter::UpdateMiningThirdPersonIdle()
 {
 	USkeletalMeshComponent* Body = GetMiningWorldMesh();
-	UAnimInstance* Anim = Body ? Body->GetAnimInstance() : nullptr;
+	UAnimInstance* Anim = HasGrip(Body, PickaxeGripBone) ? Body->GetAnimInstance() : nullptr;
 	if (!Anim || !MiningTPIdle) { return; }
 	const UCharacterMovementComponent* Movement = GetCharacterMovement();
 	const bool bStanding = Movement && Movement->IsMovingOnGround()
@@ -249,7 +282,7 @@ void AstudyCharacter::UpdateMiningThirdPersonIdle()
 	}
 	if (!MiningTPIdleMontage || !Anim->Montage_IsActive(MiningTPIdleMontage))
 	{
-		// Only stationary remote players hold the two-hand idle pose. Walking,
+		// Only stationary remote players hold the right-hand mining idle pose. Walking,
 		// jumping and climbing still use the existing ABP_Unarmed locomotion.
 		MiningTPIdleMontage = Anim->PlaySlotAnimationAsDynamicMontage(
 			MiningTPIdle, TEXT("DefaultSlot"), 0.10f, 0.10f, 1.f, 9999);

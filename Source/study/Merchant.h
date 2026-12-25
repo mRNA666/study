@@ -111,6 +111,7 @@ public:
 
 	/** 正在报价的那一件（背包下标，-1 = 没在报） */
 	int32 PendingCraftSell = -1; // Stable ItemId from the selected row.
+	bool bGoldVendorClosedPage = false; // acknowledgement-only page, never an active sale menu
 
 	/** 名字（对话框标题） */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Merchant")

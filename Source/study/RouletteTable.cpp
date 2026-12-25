@@ -270,102 +270,49 @@ void ARouletteTable::SolveCalibration(AstudyCharacter* Character)
 
 int32 ARouletteTable::SampleSurfaceColor() const
 {
-	// 注意：这里**不能**要求 RotorMesh 有网格 —— 场景里真正显示的那个轮盘
-	// 说不定是另一个 Actor 的网格（你早先单独摆的那两个）。射线打到谁，就读谁的材质。
-	if (!GetWorld())
+	if (!RotorMesh || !BallMesh) { return INDEX_NONE; }
+
+	// The old trace used root-local XY as world coordinates, so a translated or
+	// rotated table could sample the floor or another object. Trace only this rotor,
+	// using the final ball position and its owner's actual world transform.
+	const FVector BallWorld = BallMesh->GetComponentLocation();
+	const FVector Up = GetActorUpVector();
+	const FVector Tangent = FVector::CrossProduct(Up, BallWorld - RotorMesh->GetComponentLocation()).GetSafeNormal();
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(RouletteColor), true);
+	Params.bReturnFaceIndex = true;
+	const FVector Offsets[] = {FVector::ZeroVector, Tangent * .75f, Tangent * -.75f};
+	int32 Votes[3] = {0, 0, 0};
+	for (const FVector& Offset : Offsets)
 	{
-		return -1;
-	}
-
-	const float Rad = FMath::DegreesToRadians(BallLandingYaw);
-	const FVector BallXY(
-		FMath::Cos(Rad) * BallInnerRadius,
-		FMath::Sin(Rad) * BallInnerRadius,
-		0.f);
-
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(RouletteColor), /*bTraceComplex=*/true);
-	if (const UPrimitiveComponent* BallComp = static_cast<const UPrimitiveComponent*>(BallMesh.Get()))
-	{
-		Params.AddIgnoredComponent(BallComp);
-	}
-
-	// 三个采样点（球心 + 左右各 2cm）：球可能正好压在隔板上，取多数票
-	const FVector Offsets[3] = { FVector::ZeroVector, FVector(2.f, 0.f, 0.f), FVector(-2.f, 0.f, 0.f) };
-	int32 Votes[3] = { 0, 0, 0 };
-	int32 Valid = 0;
-
-	for (int32 i = 0; i < 3; ++i)
-	{
-		const FVector& Off = Offsets[i];
-		const FVector Start(BallXY.X + Off.X, BallXY.Y + Off.Y, BallZ + 150.f);
-		const FVector End(Start.X, Start.Y, BallZ - 150.f);
-
 		FHitResult Hit;
-		if (!GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params))
+		if (!RotorMesh->LineTraceComponent(Hit, BallWorld + Offset + Up * 150.f,
+			BallWorld + Offset - Up * 150.f, Params)) { continue; }
+		int32 Section = INDEX_NONE;
+		const UMaterialInterface* Mat = Hit.FaceIndex != INDEX_NONE
+			? RotorMesh->GetMaterialFromCollisionFaceIndex(Hit.FaceIndex, Section) : nullptr;
+		if (!Mat && Hit.ElementIndex < RotorMesh->GetNumMaterials())
 		{
-			UE_LOG(LogTemp, Warning,
-				TEXT("[Roulette] 采样 %d：射线没打到东西（球心 XY = %.1f, %.1f，Z = %.1f）"),
-				i, Start.X, Start.Y, BallZ);
-			continue;
+			Mat = RotorMesh->GetMaterial(Hit.ElementIndex);
 		}
-
-		// ★ 从"被打中的组件"取材质，不要从 RotorMesh 取：
-		//   打中的可能是场景里另一个网格（比如你另外摆的轮盘 Actor / 底座），
-		//   拿本组件的材质表去索引它的面，就会张冠李戴 —— 颜色"反了"的最大嫌疑。
-		const UPrimitiveComponent* HitComp = Hit.GetComponent();
-		const UMaterialInterface* Mat = HitComp
-			? HitComp->GetMaterial(static_cast<int32>(Hit.ElementIndex))
-			: nullptr;
-
-		const FString MatName = Mat ? Mat->GetName() : FString(TEXT("null"));
-
-		UE_LOG(LogTemp, Log,
-			TEXT("[Roulette] 采样 %d：Actor=%s 组件=%s 元素=%d 材质=%s 命中点=(%.1f, %.1f, %.1f)"),
-			i, *GetNameSafe(Hit.GetActor()), *GetNameSafe(HitComp),
-			static_cast<int32>(Hit.ElementIndex), *MatName,
-			Hit.Location.X, Hit.Location.Y, Hit.Location.Z);
-
-		int32 Color = -1;
-		if (MatName.Contains(TEXT("green")))
-		{
-			Color = 2;
-		}
-		else if (MatName.Contains(TEXT("red")))
-		{
-			Color = 0;
-		}
-		else if (MatName.Contains(TEXT("black")))
-		{
-			Color = 1;
-		}
-
-		if (Color >= 0)
-		{
-			++Votes[Color];
-			++Valid;
-		}
+		const FString Name = Mat ? Mat->GetName() : FString();
+		const int32 Color = Name.Contains(TEXT("green")) ? 2
+			: (Name.Contains(TEXT("red")) ? 0
+				: (Name.Contains(TEXT("black")) && !Name.Contains(TEXT("steel")) ? 1 : INDEX_NONE));
+		if (Color >= 0) { ++Votes[Color]; }
 	}
-
-	if (Valid == 0)
-	{
-		return -1;
-	}
-
 	int32 Best = 0;
-	for (int32 i = 1; i < 3; ++i)
+	for (int32 Color = 1; Color < 3; ++Color)
 	{
-		if (Votes[i] > Votes[Best])
-		{
-			Best = i;
-		}
+		if (Votes[Color] > Votes[Best]) { Best = Color; }
 	}
-
-	return (Votes[Best] > 0) ? Best : -1;
+	return Votes[Best] >= 2 ? Best : INDEX_NONE;
 }
 
 void ARouletteTable::BuildColorTableFromMesh()
 {
 	bColorTableReady = false;
+	bPocketLayoutReady = false;
+	bGeometryPocketLayout = false;
 	ColorByAngle.Init(255, 360);
 
 	UStaticMesh* SM = RotorMesh ? RotorMesh->GetStaticMesh() : nullptr;
@@ -379,9 +326,18 @@ void ARouletteTable::BuildColorTableFromMesh()
 	if (!RD || RD->LODResources.Num() == 0)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[Roulette] 拿不到 %s 的渲染数据，建不了颜色表"), *SM->GetName());
+		UseVerifiedDefaultPocketLayout(SM);
 		return;
 	}
 
+#if !WITH_EDITOR
+	// In a cooked build CPU index buffers may be discarded even while render metadata survives.
+	if (!SM->bAllowCPUAccess)
+	{
+		UseVerifiedDefaultPocketLayout(SM);
+		return;
+	}
+#endif
 	const FStaticMeshLODResources& LOD = RD->LODResources[0];
 	const FPositionVertexBuffer& VB = LOD.VertexBuffers.PositionVertexBuffer;
 	const FRawStaticIndexBuffer& IB = LOD.IndexBuffer;
@@ -402,6 +358,7 @@ void ARouletteTable::BuildColorTableFromMesh()
 				 "静态网格的 Allow CPU Access 没勾。本次退回号码序列判断颜色；"
 				 "要恢复几何表，勾上那个开关再重新打包。"),
 			*SM->GetName(), NumIdx, NumVerts);
+		UseVerifiedDefaultPocketLayout(SM);
 		return;
 	}
 
@@ -486,7 +443,7 @@ void ARouletteTable::BuildColorTableFromMesh()
 			float Deg = FMath::RadiansToDegrees(FMath::Atan2(Y, X));
 			Deg = FMath::Fmod(Deg + 360.f, 360.f);
 
-			const int32 Bin = FMath::Clamp(FMath::RoundToInt(Deg), 0, 359);
+			const int32 Bin = FMath::RoundToInt(Deg) % 360;
 
 			Votes[Color][Bin] += 1;
 			RadiusSum[Color] += R;
@@ -549,6 +506,95 @@ void ARouletteTable::BuildColorTableFromMesh()
 		bColorTableReady ? TEXT("") : TEXT("（覆盖不足，表不可用）"));
 
 	UE_LOG(LogTemp, Log, TEXT("[Roulette] 角度→颜色（0° 起，每 10°）：%s"), *Map);
+	CalibratePhysicalPockets();
+}
+
+void ARouletteTable::UseVerifiedDefaultPocketLayout(const UStaticMesh* Mesh)
+{
+	// Exact built-in rotor only. The actual imported geometry is centered on 270° (-90°)
+	// with the standard positive-Y yaw sequence. All 36 available 10° geometry samples
+	// agree with this orientation; its red/black/green triangle counts are 18:18:1.
+	// A different asset without CPU access must be calibrated with its own geometry first.
+	if (Mesh && Mesh->GetPathName() == TEXT("/Game/Roulette/SM_Roulette_Rotor.SM_Roulette_Rotor"))
+	{
+		PhysicalZeroYaw = -90.f;
+		PhysicalDirection = 1.f;
+		bPocketLayoutReady = true;
+		bGeometryPocketLayout = false;
+		UE_LOG(LogTemp, Log, TEXT("[Roulette] Calibrated built-in rotor fallback: zero=-90 deg dir=+1 (18 red, 18 black, 1 green)"));
+	}
+	else
+	{
+		UE_LOG(LogTemp, Error, TEXT("[Roulette] Cannot validate unknown rotor without CPU geometry; betting disabled."));
+	}
+}
+
+void ARouletteTable::CalibratePhysicalPockets()
+{
+	if (!bColorTableReady) { return; }
+
+	// Circular mean avoids splitting the single green sector at 0/360.
+	double GreenSin = 0.0;
+	double GreenCos = 0.0;
+	int32 GreenBins = 0;
+	for (int32 Bin = 0; Bin < ColorByAngle.Num(); ++Bin)
+	{
+		if (ColorByAngle[Bin] != 2) { continue; }
+		const double Radians = FMath::DegreesToRadians(static_cast<double>(Bin));
+		GreenSin += FMath::Sin(Radians);
+		GreenCos += FMath::Cos(Radians);
+		++GreenBins;
+	}
+	// A physical wheel has exactly one narrow green pocket, not a broad ring.
+	if (GreenBins < 4 || GreenBins > 15
+		|| FMath::Sqrt(GreenSin * GreenSin + GreenCos * GreenCos) < GreenBins * 0.9)
+	{
+		UE_LOG(LogTemp, Error, TEXT("[Roulette] Green sector invalid (%d bins); betting disabled."), GreenBins);
+		return;
+	}
+
+	const float MeasuredZero = static_cast<float>(FMath::RadiansToDegrees(FMath::Atan2(GreenSin, GreenCos)));
+	// Locate all 37 physical pockets with a single phase and direction. Three interior
+	// checks per pocket detect a divider/one-degree histogram artifact; prefer the closest
+	// phase to the observed green center, never move a wager to a different color afterward.
+	int32 BestMatch = 0;
+	for (int32 OffsetStep = 0; OffsetStep <= 16; ++OffsetStep)
+	{
+		const float Offset = (OffsetStep == 0) ? 0.f
+			: static_cast<float>((OffsetStep + 1) / 2) * ((OffsetStep % 2) ? 0.25f : -0.25f);
+		const float Zero = FMath::UnwindDegrees(MeasuredZero + Offset);
+		for (const float Direction : {1.f, -1.f})
+		{
+			int32 Match = 0;
+			int32 Count[3] = {0, 0, 0};
+			for (int32 Index = 0; Index < GRoulettePockets; ++Index)
+			{
+				const int32 Expected = PocketColorOf(GStandardSequence[Index]);
+				const float Center = Zero + Direction * static_cast<float>(Index) * GRouletteSlotAngle;
+				const int32 Actual = ColorAtLocalAngle(Center);
+				if (Actual >= 0 && Actual <= 2) { ++Count[Actual]; }
+				if (Actual == Expected && ColorAtLocalAngle(Center - 1.5f) == Expected
+					&& ColorAtLocalAngle(Center + 1.5f) == Expected)
+				{
+					++Match;
+				}
+			}
+			BestMatch = FMath::Max(BestMatch, Match);
+			if (Match == GRoulettePockets && Count[0] == 18 && Count[1] == 18 && Count[2] == 1)
+			{
+				PhysicalZeroYaw = Zero;
+				PhysicalDirection = Direction;
+				bPocketLayoutReady = true;
+				bGeometryPocketLayout = true;
+				UE_LOG(LogTemp, Log, TEXT("[Roulette] Verified 37/37 physical pockets (interior samples), red=%d black=%d green=%d zero=%.2f dir=%+.0f; pocket1=%.2f"),
+					Count[0], Count[1], Count[2], PhysicalZeroYaw, PhysicalDirection,
+					FMath::UnwindDegrees(PhysicalZeroYaw + PhysicalDirection * static_cast<float>(IndexOfNumber(1)) * GRouletteSlotAngle));
+				return;
+			}
+		}
+	}
+	UE_LOG(LogTemp, Error, TEXT("[Roulette] Physical pocket layout disagrees with European sequence near green=%.2f (%d/37); betting disabled."),
+		MeasuredZero, BestMatch);
 }
 
 int32 ARouletteTable::ColorAtLocalAngle(float LocalYaw) const
@@ -618,16 +664,18 @@ void ARouletteTable::RecomputeBallOrbit()
 
 float ARouletteTable::PocketLocalYaw(int32 Index) const
 {
-	const float Dir = bNumbersClockwise ? 1.f : -1.f;
-	return PocketZeroYaw + Dir * static_cast<float>(Index) * GRouletteSlotAngle;
+	const float Dir = bPocketLayoutReady ? PhysicalDirection : (bNumbersClockwise ? 1.f : -1.f);
+	const float Zero = bPocketLayoutReady ? PhysicalZeroYaw : PocketZeroYaw;
+	return Zero + Dir * static_cast<float>(Index) * GRouletteSlotAngle;
 }
 
 int32 ARouletteTable::IndexFromLocalYaw(float LocalYaw) const
 {
 	// 球落在本地角度 LocalYaw 上，落在第几格？
 	// 格子等间距，所以直接除以格角、四舍五入 —— 得到的格子就是"球压住的那一格"。
-	const float Dir = bNumbersClockwise ? 1.f : -1.f;
-	const float Rel = FMath::UnwindDegrees(LocalYaw - PocketZeroYaw) * Dir;
+	const float Dir = bPocketLayoutReady ? PhysicalDirection : (bNumbersClockwise ? 1.f : -1.f);
+	const float Zero = bPocketLayoutReady ? PhysicalZeroYaw : PocketZeroYaw;
+	const float Rel = FMath::UnwindDegrees(LocalYaw - Zero) * Dir;
 
 	int32 Index = FMath::RoundToInt(Rel / GRouletteSlotAngle);
 	Index = ((Index % GRoulettePockets) + GRoulettePockets) % GRoulettePockets;
@@ -637,7 +685,7 @@ int32 ARouletteTable::IndexFromLocalYaw(float LocalYaw) const
 int32 ARouletteTable::NumberAtPocketIndex(int32 Index) const
 {
 	const int32 Clamped = FMath::Clamp(Index, 0, GRoulettePockets - 1);
-	return bStandardWheelSequence ? GStandardSequence[Clamped] : Clamped;
+	return (bPocketLayoutReady || bStandardWheelSequence) ? GStandardSequence[Clamped] : Clamped;
 }
 
 int32 ARouletteTable::IndexOfNumber(int32 Number) const
@@ -681,6 +729,13 @@ void ARouletteTable::BuildDialog(AstudyCharacter* Character)
 		Character->OpenOptionDialog(DisplayName,
 			TEXT("轮子还在转。\n\n等它停稳了再说。"),
 			{ TEXT("知道了") });
+		return;
+	}
+
+	if (!bPocketLayoutReady)
+	{
+		Stage = EStage::Idle;
+		ShowResult(Character, TEXT("轮盘盘面暂未校准，无法可靠结算。这次不下注。"));
 		return;
 	}
 
@@ -848,12 +903,12 @@ void ARouletteTable::BeginSpinToNumber(int32 Number, float InDuration, bool bInV
 	StartYaw = RotorMesh ? RotorMesh->GetRelativeRotation().Yaw : 0.f;
 	TotalSpin = 360.f * FMath::Max(RotorTurns, 0.f) + FMath::FRandRange(0.f, 360.f);
 	const float RotorFinalYaw = StartYaw + TotalSpin;
-	// 号码盘是固定的（外碗）就以 Actor 为基准；在转子上就以转子终角为基准。
-	const float RefYaw = bNumbersOnBowl ? 0.f : RotorFinalYaw;
-
-	// 先定结果，再让球落在结果那一格的中心，转子转过去配合球。
-	BallLandingYaw = FMath::UnwindDegrees(RefYaw + PocketLocalYaw(ResultIndex));
-	LastLandingLocalYaw = FMath::UnwindDegrees(BallLandingYaw - RefYaw);
+	// The colored pockets are physically on RotorMesh, not on the stationary bowl.
+	// Both modes use that exact final rotor-relative pocket angle; the ball lives in root space.
+	const float PivotYaw = RotorPivot ? RotorPivot->GetRelativeRotation().Yaw : 0.f;
+	const float RefYaw = (bPocketLayoutReady || !bNumbersOnBowl) ? PivotYaw + RotorFinalYaw : 0.f;
+	LastLandingLocalYaw = FMath::UnwindDegrees(PocketLocalYaw(ResultIndex));
+	BallLandingYaw = FMath::UnwindDegrees(RefYaw + LastLandingLocalYaw);
 
 	if (BallMesh)
 	{
@@ -907,6 +962,12 @@ void ARouletteTable::ApplySpinPlan(const FStudyRouletteSpinPlan& Plan, bool bInV
 void ARouletteTable::StartSpin(AstudyCharacter* Character, int32 Color)
 {
 	if (!Character || bSpinning) { return; }
+	if (!bPocketLayoutReady)
+	{
+		Stage = EStage::Idle;
+		ShowResult(Character, TEXT("轮盘盘面尚未校准，本次不扣款。"));
+		return;
+	}
 	AstudyPlayerController* PC = Cast<AstudyPlayerController>(Character->GetController());
 	const StudyEconomy::FView View = StudyEconomy::Read(PC);
 	if (!View.bValid || !StudyRules::CanPlaceRouletteBet(View.Cash, PendingBet, Color, GreenMultiplier))
@@ -965,7 +1026,7 @@ void ARouletteTable::PlayM2ResultSpin(const FStudyRouletteSpinPlan& Plan)
 
 bool ARouletteTable::StartM2AuthoritativeSpin(AstudyMultiplayerPlayerState* Bettor, int32 Bet, EStudyRouletteColor Color, int32 ForcedNumber)
 {
-	if (!HasAuthority() || !Bettor || bSpinning
+	if (!HasAuthority() || !Bettor || bSpinning || !bPocketLayoutReady
 		|| !StudyRules::CanPlaceRouletteBet(Bettor->Cash, Bet, static_cast<int32>(Color), GreenMultiplier)) { return false; }
 	Bettor->Cash -= Bet;
 	Bettor->ForceNetUpdate();
@@ -1007,7 +1068,8 @@ void ARouletteTable::UpdateSpinVisual(float Ease)
 	// 半径：三次方 → 前半段一直贴着外圈，最后才"掉"进内圈（像真的滚下去）
 	const float Radius = FMath::Lerp(BallOuterRadius, BallInnerRadius, Ease * Ease * Ease);
 
-	const float Yaw = BallStartYaw + BallSweep * Ease;
+	// Explicitly snap the final frame to the pre-validated pocket center on every peer.
+	const float Yaw = Ease >= 1.f ? BallLandingYaw : BallStartYaw + BallSweep * Ease;
 	const float Rad = FMath::DegreesToRadians(Yaw);
 
 	BallMesh->SetRelativeLocation(FVector(
@@ -1051,52 +1113,28 @@ void ARouletteTable::Tick(float DeltaSeconds)
 
 int32 ARouletteTable::ResolveLandingColor(bool& bFromSurface) const
 {
-	// 结果 = 球压着什么颜色。三种取法，从最可靠往下退：
-	//   ① 几何表（逐三角形分析出来的"角度→颜色"，不需要校准）
-	//   ② 盘面材质射线（需要轮盘有碰撞体）
-	//   ③ 号码序列 + 角度映射（需要校准过）
-	int32 FinalColor = -1;
-	FString ColorSource = TEXT("角度映射");
-
-	if (bColorTableReady)
+	const int32 Expected = PocketColorOf(ResultNumber);
+	// The number is internally canonical, but color geometry alone cannot independently
+	// read the printed numerals. Keep result text color-only, as before.
+	bFromSurface = bPocketLayoutReady;
+	const int32 Measured = bGeometryPocketLayout ? ColorAtLocalAngle(LastLandingLocalYaw) : INDEX_NONE;
+	if (bGeometryPocketLayout && Measured != Expected)
 	{
-		FinalColor = ColorAtLocalAngle(LastLandingLocalYaw);
-		if (FinalColor >= 0)
+		UE_LOG(LogTemp, Error, TEXT("[Roulette] Calibrated invariant broken: number=%d angle=%.2f expected=%d actual=%d"),
+			ResultNumber, LastLandingLocalYaw, Expected, Measured);
+	}
+	if (bReadColorFromSurface)
+	{
+		const int32 Surface = SampleSurfaceColor();
+		if (Surface >= 0 && Surface != Expected)
 		{
-			ColorSource = TEXT("几何表");
+			UE_LOG(LogTemp, Warning, TEXT("[Roulette] Surface trace differs from calibrated pocket: number=%d expected=%d sampled=%d"),
+				ResultNumber, Expected, Surface);
 		}
 	}
-
-	if (FinalColor < 0 && bReadColorFromSurface)
-	{
-		FinalColor = SampleSurfaceColor();
-		if (FinalColor >= 0)
-		{
-			ColorSource = TEXT("盘面材质");
-		}
-	}
-
-	if (FinalColor < 0)
-	{
-		FinalColor = PocketColorOf(ResultNumber);
-	}
-
-	bFromSurface = (ColorSource != TEXT("角度映射"));
-
-	// 红黑对调：如果球明明停在红格、结果却报黑（或反过来），勾上这一个就对了。绿不受影响。
-	if (bSwapRedBlack)
-	{
-		if (FinalColor == 0)
-		{
-			FinalColor = 1;
-		}
-		else if (FinalColor == 1)
-		{
-			FinalColor = 0;
-		}
-	}
-
-	return FinalColor;
+	// Validation guarantees Measured == Expected for every possible generated pocket.
+	// Material trace is diagnostic only: a collision divider or material slot cannot alter the wager.
+	return Measured >= 0 ? Measured : Expected;
 }
 
 void ARouletteTable::FinishSpin()

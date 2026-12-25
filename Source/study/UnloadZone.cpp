@@ -9,6 +9,8 @@
 #include "studyGameInstance.h"
 #include "studyMultiplayerPlayerState.h"
 #include "studyPlayerController.h"
+#include "studyMultiplayerGameMode.h"
+#include "Engine/World.h"
 
 AUnloadZone::AUnloadZone()
 {
@@ -45,65 +47,39 @@ void AUnloadZone::BeginPlay()
 void AUnloadZone::OnTriggerBeginOverlap(UPrimitiveComponent* /*OverlappedComp*/, AActor* OtherActor,
 	UPrimitiveComponent* /*OtherComp*/, int32 /*OtherBodyIndex*/, bool /*bFromSweep*/, const FHitResult& /*SweepResult*/)
 {
-	AstudyCharacter* Character = Cast<AstudyCharacter>(OtherActor);
-	if (!Character)
-	{
-		return;
-	}
+	TryUnloadCharacter(Cast<AstudyCharacter>(OtherActor));
+}
 
-	// M2 矿洞卸货区（暂存点）：只有拥有者客户端发请求，由服务器把携带金转入个人暂存，回营后并入仓库。
-	if (const AstudyMultiplayerPlayerState* M2PS = Character->GetPlayerState<AstudyMultiplayerPlayerState>())
+bool AUnloadZone::TryUnloadCharacter(AstudyCharacter* Character)
+{
+	if (!Character || IsHidden() || !GetActorEnableCollision() || !Trigger
+		|| !Trigger->IsCollisionEnabled() || !Trigger->IsOverlappingActor(Character)) { return false; }
+	if (GetNetMode() != NM_Standalone)
 	{
-		if (!Character->IsLocallyControlled())
+		const AstudyMultiplayerPlayerState* PS = Character->GetPlayerState<AstudyMultiplayerPlayerState>();
+		if (Character->HasAuthority() && PS && PS->IsInMine() == bStashOnly)
 		{
-			return;
-		}
-		if (M2PS->CarriedWeightKg > 0.01f || M2PS->CarriedGoldGrams > 0.01f)
-		{
-			if (AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(Character->GetController()))
+			if (AstudyMultiplayerGameMode* GM = GetWorld()->GetAuthGameMode<AstudyMultiplayerGameMode>())
 			{
-				UE_LOG(LogTemp, Log, TEXT("[M2Gold] 进入%s卸货区：发 RequestUnload（矿洞内进暂存，回营后入库存）"),
-					M2PS->IsInMine() ? TEXT("矿洞") : TEXT("营地"));
-				StudyPC->RequestUnload();
+				return GM->HandleUnloadRequest(Cast<APlayerController>(Character->GetController()));
 			}
 		}
-		return;
+		return false;
 	}
-
-	// 背包是空的：不重复处理（也避免刷日志）
-	if (Character->GetCarriedWeightKg() <= 0.f)
-	{
-		return;
-	}
-
-	// 清空背包并拿到这次交回的黄金克数
-	const float Delivered = Character->UnloadAll();
-	if (Delivered <= 0.f)
-	{
-		return;
-	}
-
 	UstudyGameInstance* GI = Cast<UstudyGameInstance>(UGameplayStatics::GetGameInstance(this));
-	if (!GI)
-	{
-		return;
-	}
-
-	// 单机版：真值在 GameInstance 里。M2 联机版必须改走各自 PlayerState 的服务器权威入口，
-	// 不能再把一个人的收益写到共享 GameState。
+	if (!GI || (Character->GetCarriedWeightKg() <= 0.f && Character->GetCarriedGoldGrams() <= 0.f)) { return false; }
+	const float Delivered = Character->UnloadAll();
+	if (Delivered <= 0.f) { return true; }
 	if (bStashOnly)
 	{
-		// 矿洞里的暂存点：先存进 GameInstance，等玩家回到营地才一次性结算。
-		// 切关卡会销毁 GameState，所以必须存到 GameInstance 才活得下来。
 		GI->StashedGoldGrams += Delivered;
-		UE_LOG(LogTemp, Log, TEXT("[Stash] 暂存 +%.1f g，累计 %.1f g（回营地后结算）"),
-			Delivered, GI->StashedGoldGrams);
-		return;
+		UE_LOG(LogTemp, Log, TEXT("[Stash] 暂存 +%.1f g，累计 %.1f g（回营地后结算）"), Delivered, GI->StashedGoldGrams);
 	}
-
-	// 营地卸货：进入玩家可出售的金重，并记一次卸货。
-	GI->GoldGrams += Delivered;
-	GI->UnloadCount++;
-	UE_LOG(LogTemp, Log, TEXT("[Bag] 营地卸货：+%.1f g，可售金重 %.1f g，累计卸货 %d 趟"),
-		Delivered, GI->GoldGrams, GI->UnloadCount);
+	else
+	{
+		GI->GoldGrams += Delivered;
+		GI->UnloadCount++;
+		UE_LOG(LogTemp, Log, TEXT("[Bag] 营地卸货：+%.1f g，可售金重 %.1f g，累计卸货 %d 趟"), Delivered, GI->GoldGrams, GI->UnloadCount);
+	}
+	return true;
 }

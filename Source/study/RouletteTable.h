@@ -30,9 +30,9 @@ class UStaticMesh;
  *     真轮盘是这样：球最后停在某个世界角度，盘自己转，让中奖那一格停在球下面。
  *     所以这里只算一个数：转子终角 = 球落点角 − 中奖格在转子上的本地角度。
  *
- * ★ 号码 → 角度的映射需要**校准**（PocketZeroYaw / bNumbersClockwise / 号码顺序）：
- *     模型上"0 号格"朝哪、号码顺时针还是逆时针排、是否用真实轮盘顺序。
- *     校准方法见 PocketZeroYaw 的注释（配合 DebugForceNumber）。
+ * ★ 物理落点校准：从实际转子上寻找唯一绿格，验证其余 36 格的欧式红黑顺序，
+ *     并以实际零位/方向确定所有落点。无法验证的非标准资产不接受下注。
+ *     旧手工校准字段只用于编辑器诊断，不能翻转已校准盘面的胜负。
  */
 UCLASS()
 class STUDY_API ARouletteTable : public AMerchant
@@ -52,6 +52,7 @@ public:
 	bool StartM2AuthoritativeSpin(AstudyMultiplayerPlayerState* Bettor, int32 Bet, EStudyRouletteColor Color, int32 ForcedNumber = INDEX_NONE);
 	FStudyRouletteSpinPlan GetSpinPlan() const;
 	bool IsSpinning() const { return bSpinning; }
+	bool HasPlayablePocketLayout() const { return bPocketLayoutReady; }
 	float GetRemainingSpinSeconds() const { return bSpinning ? FMath::Max(0.f, ActiveSpinDuration - SpinTime) : 0.f; }
 	/** For a forced-number developer smoke scenario only; runs the same completion path. */
 	void FinishM2ForcedSmokeSpin();
@@ -142,10 +143,9 @@ public:
 	int32 DebugForceNumber = -1;
 
 	/**
-	 * ★ 直接从盘面上"读"球的颜色（推荐）：
-	 * 球停稳后，从球心往下打一条线，命中哪块面就读那块面的材质名
-	 * （MAT_lacquer_red / black / green）—— 球压着什么颜色，判定就是什么颜色。
-	 * 需要可见的那个轮盘网格**有碰撞体**，否则射线只会打到地板（默认关）。
+	 * 可选诊断：球停稳后只向实际转子做世界坐标射线，核对漆面材质
+	 * （MAT_lacquer_red / black / green）。隔板/碰撞误差不能覆盖已验证的物理格位。
+	 * 默认关闭，不影响正常的 37 格校准与结算。
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Roulette|Calibration")
 	bool bReadColorFromSurface = false;
@@ -160,8 +160,7 @@ public:
 	bool bSnapBallToPocketCenter = true;
 
 	/**
-	 * 红黑对调。如果球明明停在红格、结果却报黑（或反过来），勾上这一个就对了。
-	 * 绿不受影响。
+	 * 旧版手工翻转兼容字段。真实 37 格校准后不再用于改变中奖颜色。
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Roulette|Calibration")
 	bool bSwapRedBlack = false;
@@ -281,6 +280,14 @@ private:
 	/** 角度 → 颜色表（360 格，1° 一格） */
 	TArray<uint8> ColorByAngle;
 	bool bColorTableReady = false;
+
+	/** Real colored pockets establish the logical European sequence, not the uncalibrated actor defaults. */
+	bool bPocketLayoutReady = false;
+	bool bGeometryPocketLayout = false;
+	float PhysicalZeroYaw = -90.f;
+	float PhysicalDirection = 1.f;
+	void CalibratePhysicalPockets();
+	void UseVerifiedDefaultPocketLayout(const UStaticMesh* Mesh);
 
 	/** 转盘停下来要给谁弹结算（玩家可能中途跑开，但钱照给） */
 	TWeakObjectPtr<AstudyCharacter> SpinningChar;

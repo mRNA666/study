@@ -22,6 +22,7 @@
 #include "StudyMineLevel.h"
 #include "MineGenerator.h"
 #include "MineElevator.h"
+#include "UnloadZone.h"
 #include "DropItem.h"
 #include "studyGameState.h"
 #include "studyGameInstance.h"
@@ -201,7 +202,9 @@ AstudyCharacter::AstudyCharacter()
 
 	// Create the Camera Component	
 	FirstPersonCameraComponent = CreateDefaultSubobject<UCameraComponent>(TEXT("First Person Camera"));
-	FirstPersonCameraComponent->SetupAttachment(FirstPersonMesh, FName("head"));
+	// FirstPersonMesh may not be assigned until Blueprint defaults resolve.
+	// Only BeginPlay binds the camera to a verified head socket.
+	FirstPersonCameraComponent->SetupAttachment(FirstPersonMesh);
 	FirstPersonCameraComponent->SetRelativeLocationAndRotation(FVector(-2.8f, 5.89f, 0.0f), FRotator(0.0f, 90.0f, -90.0f));
 	FirstPersonCameraComponent->bUsePawnControlRotation = true;
 	FirstPersonCameraComponent->bEnableFirstPersonFieldOfView = true;
@@ -265,6 +268,28 @@ void AstudyCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
 	DOREPLIFETIME(AstudyCharacter, bHeadLightOn);
 }
 
+void AstudyCharacter::PreRegisterAllComponents()
+{
+	// Old serialized Blueprint component templates can retain a socket name.
+	// Clear only unresolved skeletal attachments before registration, when the
+	// engine would otherwise call GetSocketInfoByName on a missing asset.
+	const auto ClearUnresolvedSocket = [](USceneComponent* Child)
+	{
+		if (!Child || Child->IsRegistered() || Child->GetAttachSocketName().IsNone()) { return; }
+		if (USkeletalMeshComponent* Parent = Cast<USkeletalMeshComponent>(Child->GetAttachParent()))
+		{
+			if (!Parent->GetSkeletalMeshAsset() || !Parent->DoesSocketExist(Child->GetAttachSocketName()))
+			{
+				Child->SetupAttachment(Parent, NAME_None);
+			}
+		}
+	};
+	ClearUnresolvedSocket(FirstPersonCameraComponent);
+	ClearUnresolvedSocket(FirstPersonPickaxe);
+	ClearUnresolvedSocket(ThirdPersonPickaxe);
+	Super::PreRegisterAllComponents();
+}
+
 void AstudyCharacter::BeginPlay()
 {
 	Super::BeginPlay();
@@ -284,28 +309,25 @@ void AstudyCharacter::BeginPlay()
 		*GetName(), static_cast<int32>(GetNetMode()), static_cast<int32>(GetLocalRole()), IsLocallyControlled() ? 1 : 0);
 #endif
 
-	// 相机位置：由 CameraOffset 决定（可在角色蓝图的类默认值里调）
+	// With real first-person body art, preserve the original authored head offset
+	// and relative rotation. The common mannequin/arm-only setup has no head
+	// mesh; its camera uses the same capsule eye-height fallback as before.
 	if (UCameraComponent* Cam = GetFirstPersonCameraComponent())
 	{
-		Cam->SetRelativeLocation(CameraOffset);
-	}
-
-	// 【美术资源缺失时的降级】
-	// 仓库里不带角色模型（Content/Characters 在 .gitignore 里，1 亿多字节没必要上传）。
-	// 第一人称模板的相机是挂在 FirstPersonMesh 的 "head" 骨骼上的：没有网格就没有骨骼，
-	// 相机会退回组件原点 —— 也就是掉到膝盖以下看世界，看着像坏了，其实移动/挖矿全都正常。
-	// 这里退化成"直接把相机钉在胶囊上的眼睛高度"，保证别人 clone 下来视角是对的，只是没有手。
-	if (FirstPersonMesh && FirstPersonMesh->GetSkeletalMeshAsset() == nullptr)
-	{
-		if (UCameraComponent* Cam = GetFirstPersonCameraComponent())
+		const FName HeadSocket(TEXT("head"));
+		const bool bHasHead = FirstPersonMesh && FirstPersonMesh->GetSkeletalMeshAsset()
+			&& FirstPersonMesh->DoesSocketExist(HeadSocket);
+		if (bHasHead)
+		{
+			Cam->AttachToComponent(FirstPersonMesh, FAttachmentTransformRules::KeepRelativeTransform, HeadSocket);
+			Cam->SetRelativeLocation(CameraOffset);
+		}
+		else
 		{
 			Cam->AttachToComponent(GetCapsuleComponent(), FAttachmentTransformRules::KeepRelativeTransform);
 			Cam->SetRelativeLocation(FVector(0.f, 0.f, BaseEyeHeight));
 			Cam->SetRelativeRotation(FRotator::ZeroRotator);
 		}
-
-		UE_LOG(LogTemp, Warning,
-			TEXT("[Character] 没有第一人称网格（仓库不带角色模型），相机已降级挂到胶囊眼睛高度；移动/挖矿不受影响。"));
 	}
 
 	// 头灯参数走 UPROPERTY，方便在角色蓝图里调
@@ -541,6 +563,27 @@ void AstudyCharacter::TryPickup()
 		CarriedWeightKg, MaxCarryKg,
 		(CarriedWeightKg / MaxCarryKg) * 100.0f,
 		GetCharacterMovement()->MaxWalkSpeed / BaseMaxWalkSpeed);
+	TryAutoUnloadAfterPickup();
+}
+
+void AstudyCharacter::TryAutoUnloadAfterPickup()
+{
+	// A new pickup inside a previously-entered unload volume generates no BeginOverlap.
+	// Inspect only current overlaps, on the authority, and use the exact same zone entry service.
+	if (!HasAuthority()) { return; }
+	TArray<AActor*> Overlapping;
+	GetOverlappingActors(Overlapping);
+	for (AActor* Actor : Overlapping)
+	{
+		if (AMineElevator* Elevator = Cast<AMineElevator>(Actor))
+		{
+			if (Elevator->TryUnloadCharacter(this)) { return; }
+		}
+		else if (AUnloadZone* Zone = Cast<AUnloadZone>(Actor))
+		{
+			if (Zone->TryUnloadCharacter(this)) { return; }
+		}
+	}
 }
 
 float AstudyCharacter::UnloadAll(){
@@ -1540,4 +1583,5 @@ void AstudyCharacter::ServerRequestPickup_Implementation(ADropItem* TargetDrop)
 		*GetNameSafe(this), PS->GetSlotIndex(), *GetNameSafe(TargetDrop),
 		AddedWeight, AddedGold, PS->CarriedWeightKg, MaxCarryKg, PS->CarriedGoldGrams);
 	TargetDrop->Destroy();
+	TryAutoUnloadAfterPickup();
 }

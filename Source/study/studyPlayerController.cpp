@@ -3,6 +3,7 @@
 
 #include "studyPlayerController.h"
 #include "StudyRoomVoiceSubsystem.h"
+#include "StudyReconnectSubsystem.h"
 #include "EnhancedInputSubsystems.h"
 #include "Engine/LocalPlayer.h"
 #include "InputMappingContext.h"
@@ -546,9 +547,12 @@ void AstudyPlayerController::ClientM2Message_Implementation(const FString& Title
 
 void AstudyPlayerController::ClientM2MorningReport_Implementation(int32 FinishedDay, const FString& Body)
 {
-	// Reliable per-controller RPC; network/property replication may arrive in either order.
-	// Ignore duplicate/stale days and defer UI until the matching shared day is ready.
-	if (!IsLocalController() || FinishedDay <= LastM2MorningReportReceivedDay
+	// Reliable per-controller RPC. On reconnect the host replays the original seat's reports;
+	// retain only an in-memory read cursor scoped to the reconnect credential (not a save file).
+	const UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
+	const UStudyReconnectSubsystem* Reconnect = GI ? GI->GetSubsystem<UStudyReconnectSubsystem>() : nullptr;
+	const int32 ReadDay = Reconnect ? Reconnect->GetLastReadMorningDay() : 0;
+	if (!IsLocalController() || FinishedDay <= FMath::Max(LastM2MorningReportReceivedDay, ReadDay)
 		|| FinishedDay >= AstudyGameState::TotalDays || Body.IsEmpty())
 	{
 		return;
@@ -560,14 +564,21 @@ void AstudyPlayerController::ClientM2MorningReport_Implementation(int32 Finished
 
 void AstudyPlayerController::TryShowM2MorningReport()
 {
-	if (M2PendingMorningReports.IsEmpty() || !GetWorld())
-	{
-		return;
-	}
-	const AstudyGameState* GS = GetWorld()->GetGameState<AstudyGameState>();
+	if (!GetWorld()) { return; }
 	AstudyCharacter* ReportCharacter = Cast<AstudyCharacter>(GetPawn());
+	UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
+	// Mark read only after the modal has closed; a disconnect while it remains open leaves it unread.
+	if (ActiveM2MorningReportDay > 0 && ReportCharacter && !ReportCharacter->IsDialogOpen())
+	{
+		if (UStudyReconnectSubsystem* Reconnect = GI ? GI->GetSubsystem<UStudyReconnectSubsystem>() : nullptr)
+		{
+			Reconnect->RememberReadMorningDay(ActiveM2MorningReportDay);
+		}
+		ActiveM2MorningReportDay = 0;
+	}
+	if (M2PendingMorningReports.IsEmpty()) { return; }
+	const AstudyGameState* GS = GetWorld()->GetGameState<AstudyGameState>();
 	const ABagHUD* HUD = Cast<ABagHUD>(GetHUD());
-	const UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
 	const FM2PendingMorningReport& Pending = M2PendingMorningReports[0];
 	if (!GS || GS->GetPhase() != EGamePhase::InProgress || GS->GetDayIndex() <= Pending.FinishedDay
 		|| !ReportCharacter || !HUD || ReportCharacter->IsDialogOpen() || ReportCharacter->IsTransitioning()
@@ -583,6 +594,7 @@ void AstudyPlayerController::TryShowM2MorningReport()
 	GetWorldTimerManager().ClearTimer(M2RouletteResultTimer);
 	ReportCharacter->OpenMorningReport(Pending.Body);
 	LastM2MorningReportShownDay = Pending.FinishedDay;
+	ActiveM2MorningReportDay = Pending.FinishedDay;
 	M2PendingMorningReports.RemoveAt(0);
 	UE_LOG(LogTemp, Log, TEXT("[M2Report] Shown day=%d on morning=%d"),
 		LastM2MorningReportShownDay, GS->GetDayIndex());
@@ -775,6 +787,11 @@ void AstudyPlayerController::OpenM2MerchantPage(EStudyM2DialogPage Page, const F
 	}
 	case EStudyM2DialogPage::BankerBorrowAmount:
 	{
+		if (GS->GetClockMinutes() >= StudyRules::DayEndMinutes - 0.01f)
+		{
+			OpenM2MerchantPage(EStudyM2DialogPage::MerchantMain, TEXT("贷款和还款已收工，只办理银行转账。"));
+			return;
+		}
 		const int32 Room = StudyRules::LoanRoom(PS->LoanBalance);
 		if (Room <= 0)
 		{
@@ -790,6 +807,11 @@ void AstudyPlayerController::OpenM2MerchantPage(EStudyM2DialogPage Page, const F
 	}
 	case EStudyM2DialogPage::BankerRepayAmount:
 	{
+		if (GS->GetClockMinutes() >= StudyRules::DayEndMinutes - 0.01f)
+		{
+			OpenM2MerchantPage(EStudyM2DialogPage::MerchantMain, TEXT("贷款和还款已收工，只办理银行转账。"));
+			return;
+		}
 		const int32 Owed = FMath::CeilToInt(PS->LoanBalance);
 		const int32 Payable = FMath::Min(PS->Cash, Owed);
 		if (Owed <= 0)
@@ -840,6 +862,7 @@ void AstudyPlayerController::OpenM2MerchantPage(EStudyM2DialogPage Page, const F
 		if (M2CanUseMineManager(GS, PS))
 		{
 			Body += TEXT("要现在买开采权下矿吗？");
+			if (PS->IsReady()) { Body += TEXT("\n你已准备休息；重新下矿会自动取消准备。"); }
 			AppendWarning(Body);
 			OpenOptions(Body, StudyMerchantDialog::MineOptions());
 		}
@@ -884,7 +907,7 @@ void AstudyPlayerController::OpenM2MerchantPage(EStudyM2DialogPage Page, const F
 		else
 		{
 			Body += GS->GetDayIndex() >= AstudyGameState::TotalDays
-				? TEXT("今天是最后一天，四名玩家全部准备后结束本局。")
+				? TEXT("今天是最后一天。到 20:00 且四人全部准备后进行最终资产结算；可以提前准备。")
 				: TEXT("休息吧。四名玩家全部准备后进入下一天。");
 			OpenOptions(Body, { TEXT("准备休息"), TEXT("离开") });
 		}
@@ -892,6 +915,14 @@ void AstudyPlayerController::OpenM2MerchantPage(EStudyM2DialogPage Page, const F
 	}
 	case EMerchantKind::Banker:
 	{
+		if (GS->GetClockMinutes() >= StudyRules::DayEndMinutes - 0.01f)
+		{
+			FString Body = FString::Printf(TEXT("贷款和还款已收工，银行行长仍可办理玩家间现金转账。\n\n当前现金：%d 币，手续费 0 币。"), PS->Cash);
+			AppendWarning(Body);
+			M2BankTransferMenuIndex = 0;
+			OpenOptions(Body, { TEXT("转账"), TEXT("离开") });
+			return;
+		}
 		const int32 Owed = FMath::CeilToInt(PS->LoanBalance);
 		const int32 Room = StudyRules::LoanRoom(PS->LoanBalance);
 		FString Body = StudyMerchantDialog::BankBody(PS->Cash, Owed, AstudyGameState::LoanLimit, Room, AstudyGameState::LoanDailyRate, StudyRules::LoanInterest(PS->LoanBalance));
@@ -992,6 +1023,15 @@ bool AstudyPlayerController::HandleM2DialogOption(AMerchant* Merchant, int32 Ind
 			OpenM2BankTransferPage(EStudyM2DialogPage::BankerTransferRecipient);
 			return true;
 		}
+		if (GS->GetClockMinutes() >= StudyRules::DayEndMinutes - 0.01f)
+		{
+			if (M2BankTransferMenuIndex > 0 && Index >= 0 && Index < M2BankTransferMenuIndex)
+			{
+				OpenM2MerchantPage(EStudyM2DialogPage::MerchantMain, TEXT("贷款和还款已收工，只办理银行转账。"));
+			}
+			else { CloseM2MerchantState(); }
+			return true;
+		}
 		if (Index == 0)
 		{
 			OpenM2MerchantPage(EStudyM2DialogPage::BankerBorrowAmount);
@@ -1034,6 +1074,13 @@ bool AstudyPlayerController::HandleM2DialogNumber(AMerchant* Merchant, float Val
 
 	if (HandleM2BankTransferNumber(Value))
 	{
+		return true;
+	}
+
+	if ((M2DialogPage == EStudyM2DialogPage::BankerBorrowAmount || M2DialogPage == EStudyM2DialogPage::BankerRepayAmount)
+		&& GS->GetClockMinutes() >= StudyRules::DayEndMinutes - 0.01f)
+	{
+		OpenM2MerchantPage(EStudyM2DialogPage::MerchantMain, TEXT("贷款和还款已收工，本次没有扣款或记债。"));
 		return true;
 	}
 

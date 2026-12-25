@@ -6,6 +6,7 @@
 #include "DigVolume.h"
 #include "DropItem.h"
 #include "MineGenerator.h"
+#include "MineElevator.h"
 #include "StudyMineLevel.h"
 #include "StudyMerchantDialog.h"
 #include "StudyDailyReport.h"
@@ -42,6 +43,88 @@ namespace
 		return GS && PS && GS->PlayerArray.Contains(PS)
 			&& GS->GetPhase() == EGamePhase::InProgress && PS->IsAlive() && PS->bConnectedToRoom
 			&& PS->GetSlotIndex() >= 0 && PS->GetSlotIndex() < MaxStudyPlayers;
+	}
+
+	// Only host-launched developer harnesses may omit physical interactions. A normal
+	// client (including the Exec entry points) must satisfy the server-side checks.
+	bool IsLegacyInteractionSmoke()
+	{
+#if !UE_BUILD_SHIPPING
+		return FParse::Param(FCommandLine::Get(), TEXT("M2StateSmoke"))
+			|| FParse::Param(FCommandLine::Get(), TEXT("M2WorldSmoke"))
+			|| FParse::Param(FCommandLine::Get(), TEXT("M2DigSmoke"))
+			|| FParse::Param(FCommandLine::Get(), TEXT("M2DailySmoke"))
+			|| FParse::Param(FCommandLine::Get(), TEXT("M2MineDailySmoke"))
+			|| FParse::Param(FCommandLine::Get(), TEXT("M2MerchantSmoke"))
+			|| FParse::Param(FCommandLine::Get(), TEXT("M2LobbySmoke"));
+#else
+		return false;
+#endif
+	}
+
+	bool IsNearMerchant(APlayerController* PC, ULevel* ExpectedLevel, EMerchantKind Kind)
+	{
+		if (!PC || !PC->GetPawn() || !ExpectedLevel || !PC->GetWorld()) { return false; }
+		FVector ViewLocation;
+		FRotator ViewRotation;
+		PC->GetPlayerViewPoint(ViewLocation, ViewRotation);
+		const double ReachSquared = FMath::Square(static_cast<double>(AMerchant::NpcInteractionReachCm + 15.f));
+		for (TActorIterator<AMerchant> It(PC->GetWorld()); It; ++It)
+		{
+			AMerchant* Counter = *It;
+			if (!IsValid(Counter) || Counter->Kind != Kind || Counter->GetLevel() != ExpectedLevel
+				|| Counter->IsHidden() || !Counter->GetActorEnableCollision()) { continue; }
+
+			if (Kind == EMerchantKind::Bed)
+			{
+				// Bed is a proximity interaction, not an eye-height ray.
+				if (Counter->IsInRange(PC->GetPawn())) { return true; }
+				continue;
+			}
+			if (const AMineElevator* Elevator = Cast<AMineElevator>(Counter))
+			{
+				if (Elevator->IsCharacterInside(Cast<AstudyCharacter>(PC->GetPawn()))
+					&& Elevator->ButtonFocusVolume
+					&& Elevator->ButtonFocusVolume->Bounds.GetBox().ComputeSquaredDistanceToPoint(ViewLocation) <= ReachSquared)
+				{
+					return true;
+				}
+				continue;
+			}
+			const FBox Bounds = Counter->CampFocusVolume && Counter->CampFocusVolume->IsCollisionEnabled()
+				? Counter->CampFocusVolume->Bounds.GetBox() : Counter->GetComponentsBoundingBox(true);
+			if (Bounds.IsValid && Bounds.ComputeSquaredDistanceToPoint(ViewLocation) <= ReachSquared) { return true; }
+		}
+		return false;
+	}
+
+	bool IsAtUnloadZone(APawn* Pawn, ULevel* ExpectedLevel, bool bInMine)
+	{
+		if (!Pawn || !ExpectedLevel || !Pawn->GetWorld()) { return false; }
+		for (TActorIterator<AUnloadZone> It(Pawn->GetWorld()); It; ++It)
+		{
+			const AUnloadZone* Zone = *It;
+			if (IsValid(Zone) && Zone->GetLevel() == ExpectedLevel && Zone->bStashOnly == bInMine
+				&& !Zone->IsHidden() && Zone->GetActorEnableCollision() && Zone->Trigger
+				&& Zone->Trigger->IsCollisionEnabled() && Zone->Trigger->IsOverlappingActor(Pawn))
+			{
+				return true;
+			}
+		}
+		if (bInMine)
+		{
+			for (TActorIterator<AMineElevator> It(Pawn->GetWorld()); It; ++It)
+			{
+				const AMineElevator* Elevator = *It;
+				if (IsValid(Elevator) && Elevator->GetLevel() == ExpectedLevel && !Elevator->IsHidden()
+					&& Elevator->GetActorEnableCollision() && Elevator->StashVolume
+					&& Elevator->StashVolume->IsCollisionEnabled() && Elevator->StashVolume->IsOverlappingActor(Pawn))
+				{
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	auto MakeMerchantReply(AstudyPlayerController* PC, const TCHAR* Title)
@@ -100,6 +183,7 @@ AstudyMultiplayerGameMode::AstudyMultiplayerGameMode()
 	}
 
 	bStartPlayersAsSpectators = false;
+	bPauseable = false; // A local network client's pause menu must never halt the shared match.
 }
 
 void AstudyMultiplayerGameMode::InitGameState()
@@ -381,7 +465,7 @@ bool AstudyMultiplayerGameMode::HandleReadyRequest(APlayerController* Requester,
 		return false;
 	}
 
-	if (bWantsReady && !PS->IsAlive())
+	if (!PS->bConnectedToRoom || (bWantsReady && !PS->IsAlive()))
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[M2] ReadyRequest 拒绝：%s(slot %d) 已不在局内，不能准备"),
 			*PS->GetPlayerName(), Slot);
@@ -409,6 +493,15 @@ bool AstudyMultiplayerGameMode::HandleReadyRequest(APlayerController* Requester,
 			StartMatchFromWaitingRoom();
 		}
 		return true;
+	}
+
+	// Lobby readiness uses the lobby control; in-match readiness is a deliberate camp-bed action.
+	if (bWantsReady && !IsLegacyInteractionSmoke()
+		&& (PS->IsInMine() || PendingMineEntries.Contains(Requester)
+			|| !IsNearMerchant(Requester, GetWorld()->PersistentLevel, EMerchantKind::Bed)))
+	{
+		MakeMerchantReply(Cast<AstudyPlayerController>(Requester), TEXT("休息"))(TEXT("请先回营地，停止下矿排队并靠近床，再准备休息。"));
+		return false;
 	}
 
 	if (PS->IsReady() == bWantsReady)
@@ -612,7 +705,7 @@ bool AstudyMultiplayerGameMode::HandleMineActionRequest(APlayerController* Reque
 	}
 
 	const int32 Slot = PS->GetSlotIndex();
-	if (Slot < 0 || Slot >= MaxStudyPlayers || !PS->IsAlive())
+	if (Slot < 0 || Slot >= MaxStudyPlayers || !PS->IsAlive() || !PS->bConnectedToRoom || !Requester->GetPawn())
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[M2World] MineRequest 拒绝：%s 座位或存活状态无效"), *PS->GetPlayerName());
 		return false;
@@ -640,6 +733,14 @@ bool AstudyMultiplayerGameMode::HandleMineActionRequest(APlayerController* Reque
 			return false;
 		}
 
+		const AMineGenerator* ActiveMine = StudyMineLevel::IsValidMineIndex(PS->ActiveMineIndex)
+			? SharedMineGenerators[PS->ActiveMineIndex].Get() : nullptr;
+		if (!IsLegacyInteractionSmoke()
+			&& (!IsValid(ActiveMine) || !IsNearMerchant(Requester, ActiveMine->GetLevel(), EMerchantKind::MineGuide)))
+		{
+			MakeMerchantReply(Cast<AstudyPlayerController>(Requester), TEXT("矿井电梯"))(TEXT("请先进入电梯，靠近控制台再返回营地。"));
+			return false;
+		}
 		ReturnPlayerToCampOnServer(PS, TEXT("玩家主动提前回营地"));
 		return true;
 	}
@@ -648,6 +749,15 @@ bool AstudyMultiplayerGameMode::HandleMineActionRequest(APlayerController* Reque
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[M2World] MineRequest 拒绝：%s(slot %d) 已经在矿洞里"),
 			*PS->GetPlayerName(), Slot);
+		return false;
+	}
+
+	// Emergency entry originates exclusively from the separately validated Banker
+	// service. Normal purchases must originate at the camp mine manager.
+	if (!bEmergencyLoan && !IsLegacyInteractionSmoke()
+		&& !IsNearMerchant(Requester, GetWorld()->PersistentLevel, EMerchantKind::BuyMineRight))
+	{
+		MakeMerchantReply(Cast<AstudyPlayerController>(Requester), TEXT("矿长"))(TEXT("请先到营地矿长旁边购买开采权。"));
 		return false;
 	}
 
@@ -700,6 +810,14 @@ bool AstudyMultiplayerGameMode::HandleMineActionRequest(APlayerController* Reque
 	}
 
 	// 首次请求由主循环发起流送。关卡异步加载期间保留请求，等本端就绪后再传送和扣费。
+	// New paid mining activity cancels earlier readiness. Otherwise someone else could advance the
+	// day while this player's newly purchased mining session is still in progress.
+	if (PS->IsReady())
+	{
+		PS->SetReadyOnServer(false);
+		GS->RefreshReadyPlayerCount();
+		UE_LOG(LogTemp, Log, TEXT("[M2Ready] New mine request canceled earlier readiness for slot=%d"), Slot);
+	}
 	PendingMineEntries.Add(Requester, MineIndex);
 	if (bEmergencyLoan)
 	{
@@ -1082,6 +1200,18 @@ bool AstudyMultiplayerGameMode::HandleUnloadRequest(APlayerController* Requester
 		return false;
 	}
 
+	ULevel* ExpectedLevel = GetWorld()->PersistentLevel;
+	if (PS->IsInMine())
+	{
+		const AMineGenerator* ActiveMine = StudyMineLevel::IsValidMineIndex(PS->ActiveMineIndex)
+			? SharedMineGenerators[PS->ActiveMineIndex].Get() : nullptr;
+		ExpectedLevel = IsValid(ActiveMine) ? ActiveMine->GetLevel() : nullptr;
+	}
+	if (!IsLegacyInteractionSmoke() && !IsAtUnloadZone(Requester->GetPawn(), ExpectedLevel, PS->IsInMine()))
+	{
+		return false;
+	}
+
 	if (PS->CarriedWeightKg <= 0.f && PS->CarriedGoldGrams <= 0.f)
 	{
 		UE_LOG(LogTemp, Log, TEXT("[M2Gold] Unload 忽略：%s 背上是空的"), *PS->GetPlayerName());
@@ -1153,6 +1283,11 @@ bool AstudyMultiplayerGameMode::HandleRouletteBetRequest(APlayerController* Requ
 		Notify(TEXT("轮子还在转。等它停稳再说。"));
 		return false;
 	}
+	if (!Table->HasPlayablePocketLayout())
+	{
+		Notify(TEXT("轮盘盘面尚未校准，本次不扣款。"));
+		return false;
+	}
 	if (!StudyRules::CanPlaceRouletteBet(PS->Cash, BetAmount, static_cast<int32>(Color), Table->GreenMultiplier))
 	{
 		Notify(TEXT("赌注须大于 0，且不超过现金余额和可结算金额。"));
@@ -1222,9 +1357,19 @@ bool AstudyMultiplayerGameMode::HandleBorrowLoanRequest(APlayerController* Reque
 	AstudyMultiplayerPlayerState* PS = Requester->GetPlayerState<AstudyMultiplayerPlayerState>();
 	AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(Requester);
 	const auto Notify = MakeMerchantReply(StudyPC, TEXT("黑社会"));
-	if (!IsActiveMatchPlayer(GS, PS))
+	if (!IsActiveMatchPlayer(GS, PS) || PS->IsInMine())
 	{
-		Notify(TEXT("现在不谈生意。"));
+		Notify(TEXT("请回营地黑社会柜台再办理。"));
+		return false;
+	}
+	if (GS->GetClockMinutes() >= StudyRules::DayEndMinutes - 0.01f)
+	{
+		Notify(TEXT("贷款和还款已经收工，明天再来吧。银行转账仍可办理。"));
+		return false;
+	}
+	if (!IsLegacyInteractionSmoke() && !IsNearMerchant(Requester, GetWorld()->PersistentLevel, EMerchantKind::Banker))
+	{
+		Notify(TEXT("请靠近营地黑社会柜台办理。"));
 		return false;
 	}
 	if (Amount <= 0)
@@ -1263,9 +1408,19 @@ bool AstudyMultiplayerGameMode::HandleRepayLoanRequest(APlayerController* Reques
 	AstudyMultiplayerPlayerState* PS = Requester->GetPlayerState<AstudyMultiplayerPlayerState>();
 	AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(Requester);
 	const auto Notify = MakeMerchantReply(StudyPC, TEXT("黑社会"));
-	if (!IsActiveMatchPlayer(GS, PS))
+	if (!IsActiveMatchPlayer(GS, PS) || PS->IsInMine())
 	{
-		Notify(TEXT("现在不谈生意。"));
+		Notify(TEXT("请回营地黑社会柜台再办理。"));
+		return false;
+	}
+	if (GS->GetClockMinutes() >= StudyRules::DayEndMinutes - 0.01f)
+	{
+		Notify(TEXT("贷款和还款已经收工，明天再来吧。银行转账仍可办理。"));
+		return false;
+	}
+	if (!IsLegacyInteractionSmoke() && !IsNearMerchant(Requester, GetWorld()->PersistentLevel, EMerchantKind::Banker))
+	{
+		Notify(TEXT("请靠近营地黑社会柜台办理。"));
 		return false;
 	}
 	const int32 Owed = FMath::CeilToInt(PS->LoanBalance);
@@ -1477,6 +1632,7 @@ void AstudyMultiplayerGameMode::DispatchM2MorningReports(int32 FinishedDay,
 			Snapshot.AssetTotal, Rank, Yesterday, Owed, StudyRules::LoanInterest(PS->LoanBalance),
 			FMath::RoundToInt(AstudyGameState::LoanDailyRate * 100.f), TodayOutlook);
 		M2MorningPreviousRanks.Add(RankKey, Rank);
+		PS->RememberMorningReportOnServer(FinishedDay, Body);
 		if (AstudyPlayerController* PC = Cast<AstudyPlayerController>(PS->GetPlayerController()))
 		{
 			PC->ClientM2MorningReport(FinishedDay, Body);

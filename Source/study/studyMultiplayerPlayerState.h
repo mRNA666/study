@@ -5,6 +5,8 @@
 #include "studyGameState.h"
 #include "studyMultiplayerPlayerState.generated.h"
 
+class AstudyPlayerController;
+
 /**
  * M2 联机的“每人独立状态”。
  *
@@ -178,6 +180,11 @@ public:
 	/** 只在服务器调用：新的一天开始，滚欠款利息、清准备/当日次数与轮盘结果，跨天资产保留。 */
 	void BeginNewDayOnServer();
 
+	/** Server-only immutable morning bulletins for this original seat (at most eleven).
+	 * Kept in memory across controller replacement; never broadcast private debt/details. */
+	void RememberMorningReportOnServer(int32 FinishedDay, const FString& Body);
+	void ReplayMorningReportsToOwner(AstudyPlayerController* PC) const;
+
 	/** 只在服务器调用：记录这一笔已经由服务器结算的轮盘结果。 */
 	void RecordRouletteResultOnServer(int32 BetAmount, EStudyRouletteColor BetColor, int32 Number,
 		EStudyRouletteColor ResultColor, int32 Payout);
@@ -198,6 +205,9 @@ public:
 	void EndMiningSessionOnServer();
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+private:
+	TMap<int32, FString> RoomMorningReports;
 
 protected:
 	UFUNCTION()

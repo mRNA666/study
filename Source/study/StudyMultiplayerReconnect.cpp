@@ -134,6 +134,9 @@ void AstudyMultiplayerGameMode::IssueReconnectCredential(AstudyMultiplayerPlayer
 	if (AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(Player))
 	{
 		StudyPC->ClientM2ReconnectAccepted(PS->ReconnectCredential);
+		// Reliable owner-only RPCs on this controller: acceptance establishes the same credential
+		// before historical reports arrive; no other player can read this mailbox.
+		PS->ReplayMorningReportsToOwner(StudyPC);
 	}
 }
 

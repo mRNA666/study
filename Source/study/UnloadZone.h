@@ -8,6 +8,7 @@
 
 class UBoxComponent;
 class UStaticMeshComponent;
+class AstudyCharacter;
 
 /**
  * 卸货区：玩家背着石头走进来，自动把背包清空、黄金记到账上。
@@ -38,6 +39,9 @@ public:	AUnloadZone();
 	 */
 	UPROPERTY(EditAnywhere, Category = "Unload")
 	bool bStashOnly = false;
+
+	/** Called at actual entry or after a pickup while already in this volume. */
+	bool TryUnloadCharacter(AstudyCharacter* Character);
 
 protected:
 	virtual void BeginPlay() override;

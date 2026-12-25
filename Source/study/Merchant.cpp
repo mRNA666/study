@@ -10,6 +10,8 @@
 #include "StudySounds.h"
 #include "StudyMerchantDialog.h"
 #include "StudyEconomy.h"
+#include "RouletteTable.h"
+#include "EngineUtils.h"
 #include "studyPlayerController.h"
 #include "StudyMineLevel.h"
 #include "BagHUD.h"
@@ -328,8 +330,31 @@ namespace
 		return StudyEconomy::Read(Character ? Cast<APlayerController>(Character->GetController()) : nullptr);
 	}
 
+	FString GoldVendorClosureReason(EMerchantKind Kind, const StudyEconomy::FView& View)
+	{
+		if (Kind != EMerchantKind::SellGold && Kind != EMerchantKind::LegitBuyer) { return FString(); }
+		if (View.IsDayOver()) { return TEXT("今天太晚了，明天再来吧。"); }
+		if (Kind == EMerchantKind::LegitBuyer)
+		{
+			if (View.DayIndex % 2 != 0) { return TEXT("「我今天不收货。明天再来吧。」\n\n（正规买家每两天来一趟）"); }
+			if (View.bBuyerRejectedToday) { return TEXT("「刚才那一包我抽了样，你还是带回去吧。」\n\n（今天这个窗口对你不开了，等下一个窗口）"); }
+			if (View.BuyerQuotaGrams < 0.5f) { return TEXT("「我的收购任务完成了，两天之后再来吧。」\n\n（这个窗口的额度已经卖满了 —— 其他人可能先动手了）"); }
+		}
+		return FString();
+	}
+
 	/** 一页摆几件（UI 一共 6 个按钮，最后一个固定留给「算了/离开」） */
 	constexpr int32 GCraftListMax = 5;
+
+	bool HasUnsettledSoloRoulette(UWorld* World)
+	{
+		if (!World || World->GetNetMode() != NM_Standalone) { return false; }
+		for (TActorIterator<ARouletteTable> It(World); It; ++It)
+		{
+			if (It->IsSpinning()) { return true; }
+		}
+		return false;
+	}
 
 	/** 背包里还没鉴定过的下标（全部，翻页时再切片） */
 	void CollectUnappraised(const TArray<FHandicraftItem>& Bag, TArray<int32>& Out)
@@ -387,6 +412,21 @@ void AMerchant::BuildDialog(AstudyCharacter* Character)
 		return;
 	}
 
+	// Market conditions may change between pages; a closed-window notice is never an actionable sale menu.
+	bGoldVendorClosedPage = false;
+	const FString ClosedReason = GoldVendorClosureReason(Kind, View);
+	if (!ClosedReason.IsEmpty())
+	{
+		bGoldVendorClosedPage = true;
+		SellFlow = 0;
+		CraftFlow = 0;
+		PendingCraftSell = INDEX_NONE;
+		PendingBrass = 0.f;
+		Character->SetDialogNumberEnabled(0.f);
+		Character->OpenOptionDialog(DisplayName, ClosedReason, { TEXT("知道了") });
+		return;
+	}
+
 	// 工艺品卖货列表（自己一套选项，不和其他商人的菜单混）
 	if (CraftFlow != 0)
 	{
@@ -421,6 +461,7 @@ void AMerchant::BuildDialog(AstudyCharacter* Character)
 
 		if (View.Cash < FEE)
 		{
+			AppraiseCandidates.Reset(); // the only button says Leave; it is not an item
 			Character->OpenOptionDialog(DisplayName,
 				FString::Printf(TEXT("看一件 %d 币。你口袋里只有 %d 币，先去挣够钱再来。"), FEE, View.Cash),
 				{ TEXT("离开") });
@@ -507,33 +548,6 @@ void AMerchant::BuildDialog(AstudyCharacter* Character)
 		SellFlow = 0;
 		PendingBrass = 0.f;
 		Character->SetDialogNumberEnabled(0.f);
-
-		// PRD §2.9：一季 6 场，第 2/4/6/8/10/12 天
-		if (View.DayIndex % 2 != 0)
-		{
-			Character->OpenOptionDialog(DisplayName,
-				TEXT("「我今天不收货。明天再来吧。」\n\n（正规买家每两天来一趟）"),
-				{ TEXT("知道了") });
-			return;
-		}
-
-		if (View.bBuyerRejectedToday)
-		{
-			Character->OpenOptionDialog(DisplayName,
-				TEXT("「刚才那一包我抽了样，你还是带回去吧。」\n\n（今天这个窗口对你不开了，等下一个窗口）"),
-				{ TEXT("知道了") });
-			return;
-		}
-
-		// 池子被卖满（可能是铁头他们先舀光了）—— 收摊，别让玩家点了没反应
-		if (View.BuyerQuotaGrams < 0.5f)
-		{
-			Character->OpenOptionDialog(DisplayName,
-				TEXT("「我的收购任务完成了，两天之后再来吧。」\n\n"
-					 "（这个窗口的额度已经卖满了 —— 其他人可能先动手了）"),
-				{ TEXT("知道了") });
-			return;
-		}
 
 		TArray<FString> Options;
 		Options.Add(TEXT("卖黄金"));
@@ -649,9 +663,27 @@ void AMerchant::OnDialogOption(AstudyCharacter* Character, int32 Index)
 		return;
 	}
 
+	const FString ClosedReason = GoldVendorClosureReason(Kind, View);
+	if (bGoldVendorClosedPage || !ClosedReason.IsEmpty())
+	{
+		const bool bWasNotice = bGoldVendorClosedPage;
+		bGoldVendorClosedPage = false;
+		SellFlow = 0;
+		CraftFlow = 0;
+		PendingCraftSell = INDEX_NONE;
+		if (!bWasNotice && !ClosedReason.IsEmpty()) { ShowResult(Character, ClosedReason); }
+		return;
+	}
+
 	// 黑社会：自己一套页面（贷款 / 还款）
 	if (Kind == EMerchantKind::Banker)
 	{
+		if (GI->IsDayOver())
+		{
+			if (BankFlow != 0) { ShowResult(Character, TEXT("贷款和还款已收工，明天再来吧。")); }
+			BankFlow = 0;
+			return;
+		}
 		HandleBankOption(Character, Index);
 		return;
 	}
@@ -720,6 +752,12 @@ void AMerchant::OnDialogOption(AstudyCharacter* Character, int32 Index)
 	{
 		if (Index == 0)
 		{
+			// A map change would destroy the physical roulette actor and lose its paid stake.
+			if (HasUnsettledSoloRoulette(GetWorld()))
+			{
+				ShowResult(Character, TEXT("轮盘还有一注没结算，等轮子停稳再休息吧。"));
+				return;
+			}
 			// 先黑屏 1.5 秒，再真的睡/结算 —— 给玩家一个"时间过去了"的感觉
 			Character->ShowTransition(TEXT("睡觉中 zzzzz"), 1.5f);
 
@@ -870,6 +908,11 @@ void AMerchant::OnDialogOption(AstudyCharacter* Character, int32 Index)
 		return;
 	}
 
+	if (HasUnsettledSoloRoulette(GetWorld()))
+	{
+		ShowResult(Character, TEXT("轮盘还有一注没结算，等轮子停稳再下矿吧。开采权尚未付款。"));
+		return;
+	}
 	// 钱不够：标一下，让对话框弹提示
 	if (!BuyMineRight(MineIndex))
 	{
@@ -1049,6 +1092,16 @@ void AMerchant::OnDialogNumber2(AstudyCharacter* Character, float Value)
 		return;
 	}
 
+	const FString ClosedReason = GoldVendorClosureReason(Kind, View);
+	if (!ClosedReason.IsEmpty())
+	{
+		SellFlow = 0;
+		CraftFlow = 0;
+		PendingCraftSell = INDEX_NONE;
+		ShowResult(Character, ClosedReason);
+		return;
+	}
+
 	// 掺着卖页：第二行 = 掺多少克黄铜（买不起就压到买得起的量并提示）
 	if (SellFlow == 3)
 	{
@@ -1073,6 +1126,16 @@ void AMerchant::OnDialogNumber(AstudyCharacter* Character, float Value)
 	const StudyEconomy::FView View = MerchantEconomyView(Character);
 	if (!View.bValid)
 	{
+		return;
+	}
+
+	const FString ClosedReason = GoldVendorClosureReason(Kind, View);
+	if (!ClosedReason.IsEmpty())
+	{
+		SellFlow = 0;
+		CraftFlow = 0;
+		PendingCraftSell = INDEX_NONE;
+		ShowResult(Character, ClosedReason);
 		return;
 	}
 
@@ -1438,6 +1501,13 @@ bool AMerchant::GoMineOnLoan(AstudyCharacter* Character)
 		return false;
 	}
 
+	if (HasUnsettledSoloRoulette(GetWorld()))
+	{
+		BankFlow = 0;
+		ShowResult(Character, TEXT("轮盘还有一注没结算，等轮子停稳再办理。现在没有增加欠款。"));
+		return false;
+	}
+
 	// 这 4000 不走现金：等于他直接替你把这一趟开采权买了，钱记在账上。
 	GI->LoanBalance += static_cast<float>(MineRightPrice);
 	GI->RightsBoughtToday++;
@@ -1467,6 +1537,13 @@ void AMerchant::BuildBankDialog(AstudyCharacter* Character)
 	UstudyGameInstance* GI = GetRun(this);
 	if (!GI || !Character)
 	{
+		return;
+	}
+
+	if (GI->IsDayOver())
+	{
+		BankFlow = 0;
+		ShowResult(Character, TEXT("贷款和还款已收工，明天再来吧。"));
 		return;
 	}
 
@@ -1679,6 +1756,12 @@ void AMerchant::HandleBankNumber(AstudyCharacter* Character, float Value)
 		return;
 	}
 
+	if (GI->IsDayOver())
+	{
+		BankFlow = 0;
+		ShowResult(Character, TEXT("贷款和还款已收工，本次没有扣款或记债。"));
+		return;
+	}
 	const int32 Amount = FMath::RoundToInt(Value);
 
 	// 贷款页：额度上限 = 欠款总额不许超过 LoanLimit
@@ -1694,9 +1777,12 @@ void AMerchant::HandleBankNumber(AstudyCharacter* Character, float Value)
 		}
 		else
 		{
-			GI->TakeLoan(Amount);
-			UGameplayStatics::PlaySound2D(this, StudySounds::Cash(), 0.8f);
-			BankFlow = 0;
+			if (GI->TakeLoan(Amount))
+			{
+				UGameplayStatics::PlaySound2D(this, StudySounds::Cash(), 0.8f);
+				BankFlow = 0;
+			}
+			else { BankWarning = TEXT("借款金额超过当前可记账上限，本次未借款。"); }
 		}
 
 		BuildBankDialog(Character);

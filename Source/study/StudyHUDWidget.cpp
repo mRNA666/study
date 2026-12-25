@@ -472,6 +472,7 @@ void UStudyHUDWidget::Refresh()
 			if (LoadingBar) { LoadingBar->SetVisibility(ESlateVisibility::Collapsed); }
 			SetLoadingState(true);
 			bWasLoading = true;
+			SyncInputMode(true);
 		}
 		return;
 	}
@@ -550,6 +551,25 @@ void UStudyHUDWidget::Refresh()
 				else if (GS->GetPhase() == EGamePhase::WaitingToStart)
 				{
 					M2Line = FString::Printf(TEXT("等待开局 · 已准备 %d/4 · 到床边准备开局，四人全准备后开始计时"), GS->GetReadyPlayerCount());
+				}
+				else if (GS->GetPhase() == EGamePhase::InProgress && GS->GetDayIndex() >= AstudyGameState::TotalDays)
+				{
+					const int32 Ready = GS->GetReadyPlayerCount();
+					const bool bAtDeadline = GS->GetClockMinutes() >= AstudyGameState::DayEndMinutes - 0.01f;
+					if (!bAtDeadline && Ready == AstudyGameState::MaxPlayers)
+					{
+						const int32 RealSeconds = FMath::CeilToInt(FMath::Max(0.f, AstudyGameState::DayEndMinutes - GS->GetClockMinutes())
+							* AstudyGameState::RealSecondsPerGameHour / 60.f);
+						M2Line = FString::Printf(TEXT("最后一天 · 已准备 %d/4 · 等待 20:00（还剩 %d分%02d秒）"), Ready, RealSeconds / 60, RealSeconds % 60);
+					}
+					else if (bAtDeadline && Ready == AstudyGameState::MaxPlayers)
+					{
+						M2Line = TEXT("最后一天 · 已准备 4/4 · 正在完成最后的结算……");
+					}
+					else
+					{
+						M2Line = FString::Printf(TEXT("最后一天 · 20:00 且四人准备后结算 · 已准备 %d/4"), Ready);
+					}
 				}
 				else
 				{
@@ -1162,6 +1182,13 @@ void UStudyHUDWidget::SyncInputMode(bool bLoading)
 		bPanelOpen = BagHud->IsHandicraftPanelOpen();
 		bMenuOpen = BagHud->IsMenuOpen();
 		bSettlementOpen = BagHud->IsSettlementOpen();
+		// A dialogue can arrive asynchronously (morning report, trade receipt, etc.).
+		// Close the informational overlay before the actionable UI gets mouse input.
+		if (!Character || Character->IsDialogOpen() || Character->IsTransitioning() || bPanelOpen || bMenuOpen
+			|| bLoading || bSettlementOpen || (GS && GS->GetPhase() == EGamePhase::Finished))
+		{
+			BagHud->CloseRank();
+		}
 	}
 
 	const bool bDialogOpen = (Character && Character->IsDialogOpen());

@@ -1,5 +1,6 @@
 #include "studyMultiplayerPlayerState.h"
 #include "Net/UnrealNetwork.h"
+#include "studyPlayerController.h"
 
 AstudyMultiplayerPlayerState::AstudyMultiplayerPlayerState()
 {
@@ -41,6 +42,7 @@ void AstudyMultiplayerPlayerState::InitializeForMatch(int32 InSlot)
 	CarriedWeightKg = 0.f;
 	CarriedGoldGrams = 0.f;
 	HandicraftBag.Reset();
+	RoomMorningReports.Reset();
 	FenceFavor = AstudyGameState::StartingFenceFavor;
 	LoanBalance = 0.f;
 	bBuyerFirstPass = true;
@@ -70,6 +72,24 @@ void AstudyMultiplayerPlayerState::InitializeForMatch(int32 InSlot)
 		TEXT("[M2] PlayerState InitializeForMatch：%s slot=%d cash=%d gold=%.1f bag=%d favor=%d loan=%.1f ready=%d alive=%d zone=Camp"),
 		*GetPlayerName(), SlotIndex, Cash, GoldGrams, HandicraftBag.Num(), FenceFavor, LoanBalance,
 		bReady ? 1 : 0, bAlive ? 1 : 0);
+}
+
+void AstudyMultiplayerPlayerState::RememberMorningReportOnServer(int32 FinishedDay, const FString& Body)
+{
+	if (!HasAuthority() || FinishedDay < 1 || FinishedDay >= AstudyGameState::TotalDays || Body.IsEmpty()
+		|| RoomMorningReports.Contains(FinishedDay)) { return; }
+	RoomMorningReports.Add(FinishedDay, Body);
+}
+
+void AstudyMultiplayerPlayerState::ReplayMorningReportsToOwner(AstudyPlayerController* PC) const
+{
+	if (!HasAuthority() || !PC || PC->GetPlayerState<AstudyMultiplayerPlayerState>() != this || !bConnectedToRoom) { return; }
+	// Same authenticated seat. Send in day order; the client retains its acknowledged-read cursor
+	// in memory, so an already-read report isn't shown again and an unacknowledged report can return.
+	for (int32 Day = 1; Day < AstudyGameState::TotalDays; ++Day)
+	{
+		if (const FString* Body = RoomMorningReports.Find(Day)) { PC->ClientM2MorningReport(Day, *Body); }
+	}
 }
 
 void AstudyMultiplayerPlayerState::BeginNewDayOnServer()

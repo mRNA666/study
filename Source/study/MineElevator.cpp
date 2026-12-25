@@ -8,6 +8,8 @@
 #include "studyGameInstance.h"
 #include "studyMultiplayerPlayerState.h"
 #include "studyPlayerController.h"
+#include "studyMultiplayerGameMode.h"
+#include "Engine/World.h"
 
 namespace
 {
@@ -127,47 +129,32 @@ bool AMineElevator::IsCharacterInside(const AstudyCharacter* Character) const
 void AMineElevator::OnStashBeginOverlap(UPrimitiveComponent* /*OverlappedComp*/, AActor* OtherActor,
 	UPrimitiveComponent* /*OtherComp*/, int32 /*OtherBodyIndex*/, bool /*bFromSweep*/, const FHitResult& /*SweepResult*/)
 {
-	AstudyCharacter* Character = Cast<AstudyCharacter>(OtherActor);
-	if (!Character)
-	{
-		return;
-	}
+	TryUnloadCharacter(Cast<AstudyCharacter>(OtherActor));
+}
 
-	// M2: the locally controlled client asks the server to move carried gold into its
-	// personal mine stash. The existing server RPC remains the single authority.
-	if (const AstudyMultiplayerPlayerState* M2PS = Character->GetPlayerState<AstudyMultiplayerPlayerState>())
+bool AMineElevator::TryUnloadCharacter(AstudyCharacter* Character)
+{
+	if (!Character || IsHidden() || !GetActorEnableCollision() || !StashVolume
+		|| !StashVolume->IsCollisionEnabled() || !StashVolume->IsOverlappingActor(Character)) { return false; }
+	if (GetNetMode() != NM_Standalone)
 	{
-		if (!Character->IsLocallyControlled())
+		const AstudyMultiplayerPlayerState* PS = Character->GetPlayerState<AstudyMultiplayerPlayerState>();
+		if (Character->HasAuthority() && PS && PS->IsInMine())
 		{
-			return;
+			if (AstudyMultiplayerGameMode* GM = GetWorld()->GetAuthGameMode<AstudyMultiplayerGameMode>())
+			{
+				return GM->HandleUnloadRequest(Cast<APlayerController>(Character->GetController()));
+			}
 		}
-		if (M2PS->CarriedWeightKg <= 0.01f && M2PS->CarriedGoldGrams <= 0.01f)
-		{
-			return;
-		}
-		if (AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(Character->GetController()))
-		{
-			UE_LOG(LogTemp, Log, TEXT("[Elevator] 走入电梯触发自动暂存请求：%s"),
-				*GetNameSafe(Character));
-			StudyPC->RequestUnload();
-		}
-		return;
+		return false;
 	}
-
-	// Standalone: identical destination and carry clearing as the old AUnloadZone stash.
-	if (Character->GetCarriedWeightKg() <= 0.f && Character->GetCarriedGoldGrams() <= 0.f)
-	{
-		return;
-	}
+	UstudyGameInstance* GI = Cast<UstudyGameInstance>(UGameplayStatics::GetGameInstance(this));
+	if (!GI || (Character->GetCarriedWeightKg() <= 0.f && Character->GetCarriedGoldGrams() <= 0.f)) { return false; }
 	const float Delivered = Character->UnloadAll();
-	if (Delivered <= 0.f)
-	{
-		return;
-	}
-	if (UstudyGameInstance* GI = Cast<UstudyGameInstance>(UGameplayStatics::GetGameInstance(this)))
+	if (Delivered > 0.f)
 	{
 		GI->StashedGoldGrams += Delivered;
-		UE_LOG(LogTemp, Log, TEXT("[Elevator] 自动暂存 +%.1f g，累计 %.1f g（回到营地后结算）"),
-			Delivered, GI->StashedGoldGrams);
+		UE_LOG(LogTemp, Log, TEXT("[Elevator] 自动暂存 +%.1f g，累计 %.1f g（回到营地后结算）"), Delivered, GI->StashedGoldGrams);
 	}
+	return true;
 }

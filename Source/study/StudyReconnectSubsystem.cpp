@@ -26,7 +26,7 @@ FString UStudyReconnectSubsystem::MakeJoinURL(const FString& Address, const FStr
 {
 	if (CredentialRoomCode != RoomCode)
 	{
-		ReconnectCredential.Invalidate();
+		ForgetCredential();
 		CredentialRoomCode = RoomCode;
 	}
 	// Travel URLs can be printed by the engine. Only a non-secret marker goes in the URL;
@@ -38,6 +38,8 @@ FString UStudyReconnectSubsystem::MakeJoinURL(const FString& Address, const FStr
 void UStudyReconnectSubsystem::RememberCredential(const FGuid& Credential)
 {
 	if (!Credential.IsValid()) { return; }
+	// A new credential identifies a different original seat/match; never carry over the read cursor.
+	if (ReconnectCredential != Credential) { LastReadMorningDay = 0; }
 	ReconnectCredential = Credential;
 	if (const UstudyGameInstance* GI = Cast<UstudyGameInstance>(GetGameInstance()))
 	{

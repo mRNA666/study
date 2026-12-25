@@ -553,6 +553,7 @@ public:
 
 	/** 按 E 时调用：优先捡准星对准的那块，没有就捡附近最近的 */
 	void TryPickup();
+	void TryAutoUnloadAfterPickup();
 
 	/** 找一个在交互范围内的商人（没有就返回 nullptr） */
 	AMerchant* FindNearbyMerchant() const;
@@ -594,6 +595,7 @@ public:
 protected:
 
 	/** 初始化：套头灯参数、记住相机的原始相对位置 */
+	virtual void PreRegisterAllComponents() override;
 	virtual void BeginPlay() override;
 	virtual void PawnClientRestart() override;
 	virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;

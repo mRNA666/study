@@ -6,6 +6,7 @@
 #include "DigVolume.h"
 #include "DropItem.h"
 #include "MineGenerator.h"
+#include "MineElevator.h"
 #include "StudyMineLevel.h"
 #include "Engine/Level.h"
 #include "Merchant.h"
@@ -119,6 +120,7 @@ namespace
 		OpenBankerRepay, WaitOpenBankerRepay, ChooseBankerRepay, WaitBankerRepayAmount, SubmitRepayAmount, WaitRepayResult,
 		OpenBuyer, WaitOpenBuyer, ChooseBuyer, WaitHonestBuyer, WaitBuyerResult,
 		OpenAppraiser, WaitOpenAppraiser, ChooseAppraiser, WaitAppraiserDone,
+		OpenTransfer, ChooseTransfer, ChooseTransferRecipient, SubmitTransferAmount, ConfirmTransfer, WaitTransferResult,
 		Done,
 		Failed
 	};
@@ -1596,8 +1598,9 @@ void AstudyMultiplayerGameMode::RunM2DailySmokeInitialScenario()
 	// slot1：现金 6000 -> 下矿扣 4000 剩 2000 -> 20:00 晚归费 2000 扣到 0。
 	Slot1->Cash = 6000;
 	Slot1->StashedGoldGrams = 0.f;
-	Slot1->CarriedWeightKg = 5.f;
-	Slot1->CarriedGoldGrams = 25.f;
+	// Enter with an empty backpack; synthetic ore is acquired only after leaving the real cab.
+	Slot1->CarriedWeightKg = 0.f;
+	Slot1->CarriedGoldGrams = 0.f;
 	if (!HandleMineActionRequest(PC1, true))
 	{
 		Fail(TEXT("slot1 下矿请求失败（晚归费用例前置）"));
@@ -1639,6 +1642,28 @@ void AstudyMultiplayerGameMode::ContinueM2DailySmokeAfterSlot1Entry()
 		Fail(TEXT("slot1 下矿后现金/次数/Zone 不符合预期"));
 		return;
 	}
+	// The authoritative entry now correctly auto-stashes on overlap. To test carrying ore
+	// until 20:00 (not preloading ore in camp), first walk the test pawn outside the actual cab.
+	const AMineGenerator* Gen = StudyMineLevel::IsValidMineIndex(Slot1->ActiveMineIndex)
+		? SharedMineGenerators[Slot1->ActiveMineIndex].Get() : nullptr;
+	AMineElevator* Cab = nullptr;
+	if (IsValid(Gen))
+	{
+		for (TActorIterator<AMineElevator> It(GetWorld()); It; ++It)
+		{
+			if (It->GetLevel() == Gen->GetLevel()) { Cab = *It; break; }
+		}
+	}
+	APawn* MinerPawn = PC1->GetPawn();
+	if (!Cab || !Cab->StashVolume || !MinerPawn) { Fail(TEXT("晚归测试找不到实际矿洞电梯")); return; }
+	SendM2MerchantSmokeTeleport(Slot1, Cab->GetActorTransform().TransformPosition(FVector(0.f, 260.f, 140.f)));
+	if (Cab->StashVolume->IsOverlappingActor(MinerPawn) || Slot1->GoldGrams > 0.f || Slot1->StashedGoldGrams > 0.f)
+	{
+		Fail(TEXT("晚归测试尚未走出电梯或存在意外库存")); return;
+	}
+	Slot1->CarriedWeightKg = 5.f;
+	Slot1->CarriedGoldGrams = 25.f;
+	Slot1->ForceNetUpdate();
 	if (HandleRouletteBetRequest(PC1, 500, EStudyRouletteColor::Red))
 	{
 		Fail(TEXT("在矿洞中的 slot1 下注没有被拒"));
@@ -2208,7 +2233,11 @@ void AstudyMultiplayerGameMode::SendM2MerchantSmokeTeleport(AstudyMultiplayerPla
 		AstudyPlayerController* PC = Cast<AstudyPlayerController>(It->Get());
 		if (PC && PC->GetPlayerState<AstudyMultiplayerPlayerState>() == Target)
 		{
-			PC->ClientM2MerchantSmokeTeleport(Location.X, Location.Y, Location.Z);
+			if (APawn* Pawn = PC->GetPawn())
+			{
+				Pawn->TeleportTo(Location, Pawn->GetActorRotation(), false, true);
+				Pawn->ForceNetUpdate();
+			}
 			return;
 		}
 	}
@@ -2237,7 +2266,7 @@ void AstudyMultiplayerGameMode::TickM2MerchantSmoke(double Now)
 		M2DailySmokeForcedNumber = -1;
 	};
 	if (M2MerchantSmokeStep >= static_cast<int32>(EM2MerchantSmokeStep::OpenMine)
-		&& M2MerchantSmokeStep <= static_cast<int32>(EM2MerchantSmokeStep::WaitAppraiserDone)
+		&& M2MerchantSmokeStep <= static_cast<int32>(EM2MerchantSmokeStep::WaitTransferResult)
 		&& Now > M2MerchantSmokeDeadline)
 	{
 		FailSmoke(TEXT("等待商人对话/服务器状态超时"));
@@ -2253,6 +2282,17 @@ void AstudyMultiplayerGameMode::TickM2MerchantSmoke(double Now)
 		return;
 	}
 
+	auto FindCurrentCab = [this](const AstudyMultiplayerPlayerState* PS) -> AMineElevator*
+	{
+		if (!PS || !StudyMineLevel::IsValidMineIndex(PS->ActiveMineIndex)) { return nullptr; }
+		const AMineGenerator* Gen = SharedMineGenerators[PS->ActiveMineIndex].Get();
+		if (!IsValid(Gen)) { return nullptr; }
+		for (TActorIterator<AMineElevator> It(GetWorld()); It; ++It)
+		{
+			if (It->GetLevel() == Gen->GetLevel()) { return *It; }
+		}
+		return nullptr;
+	};
 #define M2_MERCHANT_NEXT(STEP) do { M2MerchantSmokeStep = static_cast<int32>(EM2MerchantSmokeStep::STEP); } while (0)
 	switch (static_cast<EM2MerchantSmokeStep>(M2MerchantSmokeStep))
 	{
@@ -2314,10 +2354,11 @@ void AstudyMultiplayerGameMode::TickM2MerchantSmoke(double Now)
 		if (S0->IsInMine() && S0->Cash == 0 && S0->RightsBoughtToday == 1)
 		{
 			UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] 矿长对话 OK：选“买开采权并下矿” -> 服务器扣 4,000、只传送 slot0 到 Camp 内共享矿洞"));
-			// 给 slot0 一点“刚捡到矿”的测试携带量，等复制后由客户端走进矿洞入口的卸货区。
-			S0->CarriedWeightKg = 5.f;
-			S0->CarriedGoldGrams = 12.f;
-			M2MerchantSmokeNextActionTime = Now + 2.2;
+			// Player spawns in the cab. Step outside the actual open doorway before acquiring a load.
+			AMineElevator* Cab = FindCurrentCab(S0);
+			if (!Cab || !Cab->StashVolume) { FailSmoke(TEXT("测试未找到实际矿洞电梯")); return; }
+			SendM2MerchantSmokeTeleport(S0, Cab->GetActorTransform().TransformPosition(FVector(0.f, 230.f, 140.f)));
+			M2MerchantSmokeNextActionTime = Now + 1.0;
 			M2_MERCHANT_NEXT(SeedUnloadTeleport);
 		}
 		return;
@@ -2326,8 +2367,18 @@ void AstudyMultiplayerGameMode::TickM2MerchantSmoke(double Now)
 		{
 			return;
 		}
-		// Enter the generated lift cab at the procedural mine origin to exercise auto-stash.
-		SendM2MerchantSmokeTeleport(S0, StudyMineLevel::SharedMineOrigin() + FVector(0.f, 0.f, 130.f));
+		{
+			AMineElevator* Cab = FindCurrentCab(S0);
+			APlayerController* MinerPC = S0->GetPlayerController();
+			APawn* MinerPawn = MinerPC ? MinerPC->GetPawn() : nullptr;
+			if (!Cab || !Cab->StashVolume || !MinerPawn || Cab->StashVolume->IsOverlappingActor(MinerPawn))
+			{
+				FailSmoke(TEXT("测试玩家仍未走出卸货体积")); return;
+			}
+			S0->CarriedWeightKg = 5.f;
+			S0->CarriedGoldGrams = 12.f;
+			SendM2MerchantSmokeTeleport(S0, Cab->GetActorTransform().TransformPosition(FVector(0.f, 0.f, 140.f)));
+		}
 		M2MerchantSmokeNextActionTime = Now + 1.2;
 		M2_MERCHANT_NEXT(WaitUnloadZone);
 		return;
@@ -2577,9 +2628,86 @@ void AstudyMultiplayerGameMode::TickM2MerchantSmoke(double Now)
 		if (Now < M2MerchantSmokeNextActionTime) { return; }
 		if (S0->HandicraftBag.Num() != 1 || !S0->HandicraftBag[0].bAppraised
 			|| S0->Cash != 0 || !FMath::IsNearlyEqual(S0->HandicraftBag[0].AppraisedPurity, S0->HandicraftBag[0].RealPurity)) { return; }
+		// Actual transfer service guards, then use the real 20:00 bank UI/RPC flow.
+		{
+			APlayerController* SenderPC = S3->GetPlayerController();
+			APawn* BankPawn = SenderPC ? SenderPC->GetPawn() : nullptr;
+			AMerchant* BankActor = nullptr;
+			for (TActorIterator<AMerchant> It(GetWorld()); It; ++It)
+			{
+				if (It->Kind == EMerchantKind::Banker && It->GetLevel() == GetWorld()->PersistentLevel && !It->IsHidden()) { BankActor = *It; break; }
+			}
+			if (!BankPawn || !BankActor || S3->Cash != 14000 || S1->Cash != 4500)
+			{
+				FailSmoke(TEXT("转账测试没有有效柜台或余额")); return;
+			}
+			const FVector Near = BankActor->GetActorLocation() + FVector(0.f, 100.f, 70.f);
+			BankPawn->SetActorLocation(Near + FVector(6500.f, 0.f, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
+			if (HandleBankTransferRequest(SenderPC, BankActor, S1, 1, 1))
+			{
+				FailSmoke(TEXT("远程银行转账未被拒绝")); return;
+			}
+			BankPawn->SetActorLocation(Near, false, nullptr, ETeleportType::TeleportPhysics);
+			if (HandleBankTransferRequest(SenderPC, BankActor, S3, 3, 1)
+				|| HandleBankTransferRequest(SenderPC, BankActor, S1, 0, 1)
+				|| HandleBankTransferRequest(SenderPC, BankActor, S1, 1, 0)
+				|| HandleBankTransferRequest(SenderPC, BankActor, S1, 1, -1)
+				|| HandleBankTransferRequest(SenderPC, BankActor, S1, 1, 14001))
+			{
+				FailSmoke(TEXT("自己/错座位/非正整数/超额转账未被拒绝")); return;
+			}
+			S1->Cash = MAX_int32;
+			const bool bOverflowAccepted = HandleBankTransferRequest(SenderPC, BankActor, S1, 1, 1);
+			S1->Cash = 4500;
+			if (bOverflowAccepted || S3->Cash != 14000 || S1->Cash != 4500)
+			{
+				FailSmoke(TEXT("转账拒绝或收款溢出保护破坏余额")); return;
+			}
+			GS->SetClock(AstudyGameState::DayEndMinutes, 2);
+			if (HandleBorrowLoanRequest(SenderPC, 100) || HandleRepayLoanRequest(SenderPC, 100))
+			{
+				FailSmoke(TEXT("20点后银行仍接受普通贷款/还款")); return;
+			}
+			UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] 银行非法请求/溢出/收工后借还拒绝 OK；开始实际转账 UI"));
+			M2MerchantSmokeNextActionTime = Now + 1.5;
+			M2MerchantSmokeDeadline = Now + 30.0;
+			M2_MERCHANT_NEXT(OpenTransfer);
+		}
+		return;
+	case EM2MerchantSmokeStep::OpenTransfer:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeOpen(S3, static_cast<uint8>(EMerchantKind::Banker));
+		M2MerchantSmokeNextActionTime = Now + 0.7;
+		M2_MERCHANT_NEXT(ChooseTransfer);
+		return;
+	case EM2MerchantSmokeStep::ChooseTransfer:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeChoose(S3, 0); // after 20:00: Transfer, Leave
+		M2MerchantSmokeNextActionTime = Now + 0.5;
+		M2_MERCHANT_NEXT(ChooseTransferRecipient);
+		return;
+	case EM2MerchantSmokeStep::ChooseTransferRecipient:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeChoose(S3, 1); // recipient order slots 0, 1, 2
+		M2MerchantSmokeNextActionTime = Now + 0.5;
+		M2_MERCHANT_NEXT(SubmitTransferAmount);
+		return;
+	case EM2MerchantSmokeStep::SubmitTransferAmount:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeNumber(S3, 321.f);
+		M2MerchantSmokeNextActionTime = Now + 0.5;
+		M2_MERCHANT_NEXT(ConfirmTransfer);
+		return;
+	case EM2MerchantSmokeStep::ConfirmTransfer:
+		if (Now < M2MerchantSmokeNextActionTime) { return; }
+		SendM2MerchantSmokeChoose(S3, 0);
+		M2_MERCHANT_NEXT(WaitTransferResult);
+		return;
+	case EM2MerchantSmokeStep::WaitTransferResult:
+		if (S3->Cash != 13679 || S1->Cash != 4821) { return; }
 		M2DailySmokeForcedNumber = -1;
-		LogServerSnapshot(TEXT("商人冒烟通过"));
-		UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] PASS：Camp 原商人对话/选项/数字输入/卸货区 -> Server RPC -> 服务器权威结算 全链路通过（矿长/床/卸货区/轮盘/黑市/黑社会借还/正规买家/鉴宝入口）"));
+		LogServerSnapshot(TEXT("商人及转账冒烟通过"));
+		UE_LOG(LogTemp, Log, TEXT("[M2MerchantSmoke] PASS：Camp 商人对话/选项/数字输入/卸货区 -> Server RPC -> 权威结算全链路（矿长/床/卸货区/轮盘/黑市/借还/正规买家/鉴宝/20:00后321币零手续费转账）"));
 		M2MerchantSmokeStep = static_cast<int32>(EM2MerchantSmokeStep::Done);
 		return;
 	default:
