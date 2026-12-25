@@ -6,22 +6,51 @@
 #include "StudyLanRoomSubsystem.h"
 #include "StudyReconnectSubsystem.h"
 #include "Kismet/GameplayStatics.h"
+#include "Engine/World.h"
 
 void AstudyPlayerController::ReturnToMainMenuFromSettlement()
 {
-	UWorld* World = GetWorld();
+	const UWorld* World = GetWorld();
 	const AstudyGameState* GS = World ? World->GetGameState<AstudyGameState>() : nullptr;
+	if (!IsLocalController() || !GS || GS->GetPhase() != EGamePhase::Finished || GS->GetFinalStandings().IsEmpty()) { return; }
+	LeaveGameToMainMenu(false);
+}
+
+bool AstudyPlayerController::ReturnToMainMenuFromPause()
+{
+	UWorld* World = GetWorld();
+	if (!World || !IsLocalController()) { return false; }
+	const AstudyGameState* GS = World->GetGameState<AstudyGameState>();
+	if (GS && GS->GetPhase() == EGamePhase::Finished)
+	{
+		return LeaveGameToMainMenu(false);
+	}
+	// A connected non-host may come back to the same room in this process.
+	// A host/solo player ends the current match instead.
+	return LeaveGameToMainMenu(World->GetNetMode() == NM_Client);
+}
+
+bool AstudyPlayerController::LeaveGameToMainMenu(bool bPreserveReconnect)
+{
+	UWorld* World = GetWorld();
 	UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
-	if (!IsLocalController() || !GS || GS->GetPhase() != EGamePhase::Finished || GS->GetFinalStandings().IsEmpty() || !GI) { return; }
+	if (!IsLocalController() || !World || !GI) { return false; }
+	bPreserveReconnect = bPreserveReconnect && World->GetNetMode() == NM_Client;
+	const FString PreviousRoomCode = GI->M2RoomCode.IsEmpty() ? GI->M2JoinCode : GI->M2RoomCode;
+	GI->SaveHeadLightSetting();
 	if (UStudyRoomVoiceSubsystem* Voice = World->GetSubsystem<UStudyRoomVoiceSubsystem>()) { Voice->ForceMute(); }
-	if (UStudyReconnectSubsystem* Reconnect = GI->GetSubsystem<UStudyReconnectSubsystem>()) { Reconnect->ForgetCredential(); }
+	if (!bPreserveReconnect)
+	{
+		if (UStudyReconnectSubsystem* Reconnect = GI->GetSubsystem<UStudyReconnectSubsystem>()) { Reconnect->ForgetCredential(); }
+	}
 	if (UStudyLanRoomSubsystem* Rooms = GI->GetSubsystem<UStudyLanRoomSubsystem>())
 	{
 		Rooms->CancelSearch();
 		Rooms->CloseHostedRoom(); // also cleans the local joined voice session, if this is a client
 	}
-	// Absolute local travel strips any listen/game-mode options and returns to the existing Camp main menu.
-	// Clear the reconnect/failure branch before travel so an intentional leave is never treated as a failed join.
+	// Absolute travel strips listen/game-mode options. Clear the join-failure
+	// flags before leaving so intentional departure opens the real main menu,
+	// never the connection-failure page or the old solo game.
 	GI->bRunStarted = false;
 	GI->bRunFinished = false;
 	GI->bMainMenuDone = false;
@@ -30,9 +59,12 @@ void AstudyPlayerController::ReturnToMainMenuFromSettlement()
 	GI->bRoomTravelPending = false;
 	GI->bJoinFailedFallback = false;
 	GI->M2RoomCode.Reset();
-	GI->M2JoinCode.Reset();
+	GI->M2JoinCode = bPreserveReconnect ? PreviousRoomCode : FString();
+	GI->M2JoinAddress.Reset();
 	GI->LastJoinError.Reset();
+	if (World->GetNetMode() == NM_Standalone) { UGameplayStatics::SetGamePaused(this, false); }
 	UGameplayStatics::OpenLevel(this, FName(TEXT("/Game/Maps/Camp")), true);
+	return true;
 }
 
 void AstudyPlayerController::RestartSoloFromSettlement()

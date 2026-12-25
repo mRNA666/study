@@ -256,9 +256,13 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "UI")
 	float MasterVolume = 0.7f;
 
-	/** 头灯亮度滑块值（0–1） */
+	/** 头灯亮度倍率（0–2，对应 0–200%）。与地图/对局无关的本机设置。 */
+	static constexpr float MaxHeadLightScale = 2.f;
 	UPROPERTY(BlueprintReadOnly, Category = "UI")
 	float HeadLightScale = 1.f;
+	void SetHeadLightSetting(float Value);
+	void SaveHeadLightSetting();
+	bool bHeadLightSettingDirty = false;
 
 	virtual void Init() override;
 	void SavePlayerIdentity(const FString& Name, int32 ColorIndex);

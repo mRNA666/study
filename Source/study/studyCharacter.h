@@ -266,7 +266,7 @@ protected:
 	void StudySettle();
 
 public:
-	/** 设置头灯亮度（0–1）。ESC 菜单里的滑块调这个 */
+	/** 设置实际头灯亮度倍率（0–2，0–200%）。ESC 菜单里的滑块调这个。 */
 	UFUNCTION(BlueprintCallable, Category = "HeadLight")
 	void SetHeadLightScale(float Scale);
 

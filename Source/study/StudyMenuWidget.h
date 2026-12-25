@@ -12,6 +12,7 @@ class UEditableTextBox;
 class UTextBlock;
 class UVerticalBox;
 class USlider;
+class USizeBox;
 
 /** 主菜单当前显示的页。 */
 enum class EStudyMenuPage : uint8
@@ -22,13 +23,14 @@ enum class EStudyMenuPage : uint8
 	Help,
 	Multiplayer,
 	JoinGame,
-	Settings
+	Settings,
+	ReturnConfirm
 };
 
 /**
  * 主菜单 + 模式选择 + 游戏说明 + 多人游戏入口 + ESC 设置菜单。
  *
- * 全部用 C++ 建树，不依赖 UMG 资产。打开菜单时暂停世界并锁定角色输入；
+ * 全部用 C++ 建树，不依赖 UMG 资产。单人菜单暂停世界；多人菜单仅锁定本机输入。
  * 关闭后恢复输入并应用音量/头灯设置。
  */
 UCLASS()
@@ -77,6 +79,8 @@ protected:
 	UFUNCTION() void OnJoinCodeCommitted(const FText& Text, ETextCommit::Type CommitMethod);
 	UFUNCTION() void OnJoinClicked();
 	UFUNCTION() void OnResumeClicked();
+	UFUNCTION() void OnRequestReturnMainClicked();
+	UFUNCTION() void OnConfirmReturnMainClicked();
 	UFUNCTION() void OnQuitClicked();
 	UFUNCTION() void OnVolumeChanged(float Value);
 	UFUNCTION() void OnHeadLightChanged(float Value);
@@ -105,6 +109,10 @@ protected:
 	UPROPERTY() TObjectPtr<UVerticalBox> MultiplayerPage;
 	UPROPERTY() TObjectPtr<UVerticalBox> JoinPage;
 	UPROPERTY() TObjectPtr<UVerticalBox> PausePage;
+	UPROPERTY() TObjectPtr<UVerticalBox> ReturnConfirmPage;
+	UPROPERTY() TObjectPtr<USizeBox> ReturnMainButtonBox;
+	UPROPERTY() TObjectPtr<UButton> ConfirmReturnButton;
+	UPROPERTY() TObjectPtr<UTextBlock> ReturnConfirmBody;
 
 	UPROPERTY() TObjectPtr<USlider> VolumeSlider;
 	UPROPERTY() TObjectPtr<USlider> HeadLightSlider;
@@ -123,6 +131,7 @@ protected:
 	bool bUpdatingJoinCode = false;
 	bool bMenuInputLockApplied = false;
 	bool bMenuOpen = false;
+	bool bReturningToMainMenu = false;
 	EStudyMenuPage CurrentPage = EStudyMenuPage::None;
 
 	/** true = 设置页是从主菜单点“设置”进来的，返回时回主菜单而不是继续游戏。 */

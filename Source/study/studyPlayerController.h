@@ -47,6 +47,8 @@ public:
 	/** Local buttons on the immutable final ledger; never change the server's outcome. */
 	UFUNCTION(BlueprintCallable, Category = "Study|Match")
 	void ReturnToMainMenuFromSettlement();
+	/** Explicitly confirmed leave from the in-game settings menu. */
+	bool ReturnToMainMenuFromPause();
 	UFUNCTION(BlueprintCallable, Category = "Study|Match")
 	void RestartSoloFromSettlement();
 
@@ -245,6 +247,7 @@ public:
 	void ClientM2MerchantSmokeTeleport(float X, float Y, float Z);
 
 protected:
+	bool LeaveGameToMainMenu(bool bPreserveReconnect);
 
 	/** Input Mapping Contexts */
 	UPROPERTY(EditAnywhere, Category="Input|Input Mappings")

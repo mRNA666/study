@@ -44,7 +44,7 @@ DEFINE_LOG_CATEGORY(LogTemplateCharacter);
 
 namespace
 {
-	constexpr float MaxHeadLightLumens = 600.f;
+	constexpr float BaseHeadLightLumensLimit = 600.f;
 	constexpr float MineExposureBias = -5.f;
 
 	// Resolve only diggable surfaces analytically. All other blockers still use UE visibility
@@ -1108,8 +1108,13 @@ void AstudyCharacter::SetHeadLightScale(float Scale)
 {
 	if (HeadLight)
 	{
-		const float MaxIntensity = FMath::Clamp(HeadLightIntensity, 0.f, MaxHeadLightLumens);
-		HeadLight->SetIntensity(MaxIntensity * FMath::Square(FMath::Clamp(Scale, 0.f, 1.f)));
+		// The percentage is the actual light multiplier, not a squared/UI-only value.
+		// The existing 100% baseline is unchanged (600 lumens by default); 200% is
+		// twice that baseline. T still controls visibility independently.
+		const float BaseIntensity = FMath::Clamp(HeadLightIntensity, 0.f, BaseHeadLightLumensLimit);
+		const float IntensityScale = FMath::Clamp(FMath::IsFinite(Scale) ? Scale : 1.f,
+			0.f, UstudyGameInstance::MaxHeadLightScale);
+		HeadLight->SetIntensity(BaseIntensity * IntensityScale);
 	}
 }
 

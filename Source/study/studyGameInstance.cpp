@@ -16,6 +16,7 @@
 namespace
 {
 	constexpr const TCHAR* PlayerIdentitySection = TEXT("Study.PlayerIdentity");
+	constexpr const TCHAR* LocalSettingsSection = TEXT("Study.LocalSettings");
 }
 
 void UstudyGameInstance::Init()
@@ -27,6 +28,27 @@ void UstudyGameInstance::Init()
 	GConfig->GetInt(PlayerIdentitySection, TEXT("Color"), ColorIndex, GGameUserSettingsIni);
 	LocalPlayerName = StudyPlayerIdentity::SanitizeName(LocalPlayerName);
 	LocalNameColorIndex = StudyPlayerIdentity::SanitizeColor(ColorIndex);
+	float SavedLight = 1.f;
+	GConfig->GetFloat(LocalSettingsSection, TEXT("HeadLightScale"), SavedLight, GGameUserSettingsIni);
+	HeadLightScale = FMath::Clamp(FMath::IsFinite(SavedLight) ? SavedLight : 1.f, 0.f, MaxHeadLightScale);
+}
+
+void UstudyGameInstance::SetHeadLightSetting(float Value)
+{
+	const float NewValue = FMath::Clamp(FMath::IsFinite(Value) ? Value : 1.f, 0.f, MaxHeadLightScale);
+	if (!FMath::IsNearlyEqual(HeadLightScale, NewValue))
+	{
+		HeadLightScale = NewValue;
+		bHeadLightSettingDirty = true;
+	}
+}
+
+void UstudyGameInstance::SaveHeadLightSetting()
+{
+	if (!bHeadLightSettingDirty || !GConfig) { return; }
+	GConfig->SetFloat(LocalSettingsSection, TEXT("HeadLightScale"), HeadLightScale, GGameUserSettingsIni);
+	GConfig->Flush(false, GGameUserSettingsIni);
+	bHeadLightSettingDirty = false;
 }
 
 void UstudyGameInstance::SavePlayerIdentity(const FString& Name, int32 ColorIndex)

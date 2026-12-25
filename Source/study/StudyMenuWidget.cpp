@@ -4,6 +4,7 @@
 #include "StudyRoomVoiceSubsystem.h"
 #include "UI/StudyUIFactory.h"
 #include "studyCharacter.h"
+#include "studyPlayerController.h"
 #include "studyGameInstance.h"
 #include "StudyPlayerIdentity.h"
 #include "StudyLanRoomSubsystem.h"
@@ -84,6 +85,7 @@ namespace
 		case EStudyMenuPage::Multiplayer: return TEXT("多人游戏");
 		case EStudyMenuPage::JoinGame: return TEXT("加入游戏");
 		case EStudyMenuPage::Settings: return TEXT("设置");
+		case EStudyMenuPage::ReturnConfirm: return TEXT("确认返回主菜单");
 		default: return TEXT("关闭");
 		}
 	}
@@ -342,7 +344,7 @@ void UStudyMenuWidget::BuildLayout()
 		HeadLightSlider = WidgetTree->ConstructWidget<USlider>(USlider::StaticClass());
 		StudyUI::Slider(HeadLightSlider);
 		HeadLightSlider->SetMinValue(0.f);
-		HeadLightSlider->SetMaxValue(1.f);
+		HeadLightSlider->SetMaxValue(UstudyGameInstance::MaxHeadLightScale);
 		HeadLightSlider->SetStepSize(0.05f);
 		HeadLightSlider->SetValue(1.f);
 		HeadLightSlider->OnValueChanged.AddDynamic(this, &UStudyMenuWidget::OnHeadLightChanged);
@@ -394,10 +396,44 @@ void UStudyMenuWidget::BuildLayout()
 	}
 	{
 		UButton* Btn = nullptr;
-		USizeBox* Box = MakeButton(WidgetTree, TEXT("返回"), 340.f, 62.f, Btn);
+		UHorizontalBox* Buttons = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+		USizeBox* Box = MakeButton(WidgetTree, TEXT("继续游戏"), 250.f, 58.f, Btn, 24, EStudyButtonStyle::Primary);
 		SettingsBackText = Btn ? Cast<UTextBlock>(Btn->GetChildAt(0)) : nullptr;
-		MenuUIRow(PausePage, Box);
+		Buttons->AddChildToHorizontalBox(Box);
 		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnResumeClicked); }
+		UButton* LeaveButton = nullptr;
+		ReturnMainButtonBox = MakeButton(WidgetTree, TEXT("返回主菜单"), 250.f, 58.f, LeaveButton, 24, EStudyButtonStyle::Secondary);
+		if (UHorizontalBoxSlot* LeaveSlot = Buttons->AddChildToHorizontalBox(ReturnMainButtonBox))
+		{
+			LeaveSlot->SetPadding(FMargin(14.f, 0.f, 0.f, 0.f));
+		}
+		if (LeaveButton) { LeaveButton->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnRequestReturnMainClicked); }
+		MenuUIRow(PausePage, Buttons);
+	}
+
+	// Leaving an active match is deliberate. Use the same centered, dark menu
+	// style for a one-step confirmation instead of discarding a run on a misclick.
+	ReturnConfirmPage = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	PlaceCenter(Canvas, ReturnConfirmPage);
+	MenuUIRow(ReturnConfirmPage, StudyUI::Text(WidgetTree, TEXT("返 回 主 菜 单？"), 40, Gold, true), 12.f);
+	ReturnConfirmBody = StudyUI::Text(WidgetTree, TEXT(""), 22, StudyUI::Theme().Text);
+	ReturnConfirmBody->SetWrapTextAt(590.f);
+	ReturnConfirmBody->SetJustification(ETextJustify::Center);
+	MenuUIRow(ReturnConfirmPage, MenuUIWidthBox(WidgetTree, ReturnConfirmBody, 590.f), 12.f);
+	{
+		UHorizontalBox* Buttons = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+		UButton* CancelButton = nullptr;
+		Buttons->AddChildToHorizontalBox(MakeButton(WidgetTree, TEXT("取消"), 220.f, 56.f, CancelButton, 24));
+		if (CancelButton) { CancelButton->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnBackClicked); }
+		UButton* LeaveButton = nullptr;
+		USizeBox* LeaveBox = MakeButton(WidgetTree, TEXT("确认返回"), 220.f, 56.f, LeaveButton, 24, EStudyButtonStyle::Danger);
+		ConfirmReturnButton = LeaveButton;
+		if (UHorizontalBoxSlot* LeaveSlot = Buttons->AddChildToHorizontalBox(LeaveBox))
+		{
+			LeaveSlot->SetPadding(FMargin(14.f, 0.f, 0.f, 0.f));
+		}
+		if (LeaveButton) { LeaveButton->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnConfirmReturnMainClicked); }
+		MenuUIRow(ReturnConfirmPage, Buttons, 18.f);
 	}
 
 	MainPage->SetVisibility(ESlateVisibility::Collapsed);
@@ -406,6 +442,7 @@ void UStudyMenuWidget::BuildLayout()
 	MultiplayerPage->SetVisibility(ESlateVisibility::Collapsed);
 	JoinPage->SetVisibility(ESlateVisibility::Collapsed);
 	PausePage->SetVisibility(ESlateVisibility::Collapsed);
+	ReturnConfirmPage->SetVisibility(ESlateVisibility::Collapsed);
 }
 
 // ---------------- 生命周期 ----------------
@@ -517,6 +554,7 @@ void UStudyMenuWidget::ShowPauseMenu()
 
 void UStudyMenuWidget::TogglePauseMenu()
 {
+	if (bReturningToMainMenu) { return; }
 	if (bMenuOpen)
 	{
 		if (CurrentPage == EStudyMenuPage::Settings && !bSettingsFromMain)
@@ -534,6 +572,10 @@ void UStudyMenuWidget::TogglePauseMenu()
 
 void UStudyMenuWidget::ShowPage(EStudyMenuPage Page)
 {
+	if (CurrentPage == EStudyMenuPage::Settings && Page != EStudyMenuPage::Settings)
+	{
+		if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>()) { GI->SaveHeadLightSetting(); }
+	}
 	bMenuOpen = true;
 	if (UStudyRoomVoiceSubsystem* Voice = GetWorld() ? GetWorld()->GetSubsystem<UStudyRoomVoiceSubsystem>() : nullptr)
 	{
@@ -548,8 +590,14 @@ void UStudyMenuWidget::ShowPage(EStudyMenuPage Page)
 	if (MultiplayerPage) { MultiplayerPage->SetVisibility(Page == EStudyMenuPage::Multiplayer ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
 	if (JoinPage) { JoinPage->SetVisibility(Page == EStudyMenuPage::JoinGame ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
 	if (PausePage) { PausePage->SetVisibility(Page == EStudyMenuPage::Settings ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
+	if (ReturnConfirmPage) { ReturnConfirmPage->SetVisibility(Page == EStudyMenuPage::ReturnConfirm ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
+	if (ReturnMainButtonBox)
+	{
+		ReturnMainButtonBox->SetVisibility(Page == EStudyMenuPage::Settings && !bSettingsFromMain
+			? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	}
 
-	const bool bPauseStyle = (Page == EStudyMenuPage::Settings && !bSettingsFromMain);
+	const bool bPauseStyle = ((Page == EStudyMenuPage::Settings || Page == EStudyMenuPage::ReturnConfirm) && !bSettingsFromMain);
 	if (RootBorder)
 	{
 		RootBorder->SetBrushColor(StudyUI::WithOpacity(StudyUI::Theme().Canvas, bPauseStyle ? 0.62f : 1.f));
@@ -588,7 +636,7 @@ void UStudyMenuWidget::ShowPage(EStudyMenuPage Page)
 
 void UStudyMenuWidget::GoBack()
 {
-	if (bHostCreating) { return; }
+	if (bHostCreating || bReturningToMainMenu) { return; }
 	switch (CurrentPage)
 	{
 	case EStudyMenuPage::ModeSelect:
@@ -607,6 +655,9 @@ void UStudyMenuWidget::GoBack()
 		bJoinSearching = false;
 		ShowPage(EStudyMenuPage::Multiplayer);
 		break;
+	case EStudyMenuPage::ReturnConfirm:
+		ShowPage(EStudyMenuPage::Settings);
+		break;
 	case EStudyMenuPage::Settings:
 		if (bSettingsFromMain)
 		{
@@ -624,6 +675,7 @@ void UStudyMenuWidget::GoBack()
 
 void UStudyMenuWidget::CloseMenu()
 {
+	if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>()) { GI->SaveHeadLightSetting(); }
 	bMenuOpen = false;
 	CurrentPage = EStudyMenuPage::None;
 	bSettingsFromMain = false;
@@ -689,7 +741,7 @@ void UStudyMenuWidget::UpdateLabels()
 	}
 	if (SettingsBackText && CurrentPage == EStudyMenuPage::Settings)
 	{
-		SettingsBackText->SetText(FText::FromString(TEXT("返回")));
+		SettingsBackText->SetText(FText::FromString(bSettingsFromMain ? TEXT("返回") : TEXT("继续游戏")));
 	}
 }
 
@@ -746,7 +798,7 @@ void UStudyMenuWidget::OnHeadLightChanged(float Value)
 {
 	if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>())
 	{
-		GI->HeadLightScale = FMath::Clamp(Value, 0.f, 1.f);
+		GI->SetHeadLightSetting(Value);
 	}
 	UpdateLabels();
 	ApplySettings();
@@ -1026,8 +1078,42 @@ void UStudyMenuWidget::OnResumeClicked()
 	CloseMenu();
 }
 
+void UStudyMenuWidget::OnRequestReturnMainClicked()
+{
+	const UWorld* World = GetWorld();
+	if (CurrentPage != EStudyMenuPage::Settings || bSettingsFromMain || bReturningToMainMenu || !World) { return; }
+	const ENetMode Mode = World->GetNetMode();
+	if (ReturnConfirmBody)
+	{
+		const TCHAR* Warning = Mode == NM_ListenServer
+			? TEXT("你是房主。返回会结束当前房间，其他玩家也会断开，本局无法恢复。")
+			: Mode == NM_Client
+			? TEXT("你将离开当前房间。只要原房主仍在线，可重新输入原房间码恢复自己的席位。")
+			: TEXT("当前单人对局将结束。进度不会保存，下一次游戏将重新开始。");
+		ReturnConfirmBody->SetText(FText::FromString(Warning));
+	}
+	ShowPage(EStudyMenuPage::ReturnConfirm);
+}
+
+void UStudyMenuWidget::OnConfirmReturnMainClicked()
+{
+	if (CurrentPage != EStudyMenuPage::ReturnConfirm || bReturningToMainMenu) { return; }
+	AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(GetOwningPlayer());
+	if (!StudyPC) { return; }
+	ApplySettings();
+	bReturningToMainMenu = true;
+	if (ConfirmReturnButton) { ConfirmReturnButton->SetIsEnabled(false); }
+	if (!StudyPC->ReturnToMainMenuFromPause())
+	{
+		bReturningToMainMenu = false;
+		if (ConfirmReturnButton) { ConfirmReturnButton->SetIsEnabled(true); }
+		if (ReturnConfirmBody) { ReturnConfirmBody->SetText(FText::FromString(TEXT("暂时无法离开，请稍后重试。"))); }
+	}
+}
+
 void UStudyMenuWidget::OnQuitClicked()
 {
+	if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>()) { GI->SaveHeadLightSetting(); }
 	ApplySettings();
 	UKismetSystemLibrary::QuitGame(this, GetOwningPlayer(), EQuitPreference::Quit, false);
 }
