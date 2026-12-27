@@ -61,10 +61,10 @@ namespace
 		return PC;
 	}
 
-	bool IsAtCampBanker(UWorld* World, APawn* Pawn, AMerchant* Banker)
+	bool IsAtCampCounter(UWorld* World, APawn* Pawn, AMerchant* Banker, EMerchantKind ExpectedKind)
 	{
 		if (!World || !IsValid(Pawn) || !IsValid(Banker) || Banker->GetWorld() != World
-			|| Banker->GetLevel() != World->PersistentLevel || Banker->Kind != EMerchantKind::Banker
+			|| Banker->GetLevel() != World->PersistentLevel || Banker->Kind != ExpectedKind
 			|| Banker->IsHidden())
 		{
 			return false;
@@ -113,7 +113,7 @@ bool AstudyMultiplayerGameMode::HandleBankTransferRequest(APlayerController* Req
 
 	// Requesting the RPC directly must not grant a remote banking service.
 	// Proximity is checked on the server against the existing Banker actor and pawn.
-	if (!IsAtCampBanker(GetWorld(), Requester->GetPawn(), Banker))
+	if (!IsAtCampCounter(GetWorld(), Requester->GetPawn(), Banker, EMerchantKind::BankManager))
 	{
 		return Reject(TEXT("请靠近营地银行行长柜台后办理转账。"));
 	}
@@ -191,7 +191,7 @@ void AstudyPlayerController::OpenM2BankTransferPage(EStudyM2DialogPage Page, con
 	const AstudyMultiplayerPlayerState* Sender = GetPlayerState<AstudyMultiplayerPlayerState>();
 	AstudyCharacter* BankCharacter = Cast<AstudyCharacter>(GetPawn());
 	AMerchant* Banker = M2DialogMerchant.Get();
-	if (!BankCharacter || !IsValid(Banker) || Banker->Kind != EMerchantKind::Banker || !CanUseTransferCounter(GS, Sender))
+	if (!BankCharacter || !IsValid(Banker) || !Banker->IsBankManager() || !CanUseTransferCounter(GS, Sender))
 	{
 		ShowM2Message(TEXT("银行行长"), TEXT("现在不能办理转账。请在对局进行中回营地办理。"));
 		return;
@@ -422,7 +422,7 @@ bool AstudyMultiplayerGameMode::HandleEmergencyMineLoanRequest(APlayerController
 	{
 		return Reject(TEXT("现在不能垫付开采权。"));
 	}
-	if (!IsAtCampBanker(GetWorld(), Requester->GetPawn(), Banker))
+	if (!IsAtCampCounter(GetWorld(), Requester->GetPawn(), Banker, EMerchantKind::Banker))
 	{
 		return Reject(TEXT("请靠近营地黑社会柜台后办理。"));
 	}

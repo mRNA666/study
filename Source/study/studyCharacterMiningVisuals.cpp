@@ -4,6 +4,7 @@
 #include "studyCharacter.h"
 #include "studyGameInstance.h"
 #include "studyMultiplayerPlayerState.h"
+#include "StudyPlayerIdentity.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/AnimMontage.h"
@@ -117,17 +118,34 @@ void AstudyCharacter::InitializeMiningVisuals()
 {
 	if (GetNetMode() == NM_DedicatedServer) { return; }
 	if (!MiningFirstPersonArms || !FirstPersonPickaxe || !ThirdPersonPickaxe) { return; }
-	USkeletalMesh* Arms = MiningAsset<USkeletalMesh>(TEXT("SK_PlayerMiningArms"));
+	USkeletalMesh* Arms = MiningFirstPersonArms->GetSkeletalMeshAsset();
+	if (!Arms)
+	{
+		Arms = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/PlayerMiner/SK_MinerArms.SK_MinerArms"));
+		MiningFirstPersonArms->SetSkeletalMeshAsset(Arms);
+	}
 	MiningFPIdle = MiningAsset<UAnimSequence>(TEXT("AN_Pickaxe_FP_Idle"));
 	MiningFPSwing = MiningAsset<UAnimSequence>(TEXT("AN_Pickaxe_FP_Swing"));
 	MiningTPSwing = MiningAsset<UAnimSequence>(TEXT("AN_Pickaxe_TP_Swing"));
 	MiningTPIdle = MiningAsset<UAnimSequence>(TEXT("AN_Pickaxe_TP_Idle"));
+	MiningTPCrouchIdle = MiningAsset<UAnimSequence>(TEXT("AN_Pickaxe_TP_CrouchIdle"));
+	MiningTPCrouchSwing = MiningAsset<UAnimSequence>(TEXT("AN_Pickaxe_TP_CrouchSwing"));
+	MiningTPCrouchWalk = {
+		MiningAsset<UAnimSequence>(TEXT("AN_Pickaxe_TP_CrouchWalkFwd")),
+		MiningAsset<UAnimSequence>(TEXT("AN_Pickaxe_TP_CrouchWalkBack")),
+		MiningAsset<UAnimSequence>(TEXT("AN_Pickaxe_TP_CrouchWalkLeft")),
+		MiningAsset<UAnimSequence>(TEXT("AN_Pickaxe_TP_CrouchWalkRight"))
+	};
 
 	if (Arms)
 	{
-		MiningFirstPersonArms->SetSkeletalMeshAsset(Arms);
 		MiningFirstPersonArms->SetComponentTickEnabled(false);
-		MiningFirstPersonArms->SetRelativeLocationAndRotation(MiningArmsCameraLocation, MiningArmsCameraRotation);
+		// The arm rig and its socket tool get the same uniform visual scale as
+		// the dressed player. Scale the original root-to-camera offset too, so the
+		// proportion and screen-space framing remain unchanged after lowering the eyes.
+		const float VisualScale = GetMesh() ? GetMesh()->GetRelativeScale3D().X : 1.f;
+		MiningFirstPersonArms->SetRelativeScale3D(FVector(VisualScale));
+		MiningFirstPersonArms->SetRelativeLocationAndRotation(MiningArmsCameraLocation * VisualScale, MiningArmsCameraRotation);
 		MiningFirstPersonArms->SetAnimationMode(EAnimationMode::AnimationSingleNode);
 		// Hide the original owner-only pixels only when the dedicated arm rig
 		// actually supplies the authored grip; do not hide a useful fallback mesh.
@@ -158,15 +176,18 @@ void AstudyCharacter::RefreshMiningToolVisuals()
 		return;
 	}
 	int32 Level = StudyRules::StartingMiningToolLevel;
+	int32 ColorIndex = INDEX_NONE;
 	if (const AstudyMultiplayerPlayerState* PS = GetPlayerState<AstudyMultiplayerPlayerState>())
 	{
 		Level = PS->MiningToolLevel; // Authoritative replicated level, also for other players.
+		ColorIndex = PS->NameColorIndex;
 	}
 	else if (GetNetMode() == NM_Standalone)
 	{
 		if (const UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>())
 		{
 			Level = GI->MiningToolLevel;
+			ColorIndex = GI->LocalNameColorIndex;
 		}
 	}
 	Level = FMath::Clamp(Level, StudyRules::StartingMiningToolLevel, StudyRules::MaxMiningToolLevel);
@@ -180,6 +201,13 @@ void AstudyCharacter::RefreshMiningToolVisuals()
 			*GetName(), Level, *GetNameSafe(Model));
 	}
 	USkeletalMeshComponent* Body = GetMiningWorldMesh();
+	// The player state can arrive after the pawn, including when a seat reconnects.
+	if (Body && ColorIndex != INDEX_NONE && ColorIndex != DisplayedMinerColor)
+	{
+		const FLinearColor Color = StudyPlayerIdentity::Color(ColorIndex);
+		Body->SetVectorParameterValueOnMaterials(TEXT("MinerColor"), FVector(Color.R, Color.G, Color.B));
+		DisplayedMinerColor = ColorIndex;
+	}
 	const FVector HeldScale(FMath::Clamp(PickaxeModelScale, 0.2f, 1.5f));
 	const bool bWorldGripAttached = EnsureMiningAttachment(ThirdPersonPickaxe, Body, PickaxeGripBone,
 		PickaxeGripLocation, PickaxeGripRotation);
@@ -252,11 +280,13 @@ void AstudyCharacter::PlayMiningThirdPersonSwing()
 {
 	if (USkeletalMeshComponent* Body = GetMiningWorldMesh(); HasGrip(Body, PickaxeGripBone))
 	{
-		if (UAnimInstance* Anim = Body->GetAnimInstance(); Anim && MiningTPSwing)
+		UAnimSequence* Swing = IsCrouched() ? MiningTPCrouchSwing.Get() : MiningTPSwing.Get();
+		if (UAnimInstance* Anim = Body->GetAnimInstance(); Anim && Swing)
 		{
-			const float Length = MiningTPSwing->GetPlayLength();
+			const float Length = Swing->GetPlayLength();
 			const float Duration = FMath::Max(0.08f, FMath::Min(Length, DigCooldownSeconds));
-			MiningTPSwingMontage = Anim->PlaySlotAnimationAsDynamicMontage(MiningTPSwing, TEXT("DefaultSlot"),
+			bMiningTPSwingWasCrouched = IsCrouched();
+			MiningTPSwingMontage = Anim->PlaySlotAnimationAsDynamicMontage(Swing, TEXT("DefaultSlot"),
 				0.025f, 0.055f, Length / Duration, 1);
 		}
 	}
@@ -266,26 +296,67 @@ void AstudyCharacter::UpdateMiningThirdPersonIdle()
 {
 	USkeletalMeshComponent* Body = GetMiningWorldMesh();
 	UAnimInstance* Anim = HasGrip(Body, PickaxeGripBone) ? Body->GetAnimInstance() : nullptr;
-	if (!Anim || !MiningTPIdle) { return; }
+	if (!Anim) { return; }
 	const UCharacterMovementComponent* Movement = GetCharacterMovement();
-	const bool bStanding = Movement && Movement->IsMovingOnGround()
-		&& GetVelocity().SizeSquared2D() < FMath::Square(8.0);
-	const bool bSwinging = MiningTPSwingMontage && Anim->Montage_IsActive(MiningTPSwingMontage);
-	if (!bStanding || bSwinging)
+	const FVector Velocity = GetVelocity();
+	const float Speed = Velocity.Size2D();
+	const bool bCrouchedNow = IsCrouched();
+	bool bSwinging = MiningTPSwingMontage && Anim->Montage_IsActive(MiningTPSwingMontage);
+	if (bSwinging && (bMiningTPSwingWasCrouched != bCrouchedNow))
 	{
-		if (MiningTPIdleMontage && Anim->Montage_IsActive(MiningTPIdleMontage))
-		{
-			Anim->Montage_Stop(0.10f, MiningTPIdleMontage);
-		}
-		MiningTPIdleMontage = nullptr;
-		return;
+		// An action can span a crouch/stand boundary. Never play a standing swing
+		// inside a crouched collision capsule, or vice versa.
+		Anim->Montage_Stop(0.07f, MiningTPSwingMontage);
+		MiningTPSwingMontage = nullptr;
+		bSwinging = false;
 	}
-	if (!MiningTPIdleMontage || !Anim->Montage_IsActive(MiningTPIdleMontage))
+	UAnimSequence* Desired = nullptr;
+	float Rate = 1.f;
+	if (!bSwinging && Movement)
 	{
-		// Only stationary remote players hold the right-hand mining idle pose. Walking,
-		// jumping and climbing still use the existing ABP_Unarmed locomotion.
-		MiningTPIdleMontage = Anim->PlaySlotAnimationAsDynamicMontage(
-			MiningTPIdle, TEXT("DefaultSlot"), 0.10f, 0.10f, 1.f, 9999);
+		if (bCrouchedNow)
+		{
+			// Keep the low silhouette even when stepping off a ledge. The first-
+			// person camera remains on the actual replicated collision stance.
+			Desired = MiningTPCrouchIdle;
+			const bool bAlreadyWalking = ActiveMiningTPLoop && MiningTPCrouchWalk.Contains(ActiveMiningTPLoop);
+			if (Movement->IsMovingOnGround() && Speed > (bAlreadyWalking ? 6.f : 12.f) && MiningTPCrouchWalk.Num() == 4)
+			{
+				const double Forward = FVector::DotProduct(Velocity, GetActorForwardVector());
+				const double Right = FVector::DotProduct(Velocity, GetActorRightVector());
+				int32 Direction = FMath::Abs(Forward) >= FMath::Abs(Right) ? (Forward >= 0.0 ? 0 : 1) : (Right >= 0.0 ? 3 : 2);
+				// A small directional hysteresis avoids restarting gaits repeatedly at
+				// diagonal boundaries. Use the authored in-place stride speeds.
+				const int32 PrevDir = MiningTPCrouchWalk.IndexOfByKey(ActiveMiningTPLoop);
+				const double PrevAxis = PrevDir < 2 ? FMath::Abs(Forward) : FMath::Abs(Right);
+				const double NewAxis = Direction < 2 ? FMath::Abs(Forward) : FMath::Abs(Right);
+				const bool bSameSign = PrevDir == 0 ? Forward > 0.0 : PrevDir == 1 ? Forward < 0.0 : PrevDir == 2 ? Right < 0.0 : Right > 0.0;
+				if (PrevDir != INDEX_NONE && bSameSign && PrevAxis * 1.18 >= NewAxis) { Direction = PrevDir; }
+				if (MiningTPCrouchWalk[Direction]) { Desired = MiningTPCrouchWalk[Direction]; }
+				else if (MiningTPCrouchWalk[0]) { Desired = MiningTPCrouchWalk[0]; Direction = 0; }
+				constexpr float StrideSpeeds[4] = {100.4f, 84.8f, 88.0f, 88.0f};
+				Rate = Desired != MiningTPCrouchIdle ? FMath::Clamp(Speed / StrideSpeeds[Direction], 0.25f, 2.25f) : 1.f;
+			}
+		}
+		else if (Movement->IsMovingOnGround() && Speed < 8.f)
+		{
+			Desired = MiningTPIdle;
+		}
+	}
+	if (!Desired || ActiveMiningTPLoop != Desired || !MiningTPIdleMontage || !Anim->Montage_IsActive(MiningTPIdleMontage))
+	{
+		if (MiningTPIdleMontage && Anim->Montage_IsActive(MiningTPIdleMontage)) { Anim->Montage_Stop(0.09f, MiningTPIdleMontage); }
+		MiningTPIdleMontage = nullptr;
+		ActiveMiningTPLoop = Desired;
+		if (Desired)
+		{
+			MiningTPIdleMontage = Anim->PlaySlotAnimationAsDynamicMontage(Desired, TEXT("DefaultSlot"),
+				0.10f, 0.10f, Rate, 9999);
+		}
+	}
+	else
+	{
+		Anim->Montage_SetPlayRate(MiningTPIdleMontage, Rate);
 	}
 }
 

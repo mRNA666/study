@@ -18,7 +18,7 @@ TArray<FStudyFinalStanding> StudyAssetRanking::BuildMultiplayerStandings(const A
 		const FString Name = PS->GetPlayerName().IsEmpty() ? FString::Printf(TEXT("玩家%d"), Seat + 1) : PS->GetPlayerName();
 		FStudyFinalStanding& Row = Rows.Add_GetRef(MakeStanding(Seat, Name, PS->Cash, PS->GoldGrams,
 			PS->StashedGoldGrams, PS->CarriedGoldGrams, UstudyGameInstance::SumCraftValue(PS->HandicraftBag),
-			PS->LoanBalance, GS->GetFencePricePerGram(PS->FenceFavor)));
+			PS->TotalLoanBalance(), GS->GetFencePricePerGram(PS->FenceFavor)));
 		Row.bConnected = PS->bConnectedToRoom;
 	}
 	SortAndRank(Rows);

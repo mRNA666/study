@@ -24,6 +24,10 @@
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Components/NativeWidgetHost.h"
+#include "Brushes/SlateRoundedBoxBrush.h"
+#include "Rendering/DrawElements.h"
+#include "Widgets/SLeafWidget.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Components/HorizontalBox.h"
@@ -41,6 +45,57 @@
 
 namespace
 {
+
+	// A small vector badge needs no font glyph, file, material or cooked UI texture.
+	class SStudySpeechBadge final : public SLeafWidget
+	{
+	public:
+		SLATE_BEGIN_ARGS(SStudySpeechBadge) {}
+		SLATE_END_ARGS()
+		void Construct(const FArguments&) {}
+		void SetLevel(float Value)
+		{
+			const uint8 Quantized = uint8(FMath::RoundToInt(FMath::Clamp(Value, 0.f, 1.f) * 63.f));
+			if (Level != Quantized)
+			{
+				Level = Quantized;
+				Invalidate(EInvalidateWidgetReason::Paint);
+			}
+		}
+	private:
+		uint8 Level = 0;
+		virtual FVector2D ComputeDesiredSize(float) const override { return FVector2D(43.f, 24.f); }
+		virtual int32 OnPaint(const FPaintArgs&, const FGeometry& Geometry, const FSlateRect&,
+			FSlateWindowElementList& Out, int32 Layer, const FWidgetStyle& Style, bool) const override
+		{
+			const float Strength = float(Level) / 63.f;
+			const FLinearColor Tint = Style.GetColorAndOpacityTint();
+			const FPaintGeometry Paint = Geometry.ToPaintGeometry();
+			static const FSlateRoundedBoxBrush Plate(FLinearColor(0.015f,0.024f,0.025f,0.90f), 9.f);
+			FSlateDrawElement::MakeBox(Out, Layer, Paint, &Plate, ESlateDrawEffect::None, Plate.GetTint(Style) * Tint);
+			const auto Stroke = [&](TArray<FVector2f> Path, FLinearColor Color, float Width)
+			{
+				FSlateDrawElement::MakeLines(Out, Layer + 1, Paint, MoveTemp(Path), ESlateDrawEffect::None,
+					Color * Tint, true, Width);
+			};
+			// Capsule, cradle and stand: legible even without colour or an emoji/font.
+			const FLinearColor Ink(0.83f, 0.99f, 0.88f, 1.f);
+			Stroke({{11,7},{12,5},{14,4},{16,5},{17,7},{17,11},{16,13},{14,14},{12,13},{11,11},{11,7}}, Ink, 1.6f);
+			Stroke({{8,11},{8.7f,14},{11,16},{14,17},{17,16},{19.3f,14},{20,11}}, Ink, 1.5f);
+			Stroke({{14,17},{14,20}}, Ink, 1.5f);
+			Stroke({{10.5f,20},{17.5f,20}}, Ink, 1.5f);
+			// Arc width, height and opacity follow received energy, never a timer or transmit key.
+			for (int32 I = 0; I < 3; ++I)
+			{
+				const float A = FMath::Clamp((Strength - 0.22f * float(I)) * 1.65f, 0.f, 1.f);
+				if (A <= 0.f) { continue; }
+				const float X = 23.f + 4.f * float(I), H = 2.0f + float(I) * 1.25f + 2.5f * A;
+				Stroke({{X,12.f-H},{X+1.6f+A,12.f-H*0.5f},{X+2.f+1.8f*A,12.f},
+					{X+1.6f+A,12.f+H*0.5f},{X,12.f+H}}, FLinearColor(0.39f,0.98f,0.68f,0.25f+0.75f*A), 1.5f);
+			}
+			return Layer + 1;
+		}
+	};
 
 	void Place(UCanvasPanel* Canvas, UWidget* W, const FVector2D& Anchor, const FVector2D& Align,
 		const FVector2D& Pos)
@@ -985,21 +1040,23 @@ void UStudyHUDWidget::RefreshNameplates(AstudyCharacter& Viewer, const AstudyGam
 	const FVector2D ViewSize = NameplateCanvas->GetCachedGeometry().GetLocalSize();
 	TSet<TWeakObjectPtr<AActor>, DefaultKeyFuncs<TWeakObjectPtr<AActor>>, TInlineSetAllocator<16>> Visible;
 
+	TSet<TWeakObjectPtr<AActor>, DefaultKeyFuncs<TWeakObjectPtr<AActor>>, TInlineSetAllocator<4>> VisibleBadges;
+	const UStudyRoomVoiceSubsystem* Voice = GetWorld()->GetSubsystem<UStudyRoomVoiceSubsystem>();
 	const auto PlaceName = [&](AActor& Target, const FString& Name, const FVector& Anchor,
-		const FLinearColor& Color, float RangeCm, bool bThroughWalls)
+		const FLinearColor& Color, float RangeCm, bool bThroughWalls) -> TOptional<FVector2D>
 	{
-		if (Name.IsEmpty() || FVector::DistSquared(ViewLocation, Anchor) > FMath::Square(double(RangeCm))) { return; }
+		if (Name.IsEmpty() || FVector::DistSquared(ViewLocation, Anchor) > FMath::Square(double(RangeCm))) { return {}; }
 		FVector2D Position;
 		if (!UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(PC, Anchor, Position, true)
 			|| Position.X < 0.f || Position.Y < 0.f || Position.X > ViewSize.X || Position.Y > ViewSize.Y)
 		{
-			return;
+			return {};
 		}
 		if (!bThroughWalls)
 		{
 			FCollisionQueryParams Params(SCENE_QUERY_STAT(StudyNameplate), false, &Viewer);
 			Params.AddIgnoredActor(&Target);
-			if (GetWorld()->LineTraceTestByChannel(ViewLocation, Anchor, ECC_Visibility, Params)) { return; }
+			if (GetWorld()->LineTraceTestByChannel(ViewLocation, Anchor, ECC_Visibility, Params)) { return {}; }
 		}
 
 		const TWeakObjectPtr<AActor> Key(&Target);
@@ -1022,6 +1079,7 @@ void UStudyHUDWidget::RefreshNameplates(AstudyCharacter& Viewer, const AstudyGam
 		Label->SetVisibility(ESlateVisibility::HitTestInvisible);
 		CastChecked<UCanvasPanelSlot>(Label->Slot)->SetPosition(Position);
 		Visible.Add(Key);
+		return Position;
 	};
 
 	if (LocalPS && State)
@@ -1034,8 +1092,38 @@ void UStudyHUDWidget::RefreshNameplates(AstudyCharacter& Viewer, const AstudyGam
 			if (AstudyCharacter* Character = Cast<AstudyCharacter>(PS->GetPawn()))
 			{
 				const double Height = Character->GetSimpleCollisionHalfHeight() + 23.0;
-				PlaceName(*Character, PS->GetPlayerName(), Character->GetActorLocation() + FVector(0, 0, Height),
+				const FVector NameAnchor = Character->GetActorLocation() + FVector(0, 0, Height);
+				const TOptional<FVector2D> Position = PlaceName(*Character, PS->GetPlayerName(), NameAnchor,
 					StudyPlayerIdentity::Color(PS->NameColorIndex), bInMine ? 8000.f : 2500.f, bInMine);
+				const float Level = Voice && Position.IsSet() ? Voice->GetRemoteSpeechLevel(*PS) : 0.f;
+				if (Level <= 0.01f) { continue; }
+				// Mine nameplates deliberately allow finding teammates through rock; do not also disclose
+				// their speaking activity through opaque geometry. Aim at the body, not air above a low roof.
+				if (bInMine)
+				{
+					FCollisionQueryParams Params(SCENE_QUERY_STAT(StudySpeechBadge), false, &Viewer);
+					Params.AddIgnoredActor(Character);
+					const FVector Head = Character->GetActorLocation() + FVector(0, 0, Height - 36.0);
+					if (GetWorld()->LineTraceTestByChannel(ViewLocation, Head, ECC_Visibility, Params)) { continue; }
+				}
+				const TWeakObjectPtr<AActor> Key(Character);
+				const UTextBlock* NameLabel = Nameplates.FindRef(Key).Get();
+				const double LabelHeight = NameLabel ? FMath::Max(22.0, double(NameLabel->GetDesiredSize().Y)) : 22.0;
+				const FVector2D BadgePosition = Position.GetValue() - FVector2D(0.0, LabelHeight + 2.0);
+				if (BadgePosition.Y < 24.0) { continue; }
+				UNativeWidgetHost* Host = SpeechBadges.FindOrAdd(Key).Get();
+				if (!Host)
+				{
+					Host = WidgetTree->ConstructWidget<UNativeWidgetHost>();
+					Place(NameplateCanvas, Host, FVector2D::ZeroVector, FVector2D(.5f, 1.f), BadgePosition);
+					SpeechBadges[Key] = Host;
+				}
+				TSharedPtr<SStudySpeechBadge> Badge = StaticCastSharedPtr<SStudySpeechBadge>(Host->GetContent());
+				if (!Badge) { Badge = SNew(SStudySpeechBadge); Host->SetContent(Badge.ToSharedRef()); }
+				Badge->SetLevel(Level);
+				CastChecked<UCanvasPanelSlot>(Host->Slot)->SetPosition(BadgePosition);
+				Host->SetVisibility(ESlateVisibility::HitTestInvisible);
+				VisibleBadges.Add(Key);
 			}
 		}
 	}
@@ -1049,6 +1137,19 @@ void UStudyHUDWidget::RefreshNameplates(AstudyCharacter& Viewer, const AstudyGam
 			Merchant->GetActorBounds(false, Center, Extent);
 			PlaceName(*Merchant, Merchant->DisplayName, Center + FVector(0, 0, Extent.Z + 18.0),
 				StudyUI::Theme().Accent, 1800.f, false);
+		}
+	}
+	for (auto It = SpeechBadges.CreateIterator(); It; ++It)
+	{
+		UNativeWidgetHost* Host = It.Value().Get();
+		if (!It.Key().IsValid() || !Host)
+		{
+			if (Host) { Host->RemoveFromParent(); }
+			It.RemoveCurrent();
+		}
+		else if (!VisibleBadges.Contains(It.Key()))
+		{
+			Host->SetVisibility(ESlateVisibility::Collapsed);
 		}
 	}
 	for (auto It = Nameplates.CreateIterator(); It; ++It)

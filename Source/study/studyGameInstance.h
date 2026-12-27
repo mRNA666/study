@@ -166,22 +166,26 @@ public:
 	/** 欠款上限（含已经滚出来的利息）。没有上限的话借钱=白送钱，经济会被刷爆 */
 	static constexpr int32 LoanLimit = StudyRules::LoanLimit;
 
-	bool HasLoan() const { return LoanBalance >= 1.f; }
+	UPROPERTY(BlueprintReadOnly, Category = "Loan")
+	float BankLoanBalance = 0.f;
+
+	float LoanAt(bool bBank) const { return bBank ? BankLoanBalance : LoanBalance; }
+	bool HasLoan(bool bBank = false) const { return LoanAt(bBank) >= 1.f; }
 
 	/** 四舍五入后的欠款（界面显示 / 还款判定用） */
-	int32 GetLoanOwed() const { return FMath::RoundToInt(LoanBalance); }
+	int32 GetLoanOwed(bool bBank = false) const { return FMath::RoundToInt(LoanAt(bBank)); }
 
 	/** 今天不还，明天会多欠这么多（界面上给玩家看） */
-	int32 GetLoanDailyInterest() const { return StudyRules::LoanInterest(LoanBalance); }
+	int32 GetLoanDailyInterest(bool bBank = false) const { return StudyRules::LoanInterest(LoanAt(bBank), StudyRules::LoanTerms(bBank).DailyRate); }
 
 	/** 还能再借多少 */
-	int32 GetLoanRoom() const { return StudyRules::LoanRoom(LoanBalance); }
+	int32 GetLoanRoom(bool bBank = false) const { return StudyRules::LoanRoom(LoanAt(bBank), StudyRules::LoanTerms(bBank).Limit); }
 
 	/** 借钱（进现金）。返回 false = 金额不合法或超过额度 */
-	bool TakeLoan(int32 Amount);
+	bool TakeLoan(int32 Amount, bool bBank = false);
 
 	/** 还钱（自动夹到"现金"和"欠款"之间）。返回 false = 一分钱都没还成 */
-	bool RepayLoan(int32 Amount);
+	bool RepayLoan(int32 Amount, bool bBank = false);
 
 	/** 换天时滚利息（SleepToNextDay 里调一次） */
 	void ApplyDailyInterest();
@@ -260,6 +264,9 @@ public:
 	static constexpr float MaxHeadLightScale = 2.f;
 	UPROPERTY(BlueprintReadOnly, Category = "UI")
 	float HeadLightScale = 1.f;
+	// A new run always starts with its lamp off. Preserve the deliberate toggle
+	// only across standalone map transitions within that run (not on disk).
+	bool bStandaloneHeadLightOn = false;
 	void SetHeadLightSetting(float Value);
 	void SaveHeadLightSetting();
 	bool bHeadLightSettingDirty = false;

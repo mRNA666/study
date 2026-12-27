@@ -13,6 +13,7 @@ class UImage;
 class UBorder;
 class UProgressBar;
 class UCanvasPanel;
+class UNativeWidgetHost;
 class UVerticalBox;
 class UHorizontalBox;
 class UEditableTextBox;
@@ -80,6 +81,7 @@ protected:
 	void RefreshNameplates(AstudyCharacter& Viewer, const AstudyGameState* State);
 	UPROPERTY() TObjectPtr<UCanvasPanel> NameplateCanvas;
 	TMap<TWeakObjectPtr<AActor>, TWeakObjectPtr<UTextBlock>> Nameplates;
+	TMap<TWeakObjectPtr<AActor>, TWeakObjectPtr<UNativeWidgetHost>> SpeechBadges;
 
 	AstudyCharacter* GetStudyCharacter() const;
 	AstudyGameState* GetStudyState() const;

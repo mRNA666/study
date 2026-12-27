@@ -17,6 +17,7 @@
 #include "UnloadZone.h"
 #include "BagHUD.h"
 #include "Components/BoxComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "studyGameInstance.h"
 #include "GameFramework/GameStateBase.h"
@@ -652,7 +653,19 @@ bool AstudyMultiplayerGameMode::TeleportPlayerToZone(AstudyMultiplayerPlayerStat
 	}
 
 	const FTransform Destination = FindM2SpawnTransform(Zone, PS->GetSlotIndex(), MineIndex);
-	const FVector DestinationLocation = Destination.GetLocation();
+	FVector DestinationLocation = Destination.GetLocation();
+	// Room spawn markers are authored for the standing capsule. A player can
+	// buy a mine right or ride the lift while crouched. Preserve the same floor
+	// clearance without forcing an unchecked stand or dropping from mid-air.
+	if (const ACharacter* Character = Cast<ACharacter>(Pawn); Character && Character->IsCrouched())
+	{
+		const ACharacter* Defaults = Character->GetClass()->GetDefaultObject<ACharacter>();
+		if (Defaults && Defaults->GetCapsuleComponent() && Character->GetCapsuleComponent())
+		{
+			DestinationLocation.Z -= Defaults->GetCapsuleComponent()->GetScaledCapsuleHalfHeight()
+				- Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+		}
+	}
 	const FRotator DestinationRotation = Destination.GetRotation().Rotator();
 	if (!Pawn->TeleportTo(DestinationLocation, DestinationRotation, false, true))
 	{
@@ -1347,7 +1360,7 @@ bool AstudyMultiplayerGameMode::HandleSellGoldToBuyerRequest(APlayerController* 
 		PS->GoldGrams, 0.f, INDEX_NONE, 0, true);
 }
 
-bool AstudyMultiplayerGameMode::HandleBorrowLoanRequest(APlayerController* Requester, int32 Amount)
+bool AstudyMultiplayerGameMode::HandleBorrowLoanRequest(APlayerController* Requester, int32 Amount, bool bBank)
 {
 	if (!HasAuthority() || !Requester)
 	{
@@ -1356,10 +1369,11 @@ bool AstudyMultiplayerGameMode::HandleBorrowLoanRequest(APlayerController* Reque
 	AstudyGameState* GS = GetGameState<AstudyGameState>();
 	AstudyMultiplayerPlayerState* PS = Requester->GetPlayerState<AstudyMultiplayerPlayerState>();
 	AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(Requester);
-	const auto Notify = MakeMerchantReply(StudyPC, TEXT("黑社会"));
+	const StudyRules::FLoanTerms Terms = StudyRules::LoanTerms(bBank);
+	const auto Notify = MakeMerchantReply(StudyPC, Terms.Lender);
 	if (!IsActiveMatchPlayer(GS, PS) || PS->IsInMine())
 	{
-		Notify(TEXT("请回营地黑社会柜台再办理。"));
+		Notify(TEXT("请回营地相应柜台再办理。"));
 		return false;
 	}
 	if (GS->GetClockMinutes() >= StudyRules::DayEndMinutes - 0.01f)
@@ -1367,9 +1381,10 @@ bool AstudyMultiplayerGameMode::HandleBorrowLoanRequest(APlayerController* Reque
 		Notify(TEXT("贷款和还款已经收工，明天再来吧。银行转账仍可办理。"));
 		return false;
 	}
-	if (!IsLegacyInteractionSmoke() && !IsNearMerchant(Requester, GetWorld()->PersistentLevel, EMerchantKind::Banker))
+	if ((bBank || !IsLegacyInteractionSmoke()) && !IsNearMerchant(Requester, GetWorld()->PersistentLevel,
+		bBank ? EMerchantKind::BankManager : EMerchantKind::Banker))
 	{
-		Notify(TEXT("请靠近营地黑社会柜台办理。"));
+		Notify(TEXT("请靠近营地相应柜台办理。"));
 		return false;
 	}
 	if (Amount <= 0)
@@ -1377,28 +1392,29 @@ bool AstudyMultiplayerGameMode::HandleBorrowLoanRequest(APlayerController* Reque
 		Notify(TEXT("借钱总得借个正数。"));
 		return false;
 	}
-	const int32 Room = StudyRules::LoanRoom(PS->LoanBalance);
+	float& Balance = bBank ? PS->BankLoanBalance : PS->LoanBalance;
+	const int32 Room = StudyRules::LoanRoom(Balance, Terms.Limit);
 	if (Amount > Room)
 	{
-		Notify(FString::Printf(TEXT("最多还能借 %d 币。\n当前欠款 %d 币。"), Room, FMath::RoundToInt(PS->LoanBalance)));
+		Notify(FString::Printf(TEXT("最多还能借 %d 币。\n当前欠款 %d 币。"), Room, FMath::RoundToInt(Balance)));
 		return false;
 	}
-	if (!StudyRules::TryBorrowLoan(PS->Cash, PS->LoanBalance, Amount))
+	if (!StudyRules::TryBorrowLoan(PS->Cash, Balance, Amount, Terms.Limit))
 	{
 		Notify(TEXT("借款金额超过当前可记账上限或账户状态无效，本次未借款。"));
 		return false;
 	}
 	PS->ForceNetUpdate();
-	AddM2DailyEvent(PS, FString::Printf(TEXT("找黑社会借了 %d 币"), Amount));
+	AddM2DailyEvent(PS, FString::Printf(TEXT("找%s借了 %d 币"), Terms.Lender, Amount));
 	UE_LOG(LogTemp, Log, TEXT("[M2Economy] Borrow OK：%s slot=%d 借 %d 币 | 现金=%d 欠款=%.1f"),
-		*PS->GetPlayerName(), PS->GetSlotIndex(), Amount, PS->Cash, PS->LoanBalance);
+		*PS->GetPlayerName(), PS->GetSlotIndex(), Amount, PS->Cash, Balance);
 	Notify(FString::Printf(
-		TEXT("借给你 %d 币。现在欠 %d 币，日息 10%%，利滚利，每天早上滚一次。\n手头现金：%d 币。"),
-		Amount, FMath::RoundToInt(PS->LoanBalance), PS->Cash));
+		TEXT("借给你 %d 币。现在欠 %d 币，日息 %d%%，利滚利，每天早上滚一次。\n手头现金：%d 币。"),
+		Amount, FMath::RoundToInt(Balance), FMath::RoundToInt(Terms.DailyRate * 100.f), PS->Cash));
 	return true;
 }
 
-bool AstudyMultiplayerGameMode::HandleRepayLoanRequest(APlayerController* Requester, int32 Amount)
+bool AstudyMultiplayerGameMode::HandleRepayLoanRequest(APlayerController* Requester, int32 Amount, bool bBank)
 {
 	if (!HasAuthority() || !Requester)
 	{
@@ -1407,10 +1423,11 @@ bool AstudyMultiplayerGameMode::HandleRepayLoanRequest(APlayerController* Reques
 	AstudyGameState* GS = GetGameState<AstudyGameState>();
 	AstudyMultiplayerPlayerState* PS = Requester->GetPlayerState<AstudyMultiplayerPlayerState>();
 	AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(Requester);
-	const auto Notify = MakeMerchantReply(StudyPC, TEXT("黑社会"));
+	const StudyRules::FLoanTerms Terms = StudyRules::LoanTerms(bBank);
+	const auto Notify = MakeMerchantReply(StudyPC, Terms.Lender);
 	if (!IsActiveMatchPlayer(GS, PS) || PS->IsInMine())
 	{
-		Notify(TEXT("请回营地黑社会柜台再办理。"));
+		Notify(TEXT("请回营地相应柜台再办理。"));
 		return false;
 	}
 	if (GS->GetClockMinutes() >= StudyRules::DayEndMinutes - 0.01f)
@@ -1418,12 +1435,14 @@ bool AstudyMultiplayerGameMode::HandleRepayLoanRequest(APlayerController* Reques
 		Notify(TEXT("贷款和还款已经收工，明天再来吧。银行转账仍可办理。"));
 		return false;
 	}
-	if (!IsLegacyInteractionSmoke() && !IsNearMerchant(Requester, GetWorld()->PersistentLevel, EMerchantKind::Banker))
+	if ((bBank || !IsLegacyInteractionSmoke()) && !IsNearMerchant(Requester, GetWorld()->PersistentLevel,
+		bBank ? EMerchantKind::BankManager : EMerchantKind::Banker))
 	{
-		Notify(TEXT("请靠近营地黑社会柜台办理。"));
+		Notify(TEXT("请靠近营地相应柜台办理。"));
 		return false;
 	}
-	const int32 Owed = FMath::CeilToInt(PS->LoanBalance);
+	float& Balance = bBank ? PS->BankLoanBalance : PS->LoanBalance;
+	const int32 Owed = FMath::CeilToInt(Balance);
 	if (Owed <= 0)
 	{
 		Notify(TEXT("你在我这里没有欠款。"));
@@ -1434,18 +1453,18 @@ bool AstudyMultiplayerGameMode::HandleRepayLoanRequest(APlayerController* Reques
 		Notify(TEXT("还款至少要是正数。"));
 		return false;
 	}
-	const int32 Pay = StudyRules::TryRepayLoan(PS->Cash, PS->LoanBalance, Amount);
+	const int32 Pay = StudyRules::TryRepayLoan(PS->Cash, Balance, Amount);
 	if (Pay <= 0)
 	{
 		Notify(TEXT("你现在的现金不够还钱。"));
 		return false;
 	}
 	PS->ForceNetUpdate();
-	AddM2DailyEvent(PS, FString::Printf(TEXT("还了黑社会 %d 币"), Pay));
+	AddM2DailyEvent(PS, FString::Printf(TEXT("还了%s %d 币"), Terms.Lender, Pay));
 	UE_LOG(LogTemp, Log, TEXT("[M2Economy] Repay OK：%s slot=%d 还 %d 币 | 现金=%d 欠款=%.1f"),
-		*PS->GetPlayerName(), PS->GetSlotIndex(), Pay, PS->Cash, PS->LoanBalance);
+		*PS->GetPlayerName(), PS->GetSlotIndex(), Pay, PS->Cash, Balance);
 	Notify(FString::Printf(TEXT("收了 %d 币，还剩欠款 %d 币。\n手头现金：%d 币。"),
-		Pay, FMath::RoundToInt(PS->LoanBalance), PS->Cash));
+		Pay, FMath::RoundToInt(Balance), PS->Cash));
 	return true;
 }
 
@@ -1593,7 +1612,7 @@ void AstudyMultiplayerGameMode::DispatchM2MorningReports(int32 FinishedDay,
 			continue;
 		}
 		const int64 Assets = StudyAssetRanking::NetAssetTotal(PS->Cash, PS->GoldGrams, PS->StashedGoldGrams,
-			PS->CarriedGoldGrams, UstudyGameInstance::SumCraftValue(PS->HandicraftBag), PS->LoanBalance,
+			PS->CarriedGoldGrams, UstudyGameInstance::SumCraftValue(PS->HandicraftBag), PS->TotalLoanBalance(),
 			GS->GetFencePricePerGram(PS->FenceFavor));
 		Players.Add({ PS, Assets });
 		AllAssets.Add(Assets);
@@ -1620,7 +1639,7 @@ void AstudyMultiplayerGameMode::DispatchM2MorningReports(int32 FinishedDay,
 		}
 		// Current balance and overnight interest only appear in the owner's report.
 		const int32 Interest = InterestByPlayer.FindRef(PS);
-		const int32 Owed = FMath::RoundToInt(PS->LoanBalance);
+		const int32 Owed = FMath::RoundToInt(PS->TotalLoanBalance());
 		if (Interest > 0)
 		{
 			Events.Add(FString::Printf(TEXT("利滚利 +%d 币，现在欠 %d 币"), Interest, Owed));
@@ -1629,8 +1648,7 @@ void AstudyMultiplayerGameMode::DispatchM2MorningReports(int32 FinishedDay,
 		const TWeakObjectPtr<AstudyMultiplayerPlayerState> RankKey(PS);
 		const int32 Yesterday = M2MorningPreviousRanks.FindRef(RankKey);
 		const FString Body = StudyDailyReport::Compose(FinishedDay, Events, M2OmittedDailyEvents,
-			Snapshot.AssetTotal, Rank, Yesterday, Owed, StudyRules::LoanInterest(PS->LoanBalance),
-			FMath::RoundToInt(AstudyGameState::LoanDailyRate * 100.f), TodayOutlook);
+			Snapshot.AssetTotal, Rank, Yesterday, PS->LoanBalance, PS->BankLoanBalance, TodayOutlook);
 		M2MorningPreviousRanks.Add(RankKey, Rank);
 		PS->RememberMorningReportOnServer(FinishedDay, Body);
 		if (AstudyPlayerController* PC = Cast<AstudyPlayerController>(PS->GetPlayerController()))
@@ -1713,9 +1731,9 @@ bool AstudyMultiplayerGameMode::TryAdvanceDay()
 				// 任何人点准备换天都不能把别人留在旧一天：全员回营地，再由 BeginNewDay 清当日状态。
 				ReturnPlayerToCampOnServer(PS, TEXT("全员换天，统一回营地"));
 			}
-			const float LoanBefore = PS->LoanBalance;
+			const float LoanBefore = PS->TotalLoanBalance();
 			PS->BeginNewDayOnServer();
-			InterestByPlayer.Add(PS, FMath::Max(0, FMath::RoundToInt(PS->LoanBalance - LoanBefore)));
+			InterestByPlayer.Add(PS, FMath::Max(0, FMath::RoundToInt(PS->TotalLoanBalance() - LoanBefore)));
 		}
 	}
 

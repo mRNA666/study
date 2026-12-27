@@ -633,6 +633,7 @@ void AstudyGameMode::EndMatch()
 	GI->GoldGrams = 0.f;
 	GI->StashedGoldGrams = 0.f;
 	GI->LoanBalance = 0.f;
+	GI->BankLoanBalance = 0.f;
 	GI->bRunFinished = true;
 	bFinalSettlementRequested = false;
 

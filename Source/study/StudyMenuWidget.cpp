@@ -147,6 +147,7 @@ void UStudyMenuWidget::BuildLayout()
 		Row->AddChildToHorizontalBox(MakeButton(WidgetTree, TEXT("名字颜色"), 133.f, 44.f, ColorButton, 18));
 		if (ColorButton)
 		{
+			ColorButton->SetToolTipText(FText::FromString(TEXT("切换名字、矿帽、臂带和背包条带的颜色")));
 			PlayerNameColorText = Cast<UTextBlock>(ColorButton->GetChildAt(0));
 			ColorButton->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnNameColorClicked);
 		}
@@ -217,8 +218,8 @@ void UStudyMenuWidget::BuildLayout()
 			TEXT("· 黄金黑商：整批、部分卖金或掺黄铜卖；假货可能被识破、罚款并掉好感。每天出售 8 件工艺品，先到先得。\n")
 			TEXT("· 正规买家：双数日出现，以 1,000 币/g 收购；共享 2,000 g 初始配额，双数日低于 300 g 补到 300 g。掺黄铜可能被抽检。\n")
 			TEXT("· 听泉鉴宝：花 500 币鉴定一件工艺品真实含金量。按 B 看个人工艺品背包，再选择出售渠道。\n")
-			TEXT("· 黑社会：借钱和还钱，日息 10%，欠款上限 20,000 币。\n")
-			TEXT("· 银行行长（多人）：选择收款玩家与现金金额，立即到账，不收手续费。\n")
+			TEXT("· 放贷处：借还款，日息 10%，额度 100,000 币。\n")
+			TEXT("· 银行：借还款，日息 4%，额度 20,000 币。多人可免费即时转账。\n")
 			TEXT("· 轮盘赌台：完全自愿，输入不超过现金的正整数下注额。0 号绿、18 红、18 黑；命中红/黑返还 2 倍，绿返还 36 倍（均含本金）。不下注也能准备休息。\n")
 			TEXT("· 床：单人睡觉，多人到营地床边全员准备，进入新一天 08:00 并收到昨日播报。重新下矿自动取消准备。\n· 20:00 后买卖金/工艺品、开采权和借还款收摊；仍可鉴宝、升级镐子、自愿轮盘及多人转账。\n\n")
 			TEXT("【资产排行】\n")
@@ -228,7 +229,7 @@ void UStudyMenuWidget::BuildLayout()
 			TEXT("· 默认按住 V 说话、松开静音；设置可切换自由麦。距离越远声音越小，约 24 米外听不见；不同区域不通话。\n")
 			TEXT("· 第 12 天结束后锁定对局并生成最终资产账本；多人必须到 20:00 且四人都已准备，提前准备齐后会明确显示等待收工的倒计时。冠军/并列、四人金额和各项明细完全公开；点选名字查看明细，可返回主菜单。单人按 R 或点击再来一局；房主返回会结束房间。\n\n")
 			TEXT("【操作】\n")
-			TEXT("WASD 移动 · 空格跳跃 · 鼠标左键挖矿 · E 交互/拾取 · B 工艺品背包 · Tab 资产排行 · V 按住说话（多人） · T 头灯 · Esc 设置菜单。\n")
+			TEXT("WASD 移动 · 左 Ctrl 按住下蹲/松开起身 · 空格跳跃 · 鼠标左键挖矿 · E 交互/拾取 · B 工艺品背包 · Tab 资产排行 · V 按住说话（多人） · T 头灯 · Esc 设置菜单。\n")
 			TEXT("对话中：数字键选择选项 · 方向键/滚轮翻页并滚正文 · 回车确认 · Esc 或 E 关闭对话。"),
 			16, WarmWhite);
 		Body->SetAutoWrapText(true);

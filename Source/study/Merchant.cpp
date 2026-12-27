@@ -123,7 +123,14 @@ void AMerchant::RefreshCampAppearance()
 	CampVisual->SetAbsolute(false, false, true);
 	CampVisual->SetWorldScale3D(FVector::OneVector);
 	CampFocusVolume->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	if (Mesh && BodyMesh->GetStaticMesh())
+	if (IsBankManager())
+	{
+		// The banker's sculpt is the level-authored BodyMesh, with the same aim target as other merchants.
+		CampFocusVolume->SetRelativeLocation(FVector(0, 0, 97));
+		CampFocusVolume->SetBoxExtent(FVector(49, 49, 97));
+		CampFocusVolume->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	}
+	else if (Mesh && BodyMesh->GetStaticMesh())
 	{
 		const FBoxSphereBounds VisualBounds = Mesh->GetBounds();
 		const FVector ColliderExtent = BodyMesh->GetStaticMesh()->GetBounds().BoxExtent;
@@ -196,6 +203,7 @@ void AMerchant::OnConstruction(const FTransform& Transform)
 	{
 		DisplayName = TEXT("黑社会");
 	}
+	if (IsBankManager() && (DisplayName.IsEmpty() || DisplayName == TEXT("商人"))) { DisplayName = TEXT("银行行长"); }
 	if (Kind == EMerchantKind::Blacksmith && (DisplayName.IsEmpty() || DisplayName == TEXT("商人")))
 	{
 		DisplayName = TEXT("铁匠");
@@ -536,7 +544,7 @@ void AMerchant::BuildDialog(AstudyCharacter* Character)
 
 	// ---- 黑社会：借钱 / 还钱 ----
 	// （和别的 NPC 一样，就是 AMerchant + Kind，不用单独写类；在关卡里复制一个圆柱改 Kind 即可）
-	if (Kind == EMerchantKind::Banker)
+	if (Kind == EMerchantKind::Banker || IsBankManager())
 	{
 		BuildBankDialog(Character);
 		return;
@@ -676,7 +684,7 @@ void AMerchant::OnDialogOption(AstudyCharacter* Character, int32 Index)
 	}
 
 	// 黑社会：自己一套页面（贷款 / 还款）
-	if (Kind == EMerchantKind::Banker)
+	if (Kind == EMerchantKind::Banker || IsBankManager())
 	{
 		if (GI->IsDayOver())
 		{
@@ -1140,7 +1148,7 @@ void AMerchant::OnDialogNumber(AstudyCharacter* Character, float Value)
 	}
 
 	// 黑社会：这个数字是"借多少 / 还多少"
-	if (Kind == EMerchantKind::Banker)
+	if (Kind == EMerchantKind::Banker || IsBankManager())
 	{
 		HandleBankNumber(Character, Value);
 		return;
@@ -1551,8 +1559,9 @@ void AMerchant::BuildBankDialog(AstudyCharacter* Character)
 	Character->SetDialogMerchant(this);
 	Character->SetDialogNumberEnabled2(0.f);
 
-	const int32 Rate = FMath::RoundToInt(UstudyGameInstance::LoanDailyRate * 100.f);
-	const FString Mult = FString::Printf(TEXT("%.2f"), 1.f + UstudyGameInstance::LoanDailyRate);
+	const StudyRules::FLoanTerms Terms = StudyRules::LoanTerms(IsBankManager());
+	const int32 Rate = FMath::RoundToInt(Terms.DailyRate * 100.f);
+	const FString Mult = FString::Printf(TEXT("%.2f"), 1.f + Terms.DailyRate);
 
 	// ---------- 主菜单 ----------
 	if (BankFlow == 0)
@@ -1566,9 +1575,9 @@ void AMerchant::BuildBankDialog(AstudyCharacter* Character)
 			BankWarning.Reset();
 		}
 
-		Body += StudyMerchantDialog::BankBody(GI->Cash, GI->GetLoanOwed(), UstudyGameInstance::LoanLimit, GI->GetLoanRoom(), UstudyGameInstance::LoanDailyRate, GI->GetLoanDailyInterest());
+		Body += StudyMerchantDialog::BankBody(GI->Cash, GI->GetLoanOwed(IsBankManager()), Terms.Limit, GI->GetLoanRoom(IsBankManager()), Terms.DailyRate, GI->GetLoanDailyInterest(IsBankManager()));
 		Body += TEXT("\n十二天到期还不清，结算的时候我直接从你的钱里扣。");
-		Character->OpenOptionDialog(DisplayName, Body, StudyMerchantDialog::BankOptions(GI->HasLoan()));
+		Character->OpenOptionDialog(DisplayName, Body, StudyMerchantDialog::BankOptions(GI->HasLoan(IsBankManager())));
 		return;
 	}
 
@@ -1589,7 +1598,7 @@ void AMerchant::BuildBankDialog(AstudyCharacter* Character)
 		}
 
 		Character->OpenOptionDialog(DisplayName,
-			StudyMerchantDialog::EmergencyMineLoanBody(GI->Cash, GI->GetLoanOwed(), MineRightPrice, UstudyGameInstance::LoanDailyRate),
+			StudyMerchantDialog::EmergencyMineLoanBody(GI->Cash, GI->GetLoanOwed(IsBankManager()), MineRightPrice, Terms.DailyRate),
 			StudyMerchantDialog::EmergencyMineLoanOptions());
 		return;
 	}
@@ -1597,20 +1606,20 @@ void AMerchant::BuildBankDialog(AstudyCharacter* Character)
 	// ---------- 贷款页 ----------
 	if (BankFlow == 1)
 	{
-		const int32 Room = GI->GetLoanRoom();
+		const int32 Room = GI->GetLoanRoom(IsBankManager());
 
 		// 已经顶到额度了：别让玩家填一个注定失败的数，直接说清楚
 		if (Room <= 0)
 		{
 			// 顶死额度 + 连一趟开采权都买不起 → 换成"我替你买一趟"的应急页
-			if (GI->Cash < MineRightPrice)
+			if (!IsBankManager() && GI->Cash < MineRightPrice)
 			{
 				BankFlow = 3;
 				BuildBankDialog(Character);
 				return;
 			}
 
-			BankWarning = FString::Printf(TEXT("你已经欠了 %d 币，到额度上限了，先还上再说。"), GI->GetLoanOwed());
+			BankWarning = FString::Printf(TEXT("你已经欠了 %d 币，到额度上限了，先还上再说。"), GI->GetLoanOwed(IsBankManager()));
 			BankFlow = 0;
 			BuildBankDialog(Character);
 			return;
@@ -1633,7 +1642,7 @@ void AMerchant::BuildBankDialog(AstudyCharacter* Character)
 				 "日息 %d%% —— 每天醒来欠款 ×%s\n"
 				 "还能借：%d 币\n\n"
 				 "填好金额后，点下面那行的「确认」。"),
-			GI->Cash, GI->GetLoanOwed(), Rate, *Mult, Room);
+			GI->Cash, GI->GetLoanOwed(IsBankManager()), Rate, *Mult, Room);
 
 		Character->OpenOptionDialog(DisplayName, Body, { TEXT("上一步") });
 		Character->SetDialogNumberPrefill(static_cast<float>(FMath::Min(1000, FMath::Max(Room, 1))));
@@ -1644,7 +1653,7 @@ void AMerchant::BuildBankDialog(AstudyCharacter* Character)
 	// ---------- 还款页 ----------
 	Character->SetDialogNumberStyle(TEXT("还"), TEXT("金额"), TEXT("币"));
 
-	const int32 Owed = GI->GetLoanOwed();
+	const int32 Owed = GI->GetLoanOwed(IsBankManager());
 	const int32 Payable = FMath::Min(GI->Cash, Owed);
 	Character->SetDialogNumberEnabled(static_cast<float>(FMath::Max(Payable, 0)));
 
@@ -1661,7 +1670,7 @@ void AMerchant::BuildBankDialog(AstudyCharacter* Character)
 			 "未还：%d 币\n"
 			 "日息 %d%%（明天会 +%d）\n\n"
 			 "填好金额点「确认」；也可以点「全部还清」一次结清。"),
-		GI->Cash, Owed, Rate, GI->GetLoanDailyInterest());
+		GI->Cash, Owed, Rate, GI->GetLoanDailyInterest(IsBankManager()));
 
 	if (GI->Cash <= 0)
 	{
@@ -1712,10 +1721,10 @@ void AMerchant::HandleBankOption(AstudyCharacter* Character, int32 Index)
 	{
 		if (Index == 0)
 		{
-			const int32 Pay = FMath::Min(GI->Cash, GI->GetLoanOwed());
+			const int32 Pay = FMath::Min(GI->Cash, GI->GetLoanOwed(IsBankManager()));
 			if (Pay > 0)
 			{
-				GI->RepayLoan(Pay);
+				GI->RepayLoan(Pay, IsBankManager());
 				UGameplayStatics::PlaySound2D(this, StudySounds::Cash(), 0.8f);
 			}
 			else
@@ -1737,7 +1746,7 @@ void AMerchant::HandleBankOption(AstudyCharacter* Character, int32 Index)
 		return;
 	}
 
-	if (GI->HasLoan() && Index == 1)
+	if (GI->HasLoan(IsBankManager()) && Index == 1)
 	{
 		BankFlow = 2;
 		BuildBankDialog(Character);
@@ -1771,13 +1780,13 @@ void AMerchant::HandleBankNumber(AstudyCharacter* Character, float Value)
 		{
 			BankWarning = TEXT("借款金额得大于 0。");
 		}
-		else if (Amount > GI->GetLoanRoom())
+		else if (Amount > GI->GetLoanRoom(IsBankManager()))
 		{
-			BankWarning = FString::Printf(TEXT("最多还能借 %d 币。"), GI->GetLoanRoom());
+			BankWarning = FString::Printf(TEXT("最多还能借 %d 币。"), GI->GetLoanRoom(IsBankManager()));
 		}
 		else
 		{
-			if (GI->TakeLoan(Amount))
+			if (GI->TakeLoan(Amount, IsBankManager()))
 			{
 				UGameplayStatics::PlaySound2D(this, StudySounds::Cash(), 0.8f);
 				BankFlow = 0;
@@ -1792,7 +1801,7 @@ void AMerchant::HandleBankNumber(AstudyCharacter* Character, float Value)
 	// 还款页：自动夹在"手上的现金"和"实际欠款"之间（填超了不报错，直接还满）
 	if (BankFlow == 2)
 	{
-		const int32 Payable = FMath::Min(GI->Cash, GI->GetLoanOwed());
+		const int32 Payable = FMath::Min(GI->Cash, GI->GetLoanOwed(IsBankManager()));
 
 		if (Amount <= 0)
 		{
@@ -1804,7 +1813,7 @@ void AMerchant::HandleBankNumber(AstudyCharacter* Character, float Value)
 		}
 		else
 		{
-			GI->RepayLoan(FMath::Min(Amount, Payable));
+			GI->RepayLoan(FMath::Min(Amount, Payable), IsBankManager());
 			UGameplayStatics::PlaySound2D(this, StudySounds::Cash(), 0.8f);
 			BankFlow = 0;
 		}

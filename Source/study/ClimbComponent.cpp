@@ -68,8 +68,10 @@ bool UClimbComponent::TryGrabLadder()
 
 	ACharacter* Char = GetOwnerCharacter();
 	APlayerController* PC = Char ? Cast<APlayerController>(Char->GetController()) : nullptr;
-	if (!Char || !PC)
+	if (!Char || !PC || Char->IsCrouched())
 	{
+		// Ladder anchors are authored for standing capsules. Don't snap a crouched
+		// player or force standing beneath a low ceiling; let them release Ctrl first.
 		return false;
 	}
 

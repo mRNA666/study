@@ -11,6 +11,7 @@ class AstudyMultiplayerPlayerState;
 class AstudyGameState;
 class UAudioComponent;
 class USceneComponent;
+class USoundWave;
 
 /** Local-only receiver. Real voice samples remain entirely in UE's VOIP pipeline. */
 UCLASS(Transient)
@@ -22,9 +23,18 @@ public:
 	void UpdatePlayback(USceneComponent* Source, USoundAttenuation* SpatialSettings, float Gain);
 	virtual void OnTalkingBegin(UAudioComponent* AudioComponent) override;
 	virtual void OnTalkingEnd() override;
+	virtual void OnComponentDestroyed(bool bDestroyingHierarchy) override;
+	float GetSpeechDisplayLevel(double Now) const;
 
 private:
 	void ApplyPlayback();
+	void DetachMeter();
+	void ClearMeter();
+	void OnPlaybackEnvelope(const UAudioComponent* Source, const USoundWave* Wave, float Amplitude);
+	FDelegateHandle EnvelopeHandle;
+	double LastEnvelopeAt = -1.0;
+	double LastVoicedAt = -1.0;
+	float DisplayEnvelope = 0.f;
 	TWeakObjectPtr<UAudioComponent> ActiveAudio;
 	float DesiredGain = 0.f;
 	float AppliedGain = -1.f;
@@ -57,6 +67,8 @@ public:
 	void ForceMute();
 	bool IsMicrophoneOpen() const { return bTransmitting; }
 	FString GetHudStatus() const;
+	// Listener-local: no device sampling, network telemetry, or hard-coded speaking animation.
+	float GetRemoteSpeechLevel(const AstudyMultiplayerPlayerState& Speaker) const;
 
 private:
 	void OnActivationChanged(bool bActive);

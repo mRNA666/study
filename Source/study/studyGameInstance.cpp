@@ -63,6 +63,7 @@ void UstudyGameInstance::SavePlayerIdentity(const FString& Name, int32 ColorInde
 
 void UstudyGameInstance::ResetRun()
 {
+	bStandaloneHeadLightOn = false;
 	DayIndex = 1;
 	MiningToolLevel = StudyRules::StartingMiningToolLevel;
 	ClockMinutes = DayStartMinutes;
@@ -95,6 +96,7 @@ void UstudyGameInstance::ResetRun()
 
 	// 贷款的欠款也要清零（不然重开一局还背着上一局的债）
 	LoanBalance = 0.f;
+	BankLoanBalance = 0.f;
 
 	// 赛季统计
 	MyTrips = 0;
@@ -924,7 +926,7 @@ TArray<FStudyFinalStanding> UstudyGameInstance::BuildAssetStandings() const
 	}
 	TArray<FStudyFinalStanding> Rows;
 	Rows.Add(StudyAssetRanking::MakeStanding(0, TEXT("你"), Cash, GoldGrams, StashedGoldGrams,
-		CarriedGrams, SumCraftValue(HandicraftBag), LoanBalance, GetFencePricePerGram()));
+		CarriedGrams, SumCraftValue(HandicraftBag), LoanBalance + BankLoanBalance, GetFencePricePerGram()));
 	// Simulated rivals have no separate goodwill field; use the shared default goodwill.
 	const float RivalFencePrice = StudyRules::FencePricePerGram(BlackMarketDailyRate, BlackMarketMultiplier, 60);
 	for (int32 i = 0; i < Rivals.Num(); ++i)
@@ -1007,26 +1009,21 @@ FString UstudyGameInstance::RouletteColorText(int32 Color)
 
 // ==================== 黑社会的放数 ====================
 
-bool UstudyGameInstance::TakeLoan(int32 Amount)
+bool UstudyGameInstance::TakeLoan(int32 Amount, bool bBank)
 {
-	if (!StudyRules::TryBorrowLoan(Cash, LoanBalance, Amount)) { return false; }
-
-	UE_LOG(LogTemp, Log, TEXT("[Loan] 借了 %d 币 → 欠款 %d（现金 %d）"),
-		Amount, GetLoanOwed(), Cash);
-
-	PushFeed(FString::Printf(TEXT("你向黑社会借了 %d 币"), Amount));
+	const StudyRules::FLoanTerms Terms = StudyRules::LoanTerms(bBank);
+	float& Balance = bBank ? BankLoanBalance : LoanBalance;
+	if (IsDayOver() || !StudyRules::TryBorrowLoan(Cash, Balance, Amount, Terms.Limit)) { return false; }
+	PushFeed(FString::Printf(TEXT("你向%s借了 %d 币"), Terms.Lender, Amount));
 	return true;
 }
 
-bool UstudyGameInstance::RepayLoan(int32 Amount)
+bool UstudyGameInstance::RepayLoan(int32 Amount, bool bBank)
 {
-	const int32 Pay = StudyRules::TryRepayLoan(Cash, LoanBalance, Amount);
+	if (IsDayOver()) { return false; }
+	const int32 Pay = StudyRules::TryRepayLoan(Cash, bBank ? BankLoanBalance : LoanBalance, Amount);
 	if (Pay <= 0) { return false; }
-
-	UE_LOG(LogTemp, Log, TEXT("[Loan] 还了 %d 币 → 欠款 %d（现金 %d）"),
-		Pay, GetLoanOwed(), Cash);
-
-	PushFeed(FString::Printf(TEXT("你还了黑社会 %d 币"), Pay));
+	PushFeed(FString::Printf(TEXT("你向%s还了 %d 币"), StudyRules::LoanTerms(bBank).Lender, Pay));
 	return true;
 }
 
@@ -1045,22 +1042,15 @@ void UstudyGameInstance::ApplyDailyInterest()
 			*R.Name, R.GetLoanOwed() - Before, R.GetLoanOwed());
 	}
 
-	if (!HasLoan())
+	for (bool bBank : {false, true})
 	{
-		return;
+		if (!HasLoan(bBank)) { continue; }
+		const StudyRules::FLoanTerms Terms = StudyRules::LoanTerms(bBank);
+		const int32 Before = GetLoanOwed(bBank);
+		float& Balance = bBank ? BankLoanBalance : LoanBalance;
+		Balance *= 1.f + Terms.DailyRate;
+		PushFeed(FString::Printf(TEXT("%s利息 +%d 币，现欠 %d 币"), Terms.Lender, GetLoanOwed(bBank) - Before, GetLoanOwed(bBank)));
 	}
-
-	const float Before = LoanBalance;
-
-	// 利滚利：欠款 ×= 1.03
-	LoanBalance *= (1.f + LoanDailyRate);
-
-	const int32 Interest = FMath::RoundToInt(LoanBalance - Before);
-
-	UE_LOG(LogTemp, Log, TEXT("[Loan] 第 %d 天利息 +%d → 欠款 %d"),
-		DayIndex, Interest, GetLoanOwed());
-
-	PushFeed(FString::Printf(TEXT("利滚利 +%d 币，现在欠 %d 币"), Interest, GetLoanOwed()));
 }
 
 int64 UstudyGameInstance::GetRivalAssetTotal(int32 Index) const
@@ -1104,8 +1094,7 @@ void UstudyGameInstance::ComposeMorningReport()
 		TodayOutlook = TEXT("\n今天是最后一天了。");
 	}
 	const FString Body = StudyDailyReport::Compose(FinishedDay, VisibleEvents, Omitted, GetMyAssetTotal(),
-		MyRank, RankYesterday, HasLoan() ? GetLoanOwed() : 0,
-		GetLoanDailyInterest(), FMath::RoundToInt(LoanDailyRate * 100.f), TodayOutlook);
+		MyRank, RankYesterday, LoanBalance, BankLoanBalance, TodayOutlook);
 
 	PendingReport = Body;
 	TodayFeed.Reset();

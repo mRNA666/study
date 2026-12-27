@@ -44,6 +44,14 @@ DEFINE_LOG_CATEGORY(LogTemplateCharacter);
 
 namespace
 {
+	// Art reference: original dressed miner measures 178.235 cm including the helmet.
+	// Scale every axis and all socket children uniformly; the blacksmith is about 168 cm tall.
+	constexpr float MinerVisualScale = 168.f / 178.235f;
+	constexpr float MinerCapsuleHalfHeight = 86.f;
+	constexpr float MinerEyeHeightFromFloor = 150.f;
+	constexpr float MinerCrouchHalfHeight = 58.f;
+	constexpr float MinerCrouchEyeHeightFromFloor = 101.f;
+	constexpr float MinerCrouchSpeedRatio = 0.24f;
 	constexpr float BaseHeadLightLumensLimit = 600.f;
 	constexpr float MineExposureBias = -5.f;
 
@@ -190,7 +198,8 @@ AstudyCharacter::AstudyCharacter()
 	GetCharacterMovement()->SetIsReplicated(true);
 
 	// Set size for collision capsule
-	GetCapsuleComponent()->InitCapsuleSize(55.f, 96.0f);
+	GetCapsuleComponent()->InitCapsuleSize(34.f, MinerCapsuleHalfHeight);
+	BaseEyeHeight = MinerEyeHeightFromFloor - MinerCapsuleHalfHeight;
 	
 	// Create the first person mesh that will be viewed only by this character's owner
 	FirstPersonMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("First Person Mesh"));
@@ -202,10 +211,10 @@ AstudyCharacter::AstudyCharacter()
 
 	// Create the Camera Component	
 	FirstPersonCameraComponent = CreateDefaultSubobject<UCameraComponent>(TEXT("First Person Camera"));
-	// FirstPersonMesh may not be assigned until Blueprint defaults resolve.
-	// Only BeginPlay binds the camera to a verified head socket.
-	FirstPersonCameraComponent->SetupAttachment(FirstPersonMesh);
-	FirstPersonCameraComponent->SetRelativeLocationAndRotation(FVector(-2.8f, 5.89f, 0.0f), FRotator(0.0f, 90.0f, -90.0f));
+	// Keep the gameplay eye height independent of skeleton animation and head socket
+	// availability, including dedicated servers with no evaluated first-person mesh.
+	FirstPersonCameraComponent->SetupAttachment(GetCapsuleComponent());
+	FirstPersonCameraComponent->SetRelativeLocationAndRotation(FVector(0.f, 0.f, BaseEyeHeight), FRotator::ZeroRotator);
 	FirstPersonCameraComponent->bUsePawnControlRotation = true;
 	FirstPersonCameraComponent->bEnableFirstPersonFieldOfView = true;
 	FirstPersonCameraComponent->bEnableFirstPersonScale = true;
@@ -216,9 +225,14 @@ AstudyCharacter::AstudyCharacter()
 	GetMesh()->SetOwnerNoSee(true);
 	GetMesh()->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::WorldSpaceRepresentation;
 
-	GetCapsuleComponent()->SetCapsuleSize(34.0f, 96.0f);
+	GetMesh()->SetRelativeLocation(FVector(0.f, 0.f, -MinerCapsuleHalfHeight));
+	GetMesh()->SetRelativeScale3D(FVector(MinerVisualScale));
 
 	// Configure character movement
+	GetCharacterMovement()->GetNavAgentPropertiesRef().bCanCrouch = true;
+	GetCharacterMovement()->SetCrouchedHalfHeight(MinerCrouchHalfHeight);
+	CrouchedEyeHeight = MinerCrouchEyeHeightFromFloor - MinerCrouchHalfHeight;
+	GetCharacterMovement()->MaxWalkSpeedCrouched = GetCharacterMovement()->MaxWalkSpeed * MinerCrouchSpeedRatio;
 	GetCharacterMovement()->BrakingDecelerationFalling = 1500.0f;
 	GetCharacterMovement()->AirControl = 0.5f;
 
@@ -240,26 +254,129 @@ AstudyCharacter::AstudyCharacter()
 	HeadLight->SetLightColor(FLinearColor(1.f, 0.94f, 0.82f));
 	HeadLight->SetSpecularScale(0.25f);
 	HeadLight->SetCastShadows(true);
+	HeadLight->SetVisibility(false);
 
 	MultiplayerMannequinBody = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("MultiplayerMannequinBody"));
 	MultiplayerMannequinBody->SetupAttachment(GetCapsuleComponent());
 	MultiplayerMannequinBody->SetCollisionProfileName(FName("NoCollision"));
 	MultiplayerMannequinBody->SetGenerateOverlapEvents(false);
 	MultiplayerMannequinBody->SetOwnerNoSee(true);
+	MultiplayerMannequinBody->SetVisibility(false);
 	MultiplayerMannequinBody->SetRelativeRotation(FRotator(0.f, -90.f, 0.f));
+	MultiplayerMannequinBody->SetRelativeLocation(FVector(0.f, 0.f, -MinerCapsuleHalfHeight));
+	MultiplayerMannequinBody->SetRelativeScale3D(FVector(MinerVisualScale));
 	MultiplayerMannequinBody->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
 
-	static ConstructorHelpers::FObjectFinderOptional<USkeletalMesh> MannyMesh(
-		TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"));
-	if (USkeletalMesh* MeshAsset = MannyMesh.Get())
+	static ConstructorHelpers::FObjectFinder<USkeletalMesh> MinerMesh(
+		TEXT("/Game/PlayerMiner/SK_PlayerMiner.SK_PlayerMiner"));
+	if (MinerMesh.Succeeded())
 	{
-		MultiplayerMannequinBody->SetSkeletalMeshAsset(MeshAsset);
-		static ConstructorHelpers::FClassFinder<UAnimInstance> MannyAnimation(
+		MultiplayerMannequinBody->SetSkeletalMeshAsset(MinerMesh.Object);
+		static ConstructorHelpers::FClassFinder<UAnimInstance> MinerAnimation(
 			TEXT("/Game/Characters/Mannequins/Anims/Unarmed/ABP_Unarmed"));
-		MultiplayerMannequinBody->SetAnimInstanceClass(MannyAnimation.Class);
+		MultiplayerMannequinBody->SetAnimInstanceClass(MinerAnimation.Class);
 	}
 
 	CreateMiningVisualComponents();
+}
+
+void AstudyCharacter::ApplyMinerStature()
+{
+	UCapsuleComponent* Capsule = GetCapsuleComponent();
+	Capsule->SetCapsuleSize(34.f, MinerCapsuleHalfHeight, false);
+	GetCharacterMovement()->GetNavAgentPropertiesRef().bCanCrouch = true;
+	GetCharacterMovement()->SetCrouchedHalfHeight(MinerCrouchHalfHeight);
+	CrouchedEyeHeight = MinerCrouchEyeHeightFromFloor - MinerCrouchHalfHeight;
+	BaseMaxWalkSpeed = GetCharacterMovement()->MaxWalkSpeed;
+	GetCharacterMovement()->MaxWalkSpeedCrouched = BaseMaxWalkSpeed * MinerCrouchSpeedRatio;
+	BaseEyeHeight = MinerEyeHeightFromFloor - MinerCapsuleHalfHeight;
+	if (USkeletalMeshComponent* Body = GetMesh())
+	{
+		FVector Offset = Body->GetRelativeLocation();
+		Offset.Z = -MinerCapsuleHalfHeight;
+		Body->SetRelativeLocation(Offset);
+		Body->SetRelativeScale3D(FVector(MinerVisualScale));
+		CacheInitialMeshOffset(Offset, Body->GetRelativeRotation());
+	}
+	if (MultiplayerMannequinBody)
+	{
+		MultiplayerMannequinBody->SetRelativeLocation(FVector(0.f, 0.f, -MinerCapsuleHalfHeight));
+		MultiplayerMannequinBody->SetRelativeScale3D(FVector(MinerVisualScale));
+	}
+	if (UCameraComponent* Cam = GetFirstPersonCameraComponent())
+	{
+		Cam->AttachToComponent(Capsule, FAttachmentTransformRules::KeepRelativeTransform);
+		Cam->SetRelativeLocationAndRotation(FVector(0.f, 0.f, BaseEyeHeight), FRotator::ZeroRotator);
+		Cam->SetRelativeScale3D(FVector::OneVector);
+	}
+	CameraBaseRelativeLocation = FVector(0.f, 0.f, BaseEyeHeight);
+}
+
+void AstudyCharacter::PostInitializeComponents()
+{
+	Super::PostInitializeComponents();
+	// Enforce the current design on legacy Blueprint instances which may serialize
+	// the previous capsule, camera and mesh offsets. Never scale the actor/capsule.
+	ApplyMinerStature();
+}
+
+void AstudyCharacter::RefreshStanceView()
+{
+	// The movement component has already resized and moved the capsule. Derive
+	// the exact eye location from actual stance (not the key). This also keeps
+	// authority-side GetPawnViewLocation and first-person traces consistent.
+	BaseEyeHeight = IsCrouched() ? CrouchedEyeHeight : MinerEyeHeightFromFloor - MinerCapsuleHalfHeight;
+	CameraBaseRelativeLocation = FVector(0.f, 0.f, BaseEyeHeight);
+	if (FirstPersonCameraComponent)
+	{
+		FirstPersonCameraComponent->SetRelativeLocation(CameraBaseRelativeLocation);
+	}
+	if (MultiplayerMannequinBody)
+	{
+		// ACharacter moves its regular mesh automatically. The separate fallback
+		// mesh must likewise remain planted at the bottom of the capsule.
+		MultiplayerMannequinBody->SetRelativeLocation(FVector(0.f, 0.f, -GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight()));
+	}
+}
+
+void AstudyCharacter::OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
+{
+	Super::OnStartCrouch(HalfHeightAdjust, ScaledHalfHeightAdjust);
+	RefreshStanceView();
+}
+
+void AstudyCharacter::OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
+{
+	Super::OnEndCrouch(HalfHeightAdjust, ScaledHalfHeightAdjust);
+	RefreshStanceView();
+}
+
+void AstudyCharacter::OnCrouchPressed()
+{
+	if (!IsLocallyControlled() || IsGameplayInputBlocked() || IsDialogOpen() || !GetCharacterMovement()) { return; }
+	// A held key is a request, not a new replicated stance variable. The normal
+	// compressed movement flags, server collision checks and bIsCrouched replication
+	// implement both prediction and reconciliation; no bespoke RPC is necessary.
+	if (!GetCharacterMovement()->IsMovingOnGround() && !GetCharacterMovement()->IsFalling()) { return; }
+	bCrouchInputHeld = true;
+	// Re-press while trapped below a roof: CanCrouch() rejects an already
+	// crouched pawn, so explicitly retain the native request in that case.
+	if (IsCrouched()) { GetCharacterMovement()->bWantsToCrouch = true; }
+	else { Crouch(); }
+}
+
+void AstudyCharacter::OnCrouchReleased()
+{
+	bCrouchInputHeld = false;
+	// Native UnCrouch queues a request. The movement component retries expansion
+	// only when a standing capsule actually fits, so a low roof keeps us crouched.
+	UnCrouch();
+}
+
+void AstudyCharacter::SetGameplayInputBlocked(bool bBlocked)
+{
+	bGameplayInputBlocked = bBlocked;
+	if (bBlocked && bCrouchInputHeld) { OnCrouchReleased(); }
 }
 
 void AstudyCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -296,11 +413,17 @@ void AstudyCharacter::BeginPlay()
 
 	if (MultiplayerMannequinBody)
 	{
-		const bool bHasThirdPersonMesh = GetMesh() && GetMesh()->GetSkeletalMeshAsset() != nullptr;
-		const bool bShowMannequin = !bHasThirdPersonMesh && MultiplayerMannequinBody->GetSkeletalMeshAsset();
+		USkeletalMesh* BodyMesh = GetMesh() ? GetMesh()->GetSkeletalMeshAsset() : nullptr;
+		USkeletalMesh* MinerMesh = MultiplayerMannequinBody->GetSkeletalMeshAsset();
+		// Older character blueprints may assign Manny directly to CharacterMesh0.
+		if (BodyMesh && MinerMesh && BodyMesh->GetPathName() == TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"))
+		{
+			GetMesh()->SetSkeletalMeshAsset(MinerMesh);
+		}
+		const bool bShowMiner = !BodyMesh && MinerMesh;
 		MultiplayerMannequinBody->SetRelativeLocation(FVector(0.f, 0.f, -GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight()));
-		MultiplayerMannequinBody->SetVisibility(bShowMannequin);
-		MultiplayerMannequinBody->SetComponentTickEnabled(bShowMannequin);
+		MultiplayerMannequinBody->SetVisibility(bShowMiner);
+		MultiplayerMannequinBody->SetComponentTickEnabled(bShowMiner);
 	}
 
 #if !UE_BUILD_SHIPPING
@@ -309,26 +432,7 @@ void AstudyCharacter::BeginPlay()
 		*GetName(), static_cast<int32>(GetNetMode()), static_cast<int32>(GetLocalRole()), IsLocallyControlled() ? 1 : 0);
 #endif
 
-	// With real first-person body art, preserve the original authored head offset
-	// and relative rotation. The common mannequin/arm-only setup has no head
-	// mesh; its camera uses the same capsule eye-height fallback as before.
-	if (UCameraComponent* Cam = GetFirstPersonCameraComponent())
-	{
-		const FName HeadSocket(TEXT("head"));
-		const bool bHasHead = FirstPersonMesh && FirstPersonMesh->GetSkeletalMeshAsset()
-			&& FirstPersonMesh->DoesSocketExist(HeadSocket);
-		if (bHasHead)
-		{
-			Cam->AttachToComponent(FirstPersonMesh, FAttachmentTransformRules::KeepRelativeTransform, HeadSocket);
-			Cam->SetRelativeLocation(CameraOffset);
-		}
-		else
-		{
-			Cam->AttachToComponent(GetCapsuleComponent(), FAttachmentTransformRules::KeepRelativeTransform);
-			Cam->SetRelativeLocation(FVector(0.f, 0.f, BaseEyeHeight));
-			Cam->SetRelativeRotation(FRotator::ZeroRotator);
-		}
-	}
+	// Capsule-centered eye height is already established in PostInitializeComponents.
 
 	// 头灯参数走 UPROPERTY，方便在角色蓝图里调
 	if (HeadLight)
@@ -341,6 +445,10 @@ void AstudyCharacter::BeginPlay()
 	InitializeMiningVisuals();
 	const UstudyGameInstance* GI = IsLocallyControlled() ? GetGameInstance<UstudyGameInstance>() : nullptr;
 	SetHeadLightScale(GI ? GI->HeadLightScale : 1.f);
+	if (GetNetMode() == NM_Standalone)
+	{
+		bHeadLightOn = GI && GI->bRunStarted && GI->bStandaloneHeadLightOn;
+	}
 	OnRep_HeadLightOn();
 
 	// 记住相机原始相对位置：震屏是从这里偏移的，结束时要还原回来。
@@ -361,32 +469,50 @@ void AstudyCharacter::BeginPlay()
 void AstudyCharacter::PawnClientRestart()
 {
 	Super::PawnClientRestart();
+	// Possession/return from UI can lose a release event; never carry a held
+	// input over to a newly possessed pawn.
+	if (bCrouchInputHeld) { OnCrouchReleased(); }
+	RefreshStanceView();
 	if (const UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>())
 	{
 		SetHeadLightScale(GI->HeadLightScale);
+		if (GetNetMode() == NM_Standalone)
+		{
+			bHeadLightOn = GI->bRunStarted && GI->bStandaloneHeadLightOn;
+			OnRep_HeadLightOn();
+		}
 	}
 }
 
 void AstudyCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 {
 	Super::CalcCamera(DeltaTime, OutResult);
+	// Strong bloom/lens ghosts obscure faces, signs and rock detail even when
+	// a lamp has sensible photometry. Keep their suppression local to the player view.
+	FPostProcessSettings& PostProcess = OutResult.PostProcessSettings;
+	PostProcess.bOverride_BloomIntensity = true;
+	PostProcess.BloomIntensity = 0.06f;
+	PostProcess.bOverride_LensFlareIntensity = true;
+	PostProcess.LensFlareIntensity = 0.f;
+	PostProcess.bOverride_LocalExposureHighlightContrastScale = true;
+	PostProcess.LocalExposureHighlightContrastScale = 0.72f;
+	PostProcess.bOverride_LocalExposureShadowContrastScale = true;
+	PostProcess.LocalExposureShadowContrastScale = 0.66f;
+	OutResult.PostProcessBlendWeight = 1.f;
 	const AstudyMultiplayerPlayerState* PS = GetPlayerState<AstudyMultiplayerPlayerState>();
 	const bool bInMine = PS ? PS->IsInMine() : StudyMineLevel::IsProceduralMineWorld(GetWorld());
 	if (!bInMine) { return; }
+	// Do not lift the unlit cave shadows when the lamp is switched off.
+	PostProcess.LocalExposureShadowContrastScale = 0.92f;
 
-	// Keep the mine camera from compensating for changes in the player's lamp.
-	FPostProcessSettings& PostProcess = OutResult.PostProcessSettings;
+	// Keep the mine camera from adapting up when the player dims or switches off the lamp.
 	PostProcess.bOverride_AutoExposureMethod = true;
 	PostProcess.AutoExposureMethod = AEM_Manual;
 	PostProcess.bOverride_AutoExposureApplyPhysicalCameraExposure = true;
 	PostProcess.AutoExposureApplyPhysicalCameraExposure = false;
 	PostProcess.bOverride_AutoExposureBias = true;
 	PostProcess.AutoExposureBias = MineExposureBias;
-	PostProcess.bOverride_LocalExposureHighlightContrastScale = true;
-	PostProcess.LocalExposureHighlightContrastScale = 1.f;
-	PostProcess.bOverride_LocalExposureShadowContrastScale = true;
-	PostProcess.LocalExposureShadowContrastScale = 1.f;
-	OutResult.PostProcessBlendWeight = 1.f;
+
 }
 
 void AstudyCharacter::ShowTransition(const FString& Text, float Seconds)
@@ -426,6 +552,12 @@ void AstudyCharacter::Tick(float DeltaSeconds)
 	// 准星提示与震屏只用于本地视角；服务器挖掘和拾取有独立的射线校验。
 	if (IsLocallyControlled())
 	{
+		// Slate dialogs, pause and focus changes can swallow IE_Released.
+		const APlayerController* PC = Cast<APlayerController>(GetController());
+		if (bCrouchInputHeld && (!PC || !PC->IsInputKeyDown(EKeys::LeftControl) || IsGameplayInputBlocked() || IsDialogOpen()))
+		{
+			OnCrouchReleased();
+		}
 		UpdateFocus();
 		UpdateCameraShake(DeltaSeconds);
 	}
@@ -638,6 +770,7 @@ void AstudyCharacter::UpdateSpeedPenalty()
 	if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
 	{
 		MoveComp->MaxWalkSpeed = BaseMaxWalkSpeed * Scale;
+		MoveComp->MaxWalkSpeedCrouched = BaseMaxWalkSpeed * Scale * MinerCrouchSpeedRatio;
 	}
 }
 
@@ -679,6 +812,10 @@ void AstudyCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComp
 
 		// T：开关头灯（矿洞里黑，和 E 分开一个键）
 		PlayerInputComponent->BindKey(EKeys::T, IE_Pressed, this, &AstudyCharacter::ToggleHeadLight);
+
+		// Hold Left Ctrl to crouch. Releasing requests a collision-safe stand-up.
+		PlayerInputComponent->BindKey(EKeys::LeftControl, IE_Pressed, this, &AstudyCharacter::OnCrouchPressed);
+		PlayerInputComponent->BindKey(EKeys::LeftControl, IE_Released, this, &AstudyCharacter::OnCrouchReleased);
 
 		// 对话：数字键选选项 / 输入数字，Enter 确认，Backspace 退格，Esc 取消
 		PlayerInputComponent->BindKey(EKeys::Zero, IE_Pressed, this, &AstudyCharacter::DialogDigit0);
@@ -1108,9 +1245,7 @@ void AstudyCharacter::SetHeadLightScale(float Scale)
 {
 	if (HeadLight)
 	{
-		// The percentage is the actual light multiplier, not a squared/UI-only value.
-		// The existing 100% baseline is unchanged (600 lumens by default); 200% is
-		// twice that baseline. T still controls visibility independently.
+		// Preserve the 600 lm baseline and the complete, linear 0–200% user scale.
 		const float BaseIntensity = FMath::Clamp(HeadLightIntensity, 0.f, BaseHeadLightLumensLimit);
 		const float IntensityScale = FMath::Clamp(FMath::IsFinite(Scale) ? Scale : 1.f,
 			0.f, UstudyGameInstance::MaxHeadLightScale);
@@ -1132,6 +1267,10 @@ void AstudyCharacter::ToggleHeadLight()
 void AstudyCharacter::ServerToggleHeadLight_Implementation()
 {
 	bHeadLightOn = !bHeadLightOn;
+	if (GetNetMode() == NM_Standalone)
+	{
+		if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>()) { GI->bStandaloneHeadLightOn = bHeadLightOn; }
+	}
 	OnRep_HeadLightOn();
 	ForceNetUpdate();
 

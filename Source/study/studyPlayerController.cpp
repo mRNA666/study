@@ -353,16 +353,16 @@ void AstudyPlayerController::RequestSellGoldToBuyer()
 	ServerRequestSellGoldToBuyer();
 }
 
-void AstudyPlayerController::RequestBorrowLoan(int32 Amount)
+void AstudyPlayerController::RequestBorrowLoan(int32 Amount, bool bBank)
 {
 	UE_LOG(LogTemp, Log, TEXT("[M2Economy] RequestBorrowLoan：本地请求借 %d 币"), Amount);
-	ServerRequestBorrowLoan(Amount);
+	ServerRequestBorrowLoan(Amount, bBank);
 }
 
-void AstudyPlayerController::RequestRepayLoan(int32 Amount)
+void AstudyPlayerController::RequestRepayLoan(int32 Amount, bool bBank)
 {
 	UE_LOG(LogTemp, Log, TEXT("[M2Economy] RequestRepayLoan：本地请求还 %d 币"), Amount);
-	ServerRequestRepayLoan(Amount);
+	ServerRequestRepayLoan(Amount, bBank);
 }
 
 void AstudyPlayerController::ServerRequestUnload_Implementation()
@@ -397,19 +397,19 @@ void AstudyPlayerController::ServerRequestSellGoldToBuyer_Implementation()
 	}
 }
 
-void AstudyPlayerController::ServerRequestBorrowLoan_Implementation(int32 Amount)
+void AstudyPlayerController::ServerRequestBorrowLoan_Implementation(int32 Amount, bool bBank)
 {
 	if (AstudyMultiplayerGameMode* GM = GetWorld() ? Cast<AstudyMultiplayerGameMode>(GetWorld()->GetAuthGameMode()) : nullptr)
 	{
-		GM->HandleBorrowLoanRequest(this, Amount);
+		GM->HandleBorrowLoanRequest(this, Amount, bBank);
 	}
 }
 
-void AstudyPlayerController::ServerRequestRepayLoan_Implementation(int32 Amount)
+void AstudyPlayerController::ServerRequestRepayLoan_Implementation(int32 Amount, bool bBank)
 {
 	if (AstudyMultiplayerGameMode* GM = GetWorld() ? Cast<AstudyMultiplayerGameMode>(GetWorld()->GetAuthGameMode()) : nullptr)
 	{
-		GM->HandleRepayLoanRequest(this, Amount);
+		GM->HandleRepayLoanRequest(this, Amount, bBank);
 	}
 }
 
@@ -730,6 +730,8 @@ void AstudyPlayerController::OpenM2MerchantPage(EStudyM2DialogPage Page, const F
 	}
 
 	M2DialogPage = Page;
+	const bool bBank = Merchant->IsBankManager();
+	const StudyRules::FLoanTerms Terms = StudyRules::LoanTerms(bBank);
 	const FString Title = Merchant->DisplayName.IsEmpty() ? FString(TEXT("商人")) : Merchant->DisplayName;
 	auto OpenOptions = [M2Char, Merchant, Title](const FString& Body, const TArray<FString>& Options)
 	{
@@ -792,15 +794,16 @@ void AstudyPlayerController::OpenM2MerchantPage(EStudyM2DialogPage Page, const F
 			OpenM2MerchantPage(EStudyM2DialogPage::MerchantMain, TEXT("贷款和还款已收工，只办理银行转账。"));
 			return;
 		}
-		const int32 Room = StudyRules::LoanRoom(PS->LoanBalance);
+		const int32 Room = StudyRules::LoanRoom(PS->LoanAt(bBank), Terms.Limit);
 		if (Room <= 0)
 		{
-			OpenM2EmergencyMineLoanPage();
+			if (bBank) { OpenM2MerchantPage(EStudyM2DialogPage::MerchantMain, TEXT("银行额度已用完，请先还款。")); }
+			else { OpenM2EmergencyMineLoanPage(); }
 			return;
 		}
 		FString Body = FString::Printf(
-			TEXT("最多还能借 %d 币。当前欠款 %d 币，手头现金 %d 币。\n日息 10%%，利滚利，每天 08:00 滚一次。\n\n要借多少？"),
-			Room, FMath::RoundToInt(PS->LoanBalance), PS->Cash);
+			TEXT("最多还能借 %d 币。当前欠款 %d 币，手头现金 %d 币。\n日息 %d%%，利滚利，每天 08:00 滚一次。\n\n要借多少？"),
+			Room, FMath::RoundToInt(PS->LoanAt(bBank)), PS->Cash, FMath::RoundToInt(Terms.DailyRate * 100.f));
 		AppendWarning(Body);
 		OpenNumber(Body, Room, TEXT("借"), TEXT("借款金额"), TEXT("币"), static_cast<float>(FMath::Min(1000, Room)));
 		return;
@@ -812,7 +815,7 @@ void AstudyPlayerController::OpenM2MerchantPage(EStudyM2DialogPage Page, const F
 			OpenM2MerchantPage(EStudyM2DialogPage::MerchantMain, TEXT("贷款和还款已收工，只办理银行转账。"));
 			return;
 		}
-		const int32 Owed = FMath::CeilToInt(PS->LoanBalance);
+		const int32 Owed = FMath::CeilToInt(PS->LoanAt(bBank));
 		const int32 Payable = FMath::Min(PS->Cash, Owed);
 		if (Owed <= 0)
 		{
@@ -913,24 +916,33 @@ void AstudyPlayerController::OpenM2MerchantPage(EStudyM2DialogPage Page, const F
 		}
 		return;
 	}
+	case EMerchantKind::BankManager:
 	case EMerchantKind::Banker:
 	{
 		if (GS->GetClockMinutes() >= StudyRules::DayEndMinutes - 0.01f)
 		{
+			if (!bBank)
+			{
+				OpenOptions(TEXT("放贷处已收工，明天再来吧。"), { TEXT("离开") });
+				return;
+			}
 			FString Body = FString::Printf(TEXT("贷款和还款已收工，银行行长仍可办理玩家间现金转账。\n\n当前现金：%d 币，手续费 0 币。"), PS->Cash);
 			AppendWarning(Body);
 			M2BankTransferMenuIndex = 0;
 			OpenOptions(Body, { TEXT("转账"), TEXT("离开") });
 			return;
 		}
-		const int32 Owed = FMath::CeilToInt(PS->LoanBalance);
-		const int32 Room = StudyRules::LoanRoom(PS->LoanBalance);
-		FString Body = StudyMerchantDialog::BankBody(PS->Cash, Owed, AstudyGameState::LoanLimit, Room, AstudyGameState::LoanDailyRate, StudyRules::LoanInterest(PS->LoanBalance));
+		const int32 Owed = FMath::CeilToInt(PS->LoanAt(bBank));
+		const int32 Room = StudyRules::LoanRoom(PS->LoanAt(bBank), Terms.Limit);
+		FString Body = StudyMerchantDialog::BankBody(PS->Cash, Owed, Terms.Limit, Room, Terms.DailyRate, StudyRules::LoanInterest(PS->LoanAt(bBank), Terms.DailyRate));
 		AppendWarning(Body);
-		Body += TEXT("\n\n银行行长也可办理玩家间现金转账，手续费 0 币。");
 		TArray<FString> Options = StudyMerchantDialog::BankOptions(Owed > 0);
-		M2BankTransferMenuIndex = Options.Num() - 1; // insert before Leave, preserve optional Repay
-		Options.Insert(TEXT("转账"), M2BankTransferMenuIndex);
+		if (bBank)
+		{
+			Body += TEXT("\n\n可办理玩家间现金转账，手续费 0 币。");
+			M2BankTransferMenuIndex = Options.Num() - 1;
+			Options.Insert(TEXT("转账"), M2BankTransferMenuIndex);
+		}
 		OpenOptions(Body, Options);
 		return;
 	}
@@ -1017,8 +1029,9 @@ bool AstudyPlayerController::HandleM2DialogOption(AMerchant* Merchant, int32 Ind
 		}
 		CloseM2MerchantState();
 		return true;
+	case EMerchantKind::BankManager:
 	case EMerchantKind::Banker:
-		if (M2BankTransferMenuIndex != INDEX_NONE && Index == M2BankTransferMenuIndex)
+		if (Merchant->IsBankManager() && M2BankTransferMenuIndex != INDEX_NONE && Index == M2BankTransferMenuIndex)
 		{
 			OpenM2BankTransferPage(EStudyM2DialogPage::BankerTransferRecipient);
 			return true;
@@ -1036,7 +1049,7 @@ bool AstudyPlayerController::HandleM2DialogOption(AMerchant* Merchant, int32 Ind
 		{
 			OpenM2MerchantPage(EStudyM2DialogPage::BankerBorrowAmount);
 		}
-		else if (Index == 1 && FMath::CeilToInt(PS->LoanBalance) > 0)
+		else if (Index == 1 && FMath::CeilToInt(PS->LoanAt(Merchant->IsBankManager())) > 0)
 		{
 			if (PS->Cash <= 0)
 			{
@@ -1072,6 +1085,7 @@ bool AstudyPlayerController::HandleM2DialogNumber(AMerchant* Merchant, float Val
 		return false;
 	}
 
+	const bool bBank = Merchant->IsBankManager();
 	if (HandleM2BankTransferNumber(Value))
 	{
 		return true;
@@ -1086,7 +1100,7 @@ bool AstudyPlayerController::HandleM2DialogNumber(AMerchant* Merchant, float Val
 
 	if (M2DialogPage == EStudyM2DialogPage::BankerBorrowAmount)
 	{
-		const int32 Room = StudyRules::LoanRoom(PS->LoanBalance);
+		const int32 Room = StudyRules::LoanRoom(PS->LoanAt(bBank), StudyRules::LoanTerms(bBank).Limit);
 		const int32 Amount = FMath::RoundToInt(Value);
 		if (Room <= 0 || Amount <= 0 || Amount > Room)
 		{
@@ -1095,12 +1109,12 @@ bool AstudyPlayerController::HandleM2DialogNumber(AMerchant* Merchant, float Val
 			return true;
 		}
 		CloseM2MerchantState();
-		RequestBorrowLoan(Amount);
+		RequestBorrowLoan(Amount, bBank);
 		return true;
 	}
 	if (M2DialogPage == EStudyM2DialogPage::BankerRepayAmount)
 	{
-		const int32 Owed = FMath::CeilToInt(PS->LoanBalance);
+		const int32 Owed = FMath::CeilToInt(PS->LoanAt(Merchant->IsBankManager()));
 		const int32 Payable = FMath::Min(PS->Cash, Owed);
 		const int32 Amount = FMath::RoundToInt(Value);
 		if (Payable <= 0 || Amount <= 0 || Amount > Payable)
@@ -1110,7 +1124,7 @@ bool AstudyPlayerController::HandleM2DialogNumber(AMerchant* Merchant, float Val
 			return true;
 		}
 		CloseM2MerchantState();
-		RequestRepayLoan(Amount);
+		RequestRepayLoan(Amount, bBank);
 		return true;
 	}
 	return false;

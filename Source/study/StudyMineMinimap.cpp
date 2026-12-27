@@ -12,7 +12,7 @@ namespace
 	constexpr double PixelsPerCm = .085;
 	constexpr int32 CellRange = 17;
 	const FLinearColor Outline(.13f, .66f, .62f, .85f);
-	const FLinearColor Gold(1.f, .67f, .18f, 1.f);
+	const FLinearColor MinimapElevatorGold(1.f, .67f, .18f, 1.f);
 	const FLinearColor GuideColor(.66f, .87f, 1.f, 1.f);
 	struct FMapCell
 	{
@@ -156,12 +156,12 @@ private:
 				Line(6, {FVector2f(P+FVector2D(0,-4)),FVector2f(P+FVector2D(4,0)),FVector2f(P+FVector2D(0,4)),FVector2f(P+FVector2D(-4,0)),FVector2f(P+FVector2D(0,-4))}, Color, 1.8f);
 			}
 		};
-		Service(AMineGenerator::ContinuousElevatorOffset(), Gold);
+		Service(AMineGenerator::ContinuousElevatorOffset(), MinimapElevatorGold);
 		const double Rad = FMath::DegreesToRadians(double(Heading));
 		const FVector2D Fwd(FMath::Sin(Rad), -FMath::Cos(Rad)), Right(-Fwd.Y,Fwd.X);
 		Line(7, {FVector2f(Mid+Fwd*8),FVector2f(Mid-Fwd*5+Right*4),FVector2f(Mid-Fwd*2),FVector2f(Mid-Fwd*5-Right*4),FVector2f(Mid+Fwd*8)}, FLinearColor::White, 2.f);
-		Box(8, FVector2D(12, Size.Y-19), FVector2D(6,6), Gold);
-		Label(8, FVector2D(23, Size.Y-24), TEXT("Elevator"), Gold);
+		Box(8, FVector2D(12, Size.Y-19), FVector2D(6,6), MinimapElevatorGold);
+		Label(8, FVector2D(23, Size.Y-24), TEXT("Elevator"), MinimapElevatorGold);
 		Line(8, {FVector2f(Size.X-55,Size.Y-14),FVector2f(Size.X-55+5*100*PixelsPerCm,Size.Y-14)}, Outline, 2.f);
 		Label(8, FVector2D(Size.X-53, Size.Y-29), TEXT("5 m"), Outline);
 		return Layer + 8;

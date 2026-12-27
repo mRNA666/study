@@ -38,7 +38,7 @@ class AstudyCharacter : public ACharacter
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
 	UCameraComponent* FirstPersonCameraComponent;
 
-	/** 角色蓝图缺少第三人称网格时，其他玩家看到的模板机器人。 */
+	/** 角色蓝图未指定第三人称网格时显示的矿工，保留原组件名以兼容已有蓝图。 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<USkeletalMeshComponent> MultiplayerMannequinBody;
 
@@ -78,12 +78,23 @@ class AstudyCharacter : public ACharacter
 	UPROPERTY(Transient)
 	TObjectPtr<UAnimSequence> MiningTPIdle;
 	UPROPERTY(Transient)
+	TObjectPtr<UAnimSequence> MiningTPCrouchIdle;
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimSequence> MiningTPCrouchSwing;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UAnimSequence>> MiningTPCrouchWalk;
+	// The looping presentation montage may contain standing idle or crouch pose/locomotion.
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimSequence> ActiveMiningTPLoop;
+	bool bMiningTPSwingWasCrouched = false;
+	UPROPERTY(Transient)
 	TObjectPtr<UAnimMontage> MiningTPIdleMontage;
 	UPROPERTY(Transient)
 	TObjectPtr<UAnimMontage> MiningTPSwingMontage;
 
 	FTimerHandle MiningFPIdleTimer;
 	int32 DisplayedMiningToolLevel = INDEX_NONE;
+	int32 DisplayedMinerColor = INDEX_NONE;
 	bool bMiningArmsLocallyActive = false;
 	double LastMiningFPSwingTime = -1000.0;
 
@@ -227,7 +238,7 @@ protected:
 
 	/** 头灯现在是开着的吗 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_HeadLightOn, Category = "HeadLight")
-	bool bHeadLightOn = true;
+	bool bHeadLightOn = false;
 
 	UFUNCTION()
 	void OnRep_HeadLightOn();
@@ -274,11 +285,15 @@ public:
 	 * HUD 每帧调用：面板 / 对话 / 暂停菜单 / 加载 / 结算 期间把 E、跳跃、挖掘挡掉。
 	 * 移动和视角不在这里管 —— 那两个是 PlayerController 的 IgnoreMove/Look 锁。
 	 */
-	void SetGameplayInputBlocked(bool bBlocked) { bGameplayInputBlocked = bBlocked; }
+	void SetGameplayInputBlocked(bool bBlocked);
 	bool IsGameplayInputBlocked() const { return bGameplayInputBlocked; }
 
 	/** HUD 每帧写：面板/对话/菜单/加载/结算期间禁止 E / 跳 / 挖 */
 	bool bGameplayInputBlocked = false;
+	bool bCrouchInputHeld = false;
+	void OnCrouchPressed();
+	void OnCrouchReleased();
+	void RefreshStanceView();
 
 	/** 仅 -M1NetSmoke 测试时用：控制 [M1Smoke] 位置日志的频率 */
 	float NextNetSmokeLogTime = 0.f;
@@ -596,6 +611,10 @@ protected:
 
 	/** 初始化：套头灯参数、记住相机的原始相对位置 */
 	virtual void PreRegisterAllComponents() override;
+	virtual void PostInitializeComponents() override;
+	virtual void OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
+	virtual void OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
+	void ApplyMinerStature();
 	virtual void BeginPlay() override;
 	virtual void PawnClientRestart() override;
 	virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;

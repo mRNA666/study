@@ -43,7 +43,9 @@ enum class EMerchantKind : uint8
 	Banker UMETA(DisplayName = "黑社会"),
 
 	/** 铁匠：逐级升级玩家的挖掘工具。 */
-	Blacksmith UMETA(DisplayName = "铁匠")
+	Blacksmith UMETA(DisplayName = "铁匠"),
+
+	BankManager UMETA(DisplayName = "银行行长")
 };
 
 /**
@@ -126,6 +128,7 @@ public:
 	float InteractRadiusCm = 250.f;
 
 	static constexpr float NpcInteractionReachCm = 250.f;
+	bool IsBankManager() const { return Kind == EMerchantKind::BankManager; }
 	bool IsNpc() const { return Kind != EMerchantKind::Bed && Kind != EMerchantKind::Roulette; }
 	/** These four roles use the original UI callbacks in either mode. */
 	bool UsesSharedEconomyDialog() const { return Kind == EMerchantKind::SellGold || Kind == EMerchantKind::LegitBuyer

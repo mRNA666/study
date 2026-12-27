@@ -82,6 +82,12 @@ public:
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Economy")
 	float LoanBalance = 0.f;
 
+	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Multiplayer")
+	float BankLoanBalance = 0.f;
+
+	float LoanAt(bool bBank) const { return bBank ? BankLoanBalance : LoanBalance; }
+	float TotalLoanBalance() const { return LoanBalance + BankLoanBalance; }
+
 	/** 本次正规买家窗口是否还没抽检过（每人各自的新手保护） */
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|Market")
 	bool bBuyerFirstPass = true;

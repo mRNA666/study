@@ -1,12 +1,13 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "StudyGameRules.h"
 
 namespace StudyDailyReport
 {
 	// Both modes feed the original morning bulletin layout from their own settled state.
 	inline FString Compose(int32 FinishedDay, const TArray<FString>& Events, int32 Omitted,
-		int64 Assets, int32 Rank, int32 RankYesterday, int32 LoanOwed,
-		int32 DailyLoanInterest, int32 DailyLoanRatePercent, const FString& TodayOutlook)
+		int64 Assets, int32 Rank, int32 RankYesterday, float LoanBalance,
+		float BankLoanBalance, const FString& TodayOutlook)
 	{
 		FString Body = FString::Printf(TEXT("第 %d 天 · 收工\n\n"), FinishedDay);
 		if (Events.IsEmpty())
@@ -28,10 +29,13 @@ namespace StudyDailyReport
 			else if (Rank > RankYesterday) { Body += FString::Printf(TEXT("（↓%d）"), Rank - RankYesterday); }
 			else { Body += TEXT("（没变）"); }
 		}
-		if (LoanOwed > 0)
+		for (bool bBank : {false, true})
 		{
-			Body += FString::Printf(TEXT("\n欠黑社会 %d 币（日息 %d%%，明天还会 +%d）"),
-				LoanOwed, DailyLoanRatePercent, DailyLoanInterest);
+			const float Balance = bBank ? BankLoanBalance : LoanBalance;
+			if (Balance < 1.f) { continue; }
+			const StudyRules::FLoanTerms Terms = StudyRules::LoanTerms(bBank);
+			Body += FString::Printf(TEXT("\n欠%s %d 币（日息 %d%%，明天还会 +%d）"), Terms.Lender,
+				FMath::RoundToInt(Balance), FMath::RoundToInt(Terms.DailyRate * 100.f), StudyRules::LoanInterest(Balance, Terms.DailyRate));
 		}
 		Body += TodayOutlook;
 		return Body;

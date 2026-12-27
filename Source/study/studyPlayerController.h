@@ -114,10 +114,10 @@ public:
 	void RequestSellGoldToBuyer();
 
 	UFUNCTION(BlueprintCallable, Category = "Study|Match")
-	void RequestBorrowLoan(int32 Amount);
+	void RequestBorrowLoan(int32 Amount, bool bBank = false);
 
 	UFUNCTION(BlueprintCallable, Category = "Study|Match")
-	void RequestRepayLoan(int32 Amount);
+	void RequestRepayLoan(int32 Amount, bool bBank = false);
 
 	/** M2：E 交互时由角色调用，打开与该商人同风格的对话页。 */
 	bool BeginM2MerchantInteraction(AMerchant* Merchant, AstudyCharacter* InCharacter);
@@ -315,10 +315,10 @@ protected:
 	void ServerRequestSellGoldToBuyer();
 
 	UFUNCTION(Server, Reliable)
-	void ServerRequestBorrowLoan(int32 Amount);
+	void ServerRequestBorrowLoan(int32 Amount, bool bBank);
 
 	UFUNCTION(Server, Reliable)
-	void ServerRequestRepayLoan(int32 Amount);
+	void ServerRequestRepayLoan(int32 Amount, bool bBank);
 
 	UFUNCTION(Server, Reliable)
 	void ServerRequestBankTransfer(AMerchant* Banker, AstudyMultiplayerPlayerState* Recipient,

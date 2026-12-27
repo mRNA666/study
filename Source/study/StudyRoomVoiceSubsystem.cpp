@@ -38,6 +38,10 @@ namespace
 
 void UStudyProximityTalker::UpdatePlayback(USceneComponent* Source, USoundAttenuation* SpatialSettings, float Gain)
 {
+	if (!IsValid(Source) || Settings.ComponentToAttachTo != Source || Gain <= 0.f)
+	{
+		ClearMeter();
+	}
 	Settings.ComponentToAttachTo = Source;
 	Settings.AttenuationSettings = SpatialSettings;
 	DesiredGain = IsValid(Source) ? FMath::Clamp(Gain, 0.f, 1.f) : 0.f;
@@ -63,7 +67,15 @@ void UStudyProximityTalker::ApplyPlayback()
 
 void UStudyProximityTalker::OnTalkingBegin(UAudioComponent* AudioComponent)
 {
+	DetachMeter();
 	ActiveAudio = AudioComponent;
+	if (IsValid(AudioComponent))
+	{
+		// This is UE's decoded REMOTE playback component, never a local capture device.
+		// USynthComponent already subscribes before playback begins, enabling this game-thread envelope.
+		EnvelopeHandle = AudioComponent->OnAudioSingleEnvelopeValueNative.AddUObject(
+			this, &UStudyProximityTalker::OnPlaybackEnvelope);
+	}
 	AppliedGain = -1.f;
 	if (AudioComponent && Settings.AttenuationSettings)
 	{
@@ -75,9 +87,66 @@ void UStudyProximityTalker::OnTalkingBegin(UAudioComponent* AudioComponent)
 
 void UStudyProximityTalker::OnTalkingEnd()
 {
-	ActiveAudio.Reset();
+	DetachMeter();
 	AppliedGain = -1.f;
 	Super::OnTalkingEnd();
+}
+
+void UStudyProximityTalker::ClearMeter()
+{
+	LastEnvelopeAt = -1.0;
+	LastVoicedAt = -1.0;
+	DisplayEnvelope = 0.f;
+}
+
+void UStudyProximityTalker::DetachMeter()
+{
+	if (UAudioComponent* Audio = ActiveAudio.Get())
+	{
+		Audio->OnAudioSingleEnvelopeValueNative.Remove(EnvelopeHandle);
+	}
+	EnvelopeHandle.Reset();
+	ActiveAudio.Reset();
+	ClearMeter();
+}
+
+void UStudyProximityTalker::OnComponentDestroyed(bool bDestroyingHierarchy)
+{
+	DetachMeter();
+	Super::OnComponentDestroyed(bDestroyingHierarchy);
+}
+
+void UStudyProximityTalker::OnPlaybackEnvelope(const UAudioComponent* Source, const USoundWave*, float Amplitude)
+{
+	if (Source != ActiveAudio.Get() || DesiredGain <= 0.f || !FMath::IsFinite(Amplitude))
+	{
+		return;
+	}
+	const double Now = FPlatformTime::Seconds();
+	const bool bRecent = LastVoicedAt >= 0.0 && Now - LastVoicedAt < 0.16;
+	// Hysteresis admits softer syllable tails once speech opens the gate, but not an open silent PTT.
+	if (Amplitude >= (bRecent ? 0.003f : 0.007f))
+	{
+		LastVoicedAt = Now;
+	}
+	const bool bVoiced = LastVoicedAt >= 0.0 && Now - LastVoicedAt < 0.16;
+	const float Db = 20.f * FMath::LogX(10.f, FMath::Max(Amplitude, 0.00001f));
+	const float Target = bVoiced ? FMath::Clamp((Db + 51.f) / 37.f, 0.f, 1.f) : 0.f;
+	const float Dt = LastEnvelopeAt >= 0.0 ? float(FMath::Clamp(Now - LastEnvelopeAt, 0.0, 0.20)) : 0.025f;
+	const float TimeConstant = Target > DisplayEnvelope ? 0.025f : 0.085f;
+	DisplayEnvelope += (Target - DisplayEnvelope) * (1.f - FMath::Exp(-Dt / TimeConstant));
+	LastEnvelopeAt = Now;
+}
+
+float UStudyProximityTalker::GetSpeechDisplayLevel(double Now) const
+{
+	if (!ActiveAudio.IsValid() || DesiredGain <= 0.f || LastVoicedAt < 0.0 || LastEnvelopeAt < 0.0)
+	{
+		return 0.f;
+	}
+	// A timed-out packet stream must never leave a badge frozen, even if End arrives late.
+	const float Fade = float(FMath::Clamp((0.22 - (Now - LastVoicedAt)) / 0.08, 0.0, 1.0));
+	return DisplayEnvelope * Fade;
 }
 
 bool UStudyRoomVoiceSubsystem::DoesSupportWorldType(EWorldType::Type WorldType) const
@@ -266,6 +335,26 @@ float UStudyRoomVoiceSubsystem::PlayerVoiceGain(const AstudyMultiplayerPlayerSta
 	return FMath::Square(1.f - T);
 }
 
+float UStudyRoomVoiceSubsystem::GetRemoteSpeechLevel(const AstudyMultiplayerPlayerState& Speaker) const
+{
+	const UWorld* World = GetWorld();
+	APlayerController* PC = LocalController.Get();
+	const AstudyMultiplayerPlayerState* Listener = PC ? PC->GetPlayerState<AstudyMultiplayerPlayerState>() : nullptr;
+	const AstudyGameState* State = World ? World->GetGameState<AstudyGameState>() : nullptr;
+	const UstudyGameInstance* GI = World ? Cast<UstudyGameInstance>(World->GetGameInstance()) : nullptr;
+	if (!bEnteredRoom || !bRoomVoiceReady || !Voice.IsValid() || !World || World->IsPaused() || !State ||
+		!IsVoicePhase(*State) || !GI || !GI->bMultiplayerMode || GI->bRoomTravelPending || GI->bWaitingForHostJoin ||
+		LocalUserIndex < 0 || !Listener || Listener == &Speaker || !Speaker.IsAlive() || !Speaker.GetUniqueId().IsValid() ||
+		PlayerVoiceGain(*Listener, Speaker) <= 0.f)
+	{
+		return 0.f;
+	}
+	const FUniqueNetIdPtr Id = Speaker.GetUniqueId().GetUniqueNetId();
+	if (!Id.IsValid() || PC->IsPlayerMuted(*Id) || Voice->IsMuted(uint32(LocalUserIndex), *Id)) { return 0.f; }
+	const UStudyProximityTalker* Talker = Talkers.FindRef(Id->ToString());
+	return IsValid(Talker) && Talker->GetOwner() == &Speaker ? Talker->GetSpeechDisplayLevel(FPlatformTime::Seconds()) : 0.f;
+}
+
 void UStudyRoomVoiceSubsystem::RefreshRemoteTalkers(AstudyGameState& State,
 	AstudyMultiplayerPlayerState& LocalState, APlayerController& PC)
 {
@@ -292,6 +381,13 @@ void UStudyRoomVoiceSubsystem::RefreshRemoteTalkers(AstudyGameState& State,
 		const FString Key = Id->ToString();
 		CurrentIds.Add(Key);
 		UStudyProximityTalker* Talker = Talkers.FindRef(Key);
+		// Reconnect/seamless travel may assign the same NetId to a new PlayerState.
+		if (IsValid(Talker) && Talker->GetOwner() != Remote)
+		{
+			Talker->UpdatePlayback(nullptr, SpatialAttenuation, 0.f);
+			Talker->DestroyComponent();
+			Talker = nullptr;
+		}
 		if (!IsValid(Talker))
 		{
 			Talker = NewObject<UStudyProximityTalker>(Remote);
@@ -307,7 +403,7 @@ void UStudyRoomVoiceSubsystem::RefreshRemoteTalkers(AstudyGameState& State,
 		const float Gain = IsVoicePhase(State) ? PlayerVoiceGain(LocalState, *Remote) : 0.f;
 		USceneComponent* Source = Remote->GetPawn() ? Remote->GetPawn()->GetRootComponent() : nullptr;
 		Talker->UpdatePlayback(Source, SpatialAttenuation, Gain);
-		if (Gain > 0.01f && Voice.IsValid() && Voice->IsRemotePlayerTalking(*Id))
+		if (GetRemoteSpeechLevel(*Remote) > 0.01f)
 		{
 			Speaking.Add(Remote->GetPlayerName());
 		}

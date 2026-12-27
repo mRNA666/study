@@ -18,7 +18,22 @@ namespace StudyRules
 	inline constexpr float BuyerQuotaMinPerWindow = 300.f;
 	inline constexpr int32 LateReturnFee = 2000;
 	inline constexpr float LoanDailyRate = .10f;
-	inline constexpr int32 LoanLimit = 20000;
+	inline constexpr int32 LoanLimit = 100000;
+	inline constexpr int32 BankLoanLimit = 20000;
+	inline constexpr float BankLoanDailyRate = .04f;
+
+	struct FLoanTerms
+	{
+		int32 Limit;
+		float DailyRate;
+		const TCHAR* Lender;
+	};
+
+	inline FLoanTerms LoanTerms(bool bBank)
+	{
+		return bBank ? FLoanTerms{ BankLoanLimit, BankLoanDailyRate, TEXT("银行") }
+			: FLoanTerms{ LoanLimit, LoanDailyRate, TEXT("黑社会") };
+	}
 	inline constexpr int32 RouletteGreenPayout = 36;
 	inline constexpr int32 BasePricePerGram = 1000;
 	inline constexpr int32 BrassPricePerGram = 40;
@@ -77,14 +92,14 @@ namespace StudyRules
 		return FMath::Min(1.f, Multiplier + DeltaSeconds * .0012f);
 	}
 
-	inline int32 LoanRoom(float Balance)
+	inline int32 LoanRoom(float Balance, int32 Limit = LoanLimit)
 	{
-		return FMath::Max(0, LoanLimit - FMath::RoundToInt(Balance));
+		return FMath::Max(0, Limit - FMath::RoundToInt(Balance));
 	}
 
-	inline int32 LoanInterest(float Balance)
+	inline int32 LoanInterest(float Balance, float Rate = LoanDailyRate)
 	{
-		return FMath::RoundToInt(Balance * LoanDailyRate);
+		return FMath::RoundToInt(Balance * Rate);
 	}
 
 	inline int32 RepaymentAmount(int32 Requested, int32 Cash, float Balance)
@@ -99,9 +114,9 @@ namespace StudyRules
 		return Remaining < 1.f ? 0.f : Remaining;
 	}
 
-	inline bool TryBorrowLoan(int32& Cash, float& Balance, int32 Amount)
+	inline bool TryBorrowLoan(int32& Cash, float& Balance, int32 Amount, int32 Limit = LoanLimit)
 	{
-		if (Amount <= 0 || !FMath::IsFinite(Balance) || Amount > LoanRoom(Balance)
+		if (Amount <= 0 || !FMath::IsFinite(Balance) || Amount > LoanRoom(Balance, Limit)
 			|| static_cast<int64>(Cash) + Amount > MAX_int32) { return false; }
 		Cash += Amount;
 		Balance += static_cast<float>(Amount);

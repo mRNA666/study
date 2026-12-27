@@ -82,9 +82,9 @@ public:
 	/** 服务器权威入口：把库存黄金按正规价卖给正规买家（双数日、共享配额、无掺假这一轮）。 */
 	bool HandleSellGoldToBuyerRequest(APlayerController* Requester);
 
-	/** 服务器权威入口：向黑社会借款 / 还款。 */
-	bool HandleBorrowLoanRequest(APlayerController* Requester, int32 Amount);
-	bool HandleRepayLoanRequest(APlayerController* Requester, int32 Amount);
+	/** 服务器权威入口：银行和放贷处借款 / 还款。 */
+	bool HandleBorrowLoanRequest(APlayerController* Requester, int32 Amount, bool bBank = false);
+	bool HandleRepayLoanRequest(APlayerController* Requester, int32 Amount, bool bBank = false);
 	/** Server-authoritative, fee-free player cash transfer at the camp bank. */
 	bool HandleBankTransferRequest(APlayerController* Requester, AMerchant* Banker,
 		AstudyMultiplayerPlayerState* Recipient, int32 RecipientSlot, int32 Amount);

@@ -45,6 +45,7 @@ void AstudyMultiplayerPlayerState::InitializeForMatch(int32 InSlot)
 	RoomMorningReports.Reset();
 	FenceFavor = AstudyGameState::StartingFenceFavor;
 	LoanBalance = 0.f;
+	BankLoanBalance = 0.f;
 	bBuyerFirstPass = true;
 	bBuyerRejectedToday = false;
 
@@ -101,6 +102,10 @@ void AstudyMultiplayerPlayerState::BeginNewDayOnServer()
 
 	const bool bWasReady = bReady;
 	const bool bWasInMine = Zone != EStudyPlayerZone::Camp;
+	if (BankLoanBalance >= 1.f)
+	{
+		BankLoanBalance *= 1.f + StudyRules::BankLoanDailyRate;
+	}
 	const float LoanBefore = LoanBalance;
 	float LoanInterest = 0.f;
 	if (LoanBalance >= 1.f)
@@ -262,6 +267,7 @@ void AstudyMultiplayerPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimePr
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, HandicraftBag);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, FenceFavor);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, LoanBalance);
+	DOREPLIFETIME(AstudyMultiplayerPlayerState, BankLoanBalance);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, bBuyerFirstPass);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, bBuyerRejectedToday);
 
