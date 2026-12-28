@@ -131,6 +131,11 @@ public:
 	UPROPERTY(ReplicatedUsing = OnRep_ReadyPlayerCount, BlueprintReadOnly, Category = "Match")
 	int32 ReadyPlayerCount = 0;
 
+	UPROPERTY(Replicated)
+	int32 ReadyTarget = 0;
+
+	bool AllPresentReady() const { return ReadyTarget > 0 && ReadyPlayerCount == ReadyTarget; }
+
 	UFUNCTION(BlueprintPure, Category = "Match")
 	EGamePhase GetPhase() const { return Phase; }
 

@@ -280,7 +280,7 @@ protected:
 
 	/** 客户端 -> 服务器的准备请求。服务器只认这条连接对应的 PlayerState。 */
 	UFUNCTION(Server, Reliable)
-	void ServerSetReady(bool bWantsReady);
+	void ServerSetReady(bool bWantsReady, FVector BedHint);
 
 	/** 客户端 -> 服务器的下矿 / 回营地请求。服务器只认这条连接对应的 PlayerState。 */
 	UFUNCTION(Server, Reliable)

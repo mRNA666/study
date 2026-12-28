@@ -66,6 +66,7 @@ void AstudyMultiplayerPlayerState::InitializeForMatch(int32 InSlot)
 	MyTrips = 0;
 	RouletteProfit = 0;
 
+	SleepBed.SetScale3D(FVector::ZeroVector);
 	bReady = false;
 	bAlive = true;
 
@@ -113,6 +114,7 @@ void AstudyMultiplayerPlayerState::BeginNewDayOnServer()
 		LoanBalance *= (1.f + AstudyGameState::LoanDailyRate);
 		LoanInterest = LoanBalance - LoanBefore;
 	}
+	SleepBed.SetScale3D(FVector::ZeroVector);
 	bReady = false;
 
 	// 只清当日状态。现金、金重、工艺品背包、好感、存活与赛季统计都不动；
@@ -169,7 +171,9 @@ void AstudyMultiplayerPlayerState::SetReadyOnServer(bool bInReady)
 		return;
 	}
 
+	if (!bInReady) { SleepBed.SetScale3D(FVector::ZeroVector); }
 	bReady = bInReady;
+	ForceNetUpdate();
 	OnRep_Ready();
 }
 
@@ -290,5 +294,6 @@ void AstudyMultiplayerPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimePr
 
 	// 每人准备 / 存活
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, bReady);
+	DOREPLIFETIME(AstudyMultiplayerPlayerState, SleepBed);
 	DOREPLIFETIME(AstudyMultiplayerPlayerState, bAlive);
 }

@@ -159,6 +159,12 @@ public:
 	UPROPERTY(ReplicatedUsing = OnRep_Ready, BlueprintReadOnly, Category = "Player|State")
 	bool bReady = false;
 
+	// Camp bed anchor selected by the server. Zero scale means no bed.
+	UPROPERTY(Replicated)
+	FTransform SleepBed = FTransform(FQuat::Identity, FVector::ZeroVector, FVector::ZeroVector);
+
+	bool IsInBed() const { return bConnectedToRoom && bReady && !SleepBed.GetScale3D().IsNearlyZero(); }
+
 	/** 是否仍具备本局参与资格；掉线不表示淘汰，连接状态由 bConnectedToRoom 单独表示。 */
 	UPROPERTY(Replicated, BlueprintReadOnly, Category = "Player|State")
 	bool bAlive = true;

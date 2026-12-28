@@ -20,7 +20,7 @@ struct FStreamableHandle;
  *   - 使用 AstudyGameState 保存共享状态，在 InitGameState 里初始化整局；
  *   - 服务器推进共享时钟（8:00 -> 20:00，1 真实秒 = 1 游戏分钟）；
  *   - 接收客户端的“准备/取消准备”请求，以连接对应的 PlayerState 为准写状态；
- *   - 四名真人全部准备 -> 服务器清当日状态并换到下一天 08:00。
+ *   - 在线玩家全部准备 -> 服务器清当日状态并换到下一天 08:00。
  *
  * M2 共享世界阶段再增加：
  *   - 使用 Camp 持久关卡和 Mine1 流送子关卡，进出矿只传送单个玩家；
@@ -55,7 +55,7 @@ public:
 	 * 目标 PlayerState 从 Requester 连接取，不接受客户端指定座位号或现金等数值。
 	 * @return 请求是否通过了服务器校验（重复设置同一值视为成功且幂等）。
 	 */
-	bool HandleReadyRequest(APlayerController* Requester, bool bWantsReady);
+	bool HandleReadyRequest(APlayerController* Requester, bool bWantsReady, FVector BedHint = FVector::ZeroVector);
 
 	/**
 	 * 服务器权威入口：下矿 / 提前回营地请求（原型阶段由 HUD 按钮或 G 键触发）。
@@ -123,7 +123,7 @@ private:
 	/** 只有服务器调用：每 Tick 把共享时钟推到 20:00 封顶。 */
 	void TickSharedClock(float DeltaSeconds);
 
-	/** 只有服务器调用：确认 4 人全准备后换天，并清每人的当日状态。 */
+	/** 只有服务器调用：确认在线玩家全部准备后换天，并清每人的当日状态。 */
 	bool TryAdvanceDay();
 
 	struct FM2DailyEvent
@@ -139,7 +139,7 @@ private:
 	void AddM2DailyEvent(AstudyMultiplayerPlayerState* Subject, const FString& Event);
 	void DispatchM2MorningReports(int32 FinishedDay, const TMap<AstudyMultiplayerPlayerState*, int32>& InterestByPlayer);
 
-	/** 准备大厅：4 名真人全部准备后，重置为第 1 天 08:00 并正式开始计时。 */
+	/** 准备大厅：在线玩家全部准备后，重置为第 1 天 08:00 并正式开始计时。 */
 	void StartMatchFromWaitingRoom();
 
 	/** 仅旧冒烟的兼容入口：命令行带旧 M2 冒烟标志时，四人到齐后自动过大厅直接开局。 */
@@ -164,6 +164,7 @@ private:
 	void TickPendingMineEntries();
 	void CancelPendingMineEntries(int32 MineIndex = INDEX_NONE);
 	void TickMinePreparation();
+	double AllAsleepSince = -1.0;
 	double NextDayMineResetAt = -1.0;
 	double FinalMineCleanupAt = -1.0;
 	bool CompleteMineEntry(APlayerController* Requester, int32 MineIndex, bool bEmergencyLoan);

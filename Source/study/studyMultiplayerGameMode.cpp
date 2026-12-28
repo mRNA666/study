@@ -1,4 +1,6 @@
 #include "studyMultiplayerGameMode.h"
+#include "StudyLanRoomSubsystem.h"
+#include "Misc/ScopeExit.h"
 #include "studyMultiplayerPlayerState.h"
 #include "studyGameState.h"
 #include "studyPlayerController.h"
@@ -244,12 +246,16 @@ void AstudyMultiplayerGameMode::Tick(float DeltaSeconds)
 	// the server has completed the 20:00 mining/late-return processing, even without another RPC.
 	if (const AstudyGameState* GS = GetGameState<AstudyGameState>())
 	{
-		if (GS->GetPhase() == EGamePhase::InProgress && GS->GetDayIndex() >= AstudyGameState::TotalDays
-			&& GS->GetClockMinutes() >= AstudyGameState::DayEndMinutes - 0.01f
-			&& GS->GetReadyPlayerCount() == MaxStudyPlayers)
+		// Logout may leave everyone ready without another button press.
+		if (GS->GetPhase() == EGamePhase::WaitingToStart && GS->AllPresentReady())
 		{
-			TryAdvanceDay();
+			StartMatchFromWaitingRoom();
 		}
+		const bool bSleep = GS->GetPhase() == EGamePhase::InProgress && GS->AllPresentReady()
+			&& (GS->GetDayIndex() < AstudyGameState::TotalDays || GS->GetClockMinutes() >= AstudyGameState::DayEndMinutes - 0.01f);
+		if (!bSleep) { AllAsleepSince = -1.0; }
+		else if (AllAsleepSince < 0.0) { AllAsleepSince = GetWorld()->GetTimeSeconds(); }
+		else if (GetWorld()->GetTimeSeconds() - AllAsleepSince >= 1.15) { TryAdvanceDay(); }
 	}
 
 	const float Now = GetWorld()->GetTimeSeconds();
@@ -411,7 +417,7 @@ void AstudyMultiplayerGameMode::LogServerSnapshot(const TCHAR* Label) const
 	UE_LOG(LogTemp, Log,
 		TEXT("[M2][%s] Server：Phase=%d Day=%d Clock=%.2f Ready=%d/%d Rate=%.3f Multiplier=%.3f Strict=%.3f Quota=%.1f ShelfDay=%d Shelf=%d"),
 		Label, static_cast<int32>(GS->GetPhase()), GS->GetDayIndex(), GS->GetClockMinutes(),
-		GS->GetReadyPlayerCount(), MaxStudyPlayers,
+		GS->GetReadyPlayerCount(), GS->ReadyTarget,
 		GS->BlackMarketDailyRate, GS->BlackMarketMultiplier, GS->FenceStrictness,
 		GS->BuyerQuotaGrams, GS->ShelfDay, GS->Shelf.Num());
 
@@ -435,7 +441,7 @@ void AstudyMultiplayerGameMode::LogServerSnapshot(const TCHAR* Label) const
 	}
 }
 
-bool AstudyMultiplayerGameMode::HandleReadyRequest(APlayerController* Requester, bool bWantsReady)
+bool AstudyMultiplayerGameMode::HandleReadyRequest(APlayerController* Requester, bool bWantsReady, FVector BedHint)
 {
 	if (!HasAuthority() || !Requester)
 	{
@@ -486,10 +492,9 @@ bool AstudyMultiplayerGameMode::HandleReadyRequest(APlayerController* Requester,
 		PS->SetReadyOnServer(bWantsReady);
 		const int32 LobbyReadyCount = GS->RefreshReadyPlayerCount();
 		UE_LOG(LogTemp, Log, TEXT("[M2Lobby] %s(slot %d) -> ready=%d | 准备开局 %d/%d"),
-			*PS->GetPlayerName(), Slot, bWantsReady ? 1 : 0, LobbyReadyCount, MaxStudyPlayers);
+			*PS->GetPlayerName(), Slot, bWantsReady ? 1 : 0, LobbyReadyCount, GS->ReadyTarget);
 
-		if (bWantsReady && LobbyReadyCount == MaxStudyPlayers
-			&& GetNumPlayers() == MaxStudyPlayers && HasFourValidPlayers())
+		if (bWantsReady && GS->AllPresentReady())
 		{
 			StartMatchFromWaitingRoom();
 		}
@@ -512,17 +517,45 @@ bool AstudyMultiplayerGameMode::HandleReadyRequest(APlayerController* Requester,
 		return true;
 	}
 
-	// 只信 Requester 连接对应的 PlayerState；请求里只有 bool，不接收客户端传来的座位号或钱数。
+	// Only use the hint to choose among real nearby, unoccupied camp beds.
+	if (bWantsReady && Requester->GetPawn())
+	{
+		AMerchant* Selected = nullptr;
+		double Best = TNumericLimits<double>::Max();
+		const FVector Reference = BedHint.IsZero() || BedHint.ContainsNaN() ? Requester->GetPawn()->GetActorLocation() : BedHint;
+		for (TActorIterator<AMerchant> It(GetWorld()); It; ++It)
+		{
+			if (It->Kind != EMerchantKind::Bed || It->GetLevel() != GetWorld()->PersistentLevel ||
+				It->IsHidden() || !It->GetActorEnableCollision() || !It->IsInRange(Requester->GetPawn())) { continue; }
+			const FVector Anchor = It->GetActorLocation();
+			const double Distance = FVector::DistSquared(Reference, Anchor);
+			if (Distance >= Best) { continue; }
+			bool bOccupied = false;
+			for (const APlayerState* Entry : GS->PlayerArray)
+			{
+				const auto* Other = Cast<AstudyMultiplayerPlayerState>(Entry);
+				if (Other && Other->IsInBed() && Other->SleepBed.GetLocation().Equals(Anchor, 5.0))
+				{
+					bOccupied = true;
+					break;
+				}
+			}
+			if (!bOccupied) { Selected = *It; Best = Distance; }
+		}
+		if (!Selected && !IsLegacyInteractionSmoke())
+		{
+			MakeMerchantReply(Cast<AstudyPlayerController>(Requester), TEXT("休息"))(TEXT("附近的床已经有人了，请换一张空床。"));
+			return false;
+		}
+		if (Selected) { PS->SleepBed = FTransform(Selected->GetActorRotation(), Selected->GetActorLocation()); }
+	}
+	AllAsleepSince = -1.0;
 	PS->SetReadyOnServer(bWantsReady);
 	const int32 ReadyCount = GS->RefreshReadyPlayerCount();
 
 	UE_LOG(LogTemp, Log, TEXT("[M2] ReadyRequest：%s(slot %d) -> ready=%d | ReadyCount=%d/%d"),
-		*PS->GetPlayerName(), Slot, bWantsReady ? 1 : 0, ReadyCount, MaxStudyPlayers);
+		*PS->GetPlayerName(), Slot, bWantsReady ? 1 : 0, ReadyCount, GS->ReadyTarget);
 
-	if (bWantsReady && ReadyCount == MaxStudyPlayers)
-	{
-		TryAdvanceDay();
-	}
 
 	return true;
 }
@@ -531,12 +564,21 @@ void AstudyMultiplayerGameMode::StartMatchFromWaitingRoom()
 {
 	AstudyGameState* GS = GetGameState<AstudyGameState>();
 	if (!HasAuthority() || !GS || GS->GetPhase() != EGamePhase::WaitingToStart
-		|| !HasFourValidPlayers() || GetNumPlayers() != MaxStudyPlayers
-		|| GS->RefreshReadyPlayerCount() != MaxStudyPlayers)
+		|| !GS->AllPresentReady() || GetNumPlayers() != GS->ReadyTarget || !PendingReconnectProofs.IsEmpty())
 	{
 		return;
 	}
 
+	// Offline lobby placeholders never played this match and must not enter the ledger.
+	const auto LobbyRoster = GS->PlayerArray;
+	for (APlayerState* Entry : LobbyRoster)
+	{
+		if (auto* Idle = Cast<AstudyMultiplayerPlayerState>(Entry); Idle && !Idle->bConnectedToRoom)
+		{
+			GS->RemovePlayerState(Idle);
+			Idle->Destroy();
+		}
+	}
 	// 正式开始前统一重置一次：此前在大厅的移动/准备不产生任何经济或天数结果。
 	for (APlayerState* PlayerState : GS->PlayerArray)
 	{
@@ -553,7 +595,7 @@ void AstudyMultiplayerGameMode::StartMatchFromWaitingRoom()
 	GS->SetPhase(EGamePhase::InProgress);
 	GS->RefreshReadyPlayerCount();
 	UE_LOG(LogTemp, Log,
-		TEXT("[M2Lobby] 四人全部准备 -> 重置并正式开始：第 1 天 08:00，Phase=InProgress，准备数清零，时钟从这里开始走"));
+		TEXT("[M2Lobby] 全员准备 -> 重置并正式开始：第 1 天 08:00，Phase=InProgress，准备数清零，时钟从这里开始走"));
 }
 
 AActor* AstudyMultiplayerGameMode::ChoosePlayerStart_Implementation(AController* Player)
@@ -1348,9 +1390,7 @@ void AstudyMultiplayerGameMode::CompleteM2RouletteSpin(AstudyMultiplayerPlayerSt
 	}
 	UE_LOG(LogTemp, Log, TEXT("[M2Roulette] Shared physical settlement slot=%d number=%d payout=%d cash=%d"),
 		PS->GetSlotIndex(), ResultNumber, Payout, PS->Cash);
-	// A pending spin must be paid and recorded in yesterday's report before
-	// four already-ready players move on to the next day.
-	TryAdvanceDay();
+	// The next server tick resumes the sleep transition once all spins have settled.
 }
 
 bool AstudyMultiplayerGameMode::HandleSellGoldToBuyerRequest(APlayerController* Requester)
@@ -1666,13 +1706,13 @@ void AstudyMultiplayerGameMode::DispatchM2MorningReports(int32 FinishedDay,
 bool AstudyMultiplayerGameMode::TryAdvanceDay()
 {
 	AstudyGameState* GS = GetGameState<AstudyGameState>();
-	if (!GS || GS->GetPhase() != EGamePhase::InProgress || !HasFourValidPlayers())
+	if (!GS || GS->GetPhase() != EGamePhase::InProgress)
 	{
 		return false;
 	}
 
-	const int32 ReadyCount = GS->RefreshReadyPlayerCount();
-	if (ReadyCount != MaxStudyPlayers)
+	GS->RefreshReadyPlayerCount();
+	if (!GS->AllPresentReady())
 	{
 		return false;
 	}
@@ -1701,10 +1741,10 @@ bool AstudyMultiplayerGameMode::TryAdvanceDay()
 				}
 			}
 
-			// All four authoritative seat states remain in PlayerArray, including disconnected
+			// All participating seat states remain in PlayerArray, including disconnected
 			// players. Publish a single exact ledger only after all outstanding settlements.
 			TArray<FStudyFinalStanding> Standings = StudyAssetRanking::BuildMultiplayerStandings(GS);
-			if (!ensureMsgf(Standings.Num() == MaxStudyPlayers, TEXT("Final ledger must contain all four seats."))) { return false; }
+			if (!ensureMsgf(Standings.Num() >= GS->ReadyTarget && Standings.Num() <= MaxStudyPlayers, TEXT("Invalid final roster."))) { return false; }
 			GS->SetFinalStandings(MoveTemp(Standings));
 			bFinalDayReadyLogged = true;
 			GS->SetPhase(EGamePhase::Finished);
@@ -1738,23 +1778,30 @@ bool AstudyMultiplayerGameMode::TryAdvanceDay()
 	}
 
 	GS->BeginNewDay();
-	// 四人睡觉后，在短暂黑屏期间清理旧矿洞。
+	// 全员睡觉后，在短暂黑屏期间清理旧矿洞。
 	GS->SetPhase(EGamePhase::PreparingNextDay);
 	GS->ForceNetUpdate();
-	NextDayMineResetAt = GetWorld()->GetTimeSeconds() + 0.25;
+	NextDayMineResetAt = GetWorld()->GetTimeSeconds() + 2.4;
 	bFinalDayReadyLogged = false;
 	DispatchM2MorningReports(FromDay, InterestByPlayer);
 
 	UE_LOG(LogTemp, Log, TEXT("[M2] 换天：第 %d 天 -> 第 %d 天 %02d:%02d | ReadyCount=%d/%d"),
 		FromDay, GS->GetDayIndex(),
 		FMath::FloorToInt(GS->GetClockMinutes()) / 60, FMath::FloorToInt(GS->GetClockMinutes()) % 60,
-		GS->GetReadyPlayerCount(), MaxStudyPlayers);
+		GS->GetReadyPlayerCount(), GS->ReadyTarget);
 	LogServerSnapshot(TEXT("换天后"));
 	return true;
 }
 
 void AstudyMultiplayerGameMode::PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage)
 {
+	ON_SCOPE_EXIT
+	{
+		if (auto* Rooms = GetGameInstance()->GetSubsystem<UStudyLanRoomSubsystem>())
+		{
+			Rooms->Record(Address + (ErrorMessage.IsEmpty() ? FString(TEXT("  H20  进房校验通过")) : TEXT("  H21  拒绝  ") + ErrorMessage.Left(100)));
+		}
+	};
 	if (const UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>())
 	{
 		const FString Supplied = UGameplayStatics::ParseOption(Options, TEXT("RoomCode"));
@@ -1807,6 +1854,10 @@ void AstudyMultiplayerGameMode::PostLogin(APlayerController* NewPlayer)
 	NewPS->SetPlayerName(FString::Printf(TEXT("Player%d"), FreeSlot + 1));
 	NewPS->InitializeForMatch(FreeSlot);
 	IssueReconnectCredential(NewPS, NewPlayer);
+	if (auto* Rooms = GetGameInstance()->GetSubsystem<UStudyLanRoomSubsystem>())
+	{
+		Rooms->Record(FString::Printf(TEXT("H22  %s 已入座 %d"), NewPlayer->IsLocalController() ? TEXT("房主") : *NewPlayer->GetPlayerNetworkAddress(), FreeSlot + 1));
+	}
 
 	if (GS)
 	{
@@ -1831,7 +1882,11 @@ void AstudyMultiplayerGameMode::Logout(AController* Exiting)
 	AstudyMultiplayerPlayerState* LeavingPS = Exiting ? Cast<AstudyMultiplayerPlayerState>(Exiting->PlayerState) : nullptr;
 
 	const bool bKeepForReconnect = KeepReconnectStateOnLogout(Exiting);
-	if (LeavingPS && !bKeepForReconnect) { LeavingPS->SetReadyOnServer(false); }
+	if (LeavingPS)
+	{
+		LeavingPS->bConnectedToRoom = false;
+		LeavingPS->SetReadyOnServer(false);
+	}
 
 	// Keep the original PC's state attached until GameSession finishes unregistering its connection.
 	Super::Logout(Exiting);
@@ -1845,13 +1900,14 @@ void AstudyMultiplayerGameMode::Logout(AController* Exiting)
 	}
 
 	int32 ReadyCount = 0;
-	if (AstudyGameState* GS = GetGameState<AstudyGameState>())
+	AstudyGameState* GS = GetGameState<AstudyGameState>();
+	if (GS)
 	{
 		ReadyCount = GS->RefreshReadyPlayerCount();
 	}
 
 	UE_LOG(LogTemp, Log, TEXT("[NetTest] Logout：%s 离开 | 剩余玩家数 %d | ReadyCount=%d/%d"),
-		*LeavingName, GetNumPlayers(), ReadyCount, MaxStudyPlayers);
+		*LeavingName, GetNumPlayers(), ReadyCount, GS ? GS->ReadyTarget : 0);
 }
 
 void AstudyMultiplayerGameMode::BeginPlay()

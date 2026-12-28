@@ -484,6 +484,47 @@ void AstudyCharacter::PawnClientRestart()
 	}
 }
 
+void AstudyCharacter::UpdateBedPose()
+{
+	const auto* PS = GetPlayerState<AstudyMultiplayerPlayerState>();
+	const auto* GS = GetWorld()->GetGameState<AstudyGameState>();
+	const bool bSleep = PS && PS->IsInBed() && GS && GS->GetPhase() == EGamePhase::InProgress;
+	if (!bSleep && !bInBed) { return; }
+	USkeletalMeshComponent* Body = GetMiningWorldMesh();
+	if (bSleep != bInBed)
+	{
+		bInBed = bSleep;
+		OnRep_HeadLightOn();
+		if (bSleep)
+		{
+			if (Body) { AwakeBodyTransform = Body->GetRelativeTransform(); }
+			OnCrouchReleased();
+			if (HasAuthority() || IsLocallyControlled())
+			{
+				UnCrouch();
+				GetCharacterMovement()->StopMovementImmediately();
+				GetCharacterMovement()->DisableMovement();
+			}
+		}
+		else
+		{
+			if (Body) { Body->SetRelativeTransform(AwakeBodyTransform); }
+			if ((HasAuthority() || IsLocallyControlled()) && GetCharacterMovement()->MovementMode == MOVE_None)
+			{
+				GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+			}
+		}
+	}
+	if (bSleep && Body)
+	{
+		// Bed +X points towards the aisle. Rotate the standing model face up,
+		// anchoring its feet 84 cm from the centre. Keep the capsule beside the bed.
+		const FTransform& Bed = PS->SleepBed;
+		const FQuat Rotation = Bed.GetRotation() * FRotator(90, 0, 0).Quaternion() * AwakeBodyTransform.GetRotation();
+		Body->SetWorldLocationAndRotation(Bed.TransformPosition(FVector(84, 0, 25)), Rotation);
+	}
+}
+
 void AstudyCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 {
 	Super::CalcCamera(DeltaTime, OutResult);
@@ -500,6 +541,16 @@ void AstudyCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 	PostProcess.LocalExposureShadowContrastScale = 0.66f;
 	OutResult.PostProcessBlendWeight = 1.f;
 	const AstudyMultiplayerPlayerState* PS = GetPlayerState<AstudyMultiplayerPlayerState>();
+	if (PS && PS->IsInBed() && bInBed)
+	{
+		const float Breath = FMath::Sin(GetWorld()->GetTimeSeconds() * 1.45f);
+		OutResult.Location = PS->SleepBed.TransformPosition(FVector(-64, 0, 41 + Breath));
+		OutResult.Rotation = FRotator(39.f + Breath, PS->SleepBed.Rotator().Yaw, -5.f);
+		PostProcess.bOverride_VignetteIntensity = true;
+		PostProcess.VignetteIntensity = 0.89f;
+		PostProcess.bOverride_ColorGain = true;
+		PostProcess.ColorGain = FVector4(0.54, 0.61, 0.73, 1.0);
+	}
 	const bool bInMine = PS ? PS->IsInMine() : StudyMineLevel::IsProceduralMineWorld(GetWorld());
 	if (!bInMine) { return; }
 	// Do not lift the unlit cave shadows when the lamp is switched off.
@@ -524,6 +575,7 @@ void AstudyCharacter::ShowTransition(const FString& Text, float Seconds)
 void AstudyCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	UpdateBedPose();
 	RefreshMiningToolVisuals();
 
 	if (TransitionTimeLeft > 0.f)
@@ -1281,12 +1333,18 @@ void AstudyCharacter::OnRep_HeadLightOn()
 {
 	if (HeadLight)
 	{
-		HeadLight->SetVisibility(bHeadLightOn, true);
+		HeadLight->SetVisibility(bHeadLightOn && !bInBed, true);
 	}
 }
 
 void AstudyCharacter::OnPickupPressed()
 {
+	if (bInBed && !bGameplayInputBlocked && IsDialogOpen()) { CloseDialog(); return; }
+	if (bInBed && !bGameplayInputBlocked)
+	{
+		if (auto* PC = Cast<AstudyPlayerController>(GetController())) { PC->RequestSetReady(false); }
+		return;
+	}
 	// 面板/加载/结算期间 E 不响应（否则会和面板叠在一起）
 	if (IsGameplayInputBlocked())
 	{
@@ -1456,6 +1514,7 @@ void AstudyCharacter::DoAim(float Yaw, float Pitch)
 
 void AstudyCharacter::DoMove(float Right, float Forward)
 {
+	if (bInBed) { return; }
 	if (GetController())
 	{
 		// pass the move inputs

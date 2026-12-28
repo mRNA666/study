@@ -209,7 +209,7 @@ void UStudyMenuWidget::BuildLayout()
 		UTextBlock* Body = StudyUI::Text(WidgetTree,
 			TEXT("《脏金》是一场为期 12 天的资产竞赛。\n\n")
 			TEXT("【目标与模式】\n")
-			TEXT("每人开局 4,000 币。买开采权下矿、挖金、变现与交易，第 12 天结束后以净资产排行分胜负。单人与你的三个模拟对手竞争；多人以四名真人共同游玩，经济与界面规则相同。\n\n")
+			TEXT("每人开局 4,000 币。买开采权下矿、挖金、变现与交易，第 12 天结束后以净资产排行分胜负。单人与你的三个模拟对手竞争；多人支持 1–4 名玩家，经济与界面规则相同。\n\n")
 			TEXT("【挖矿】\n")
 			TEXT("· 找矿长选择砂岩、石灰岩、页岩或花岗岩矿洞，开采权依次为 4,000、8,000、12,000、20,000 币，每天最多 3 次，每次可开采 180 秒。\n")
 			TEXT("· 找铁匠升级镐子，费用依次为 8,000、15,000、50,000 币。越级挖岩石会更困难，矿长会在进入前提醒。\n")
@@ -221,13 +221,13 @@ void UStudyMenuWidget::BuildLayout()
 			TEXT("· 放贷处：借还款，日息 10%，额度 100,000 币。\n")
 			TEXT("· 银行：借还款，日息 4%，额度 20,000 币。多人可免费即时转账。\n")
 			TEXT("· 轮盘赌台：完全自愿，输入不超过现金的正整数下注额。0 号绿、18 红、18 黑；命中红/黑返还 2 倍，绿返还 36 倍（均含本金）。不下注也能准备休息。\n")
-			TEXT("· 床：单人睡觉，多人到营地床边全员准备，进入新一天 08:00 并收到昨日播报。重新下矿自动取消准备。\n· 20:00 后买卖金/工艺品、开采权和借还款收摊；仍可鉴宝、升级镐子、自愿轮盘及多人转账。\n\n")
+			TEXT("· 床：单人睡觉，多人到床边准备开局，房主可独自开始。开局后全员上床进入下一天，等待时按 E 起床。\n· 20:00 后买卖金/工艺品、开采权和借还款收摊；仍可鉴宝、升级镐子、自愿轮盘及多人转账。\n\n")
 			TEXT("【资产排行】\n")
 			TEXT("按 Tab 查看名次与净资产：现金 + 库存/暂存/随身黄金（按本人当前黑市实际到手价折算）+ 工艺品账面价值 − 欠款。本人金额精确，其他人金额为约数，同资产并列。可边移动边查看；打开对话或操作面板时自动关闭，Esc 或再次 Tab 可关闭排行。\n\n")
 			TEXT("【多人联机】\n")
-			TEXT("同一局域网内用六位房间码加入四人房间。玩家共享营地、矿洞挖掘进度、货架与市场，资产单独计算。房主仍在线时，原玩家掉线可重新加入同一房间恢复原席位并补发未读日报。\n")
+			TEXT("同一局域网内用六位房间码加入房间（最多四人）。玩家共享营地、矿洞挖掘进度、货架与市场，资产单独计算。房主仍在线时，原玩家掉线可重新加入同一房间恢复原席位并补发未读日报。\n")
 			TEXT("· 默认按住 V 说话、松开静音；设置可切换自由麦。距离越远声音越小，约 24 米外听不见；不同区域不通话。\n")
-			TEXT("· 第 12 天结束后锁定对局并生成最终资产账本；多人必须到 20:00 且四人都已准备，提前准备齐后会明确显示等待收工的倒计时。冠军/并列、四人金额和各项明细完全公开；点选名字查看明细，可返回主菜单。单人按 R 或点击再来一局；房主返回会结束房间。\n\n")
+			TEXT("· 第 12 天结束后锁定对局并生成最终资产账本；多人必须到 20:00 且在线玩家都已准备，提前准备齐后会明确显示等待收工的倒计时。冠军/并列、所有参赛者金额和各项明细完全公开；点选名字查看明细，可返回主菜单。单人按 R 或点击再来一局；房主返回会结束房间。\n\n")
 			TEXT("【操作】\n")
 			TEXT("WASD 移动 · 左 Ctrl 按住下蹲/松开起身 · 空格跳跃 · 鼠标左键挖矿 · E 交互/拾取 · B 工艺品背包 · Tab 资产排行 · V 按住说话（多人） · T 头灯 · Esc 设置菜单。\n")
 			TEXT("对话中：数字键选择选项 · 方向键/滚轮翻页并滚正文 · 回车确认 · Esc 或 E 关闭对话。"),
@@ -280,13 +280,18 @@ void UStudyMenuWidget::BuildLayout()
 	JoinPage = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	PlaceCenter(Canvas, JoinPage);
 	MenuUIRow(JoinPage, StudyUI::Text(WidgetTree, TEXT("加入游戏"), 54, Gold, true), 10.f);
-	MenuUIRow(JoinPage, StudyUI::Text(WidgetTree, TEXT("输入主机分享的六位房间码（数字或大写字母）"), 20, WarmWhite), 8.f);
+	MenuUIRow(JoinPage, StudyUI::Text(WidgetTree, TEXT("六位房间码必填，直连也要填写"), 20, WarmWhite), 8.f);
 	JoinCodeBox = WidgetTree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass());
 	StudyUI::Input(JoinCodeBox, 32);
 	JoinCodeBox->SetHintText(FText::FromString(TEXT("例如 A7K2Q9")));
 	JoinCodeBox->OnTextChanged.AddDynamic(this, &UStudyMenuWidget::OnJoinCodeChanged);
 	JoinCodeBox->OnTextCommitted.AddDynamic(this, &UStudyMenuWidget::OnJoinCodeCommitted);
 	MenuUIRow(JoinPage, MenuUIWidthBox(WidgetTree, JoinCodeBox, 380.f), 8.f);
+	JoinAddressBox = WidgetTree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass());
+	StudyUI::Input(JoinAddressBox, 20);
+	JoinAddressBox->SetHintText(FText::FromString(TEXT("可选：房主 IP 或 IP:端口")));
+	JoinAddressBox->OnTextCommitted.AddDynamic(this, &UStudyMenuWidget::OnJoinCodeCommitted);
+	MenuUIRow(JoinPage, MenuUIWidthBox(WidgetTree, JoinAddressBox, 380.f), 8.f);
 	{
 		UButton* Btn = nullptr;
 		MenuUIRow(JoinPage, MakeButton(WidgetTree, TEXT("加入游戏"), 380.f, 64.f, Btn, 26, EStudyButtonStyle::Primary), 8.f);
@@ -294,10 +299,10 @@ void UStudyMenuWidget::BuildLayout()
 		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnJoinClicked); }
 	}
 	JoinStatusText = StudyUI::Text(WidgetTree, TEXT(""), 17, Dim);
-	JoinStatusText->SetAutoWrapText(true);
+	JoinStatusText->SetWrapTextAt(500.f);
 	JoinStatusText->SetVisibility(ESlateVisibility::Collapsed);
 	MenuUIRow(JoinPage, JoinStatusText, 4.f);
-	MenuUIRow(JoinPage, StudyUI::Text(WidgetTree, TEXT("主机需保持运行；当前支持同一局域网。"), 16, Dim), 6.f);
+	MenuUIRow(JoinPage, StudyUI::Text(WidgetTree, TEXT("留空自动搜房。搜不到时请填写房主营地显示的直连地址。"), 16, Dim), 6.f);
 	{
 		UButton* Btn = nullptr;
 		MenuUIRow(JoinPage, MakeButton(WidgetTree, TEXT("返回"), 240.f, 52.f, Btn, 22), 8.f);
@@ -996,6 +1001,7 @@ void UStudyMenuWidget::SetJoinStatus(const FString& Status, bool bPending)
 	}
 	if (JoinButton) { JoinButton->SetIsEnabled(!bPending); }
 	if (JoinCodeBox) { JoinCodeBox->SetIsEnabled(!bPending); }
+	if (JoinAddressBox) { JoinAddressBox->SetIsEnabled(!bPending); }
 }
 
 void UStudyMenuWidget::StartHost()
@@ -1073,8 +1079,20 @@ void UStudyMenuWidget::StartJoin()
 	GI->M2JoinCode = Code;
 	if (!UStudyLanRoomSubsystem::IsValidCode(Code))
 	{
-		SetJoinStatus(TEXT("请输入完整的六位房间码。"));
+		SetJoinStatus(TEXT("J01  请输入六位房间码，直连也需要房间码。"));
 		UE_LOG(LogTemp, Log, TEXT("[RoomCode] InvalidCode length=%d"), Code.Len());
+		return;
+	}
+	const FString Input = JoinAddressBox ? JoinAddressBox->GetText().ToString().TrimStartAndEnd() : FString();
+	if (!Input.IsEmpty())
+	{
+		FString Endpoint;
+		if (!Rooms->PrepareDirectJoin(Input, Code, Endpoint))
+		{
+			SetJoinStatus(TEXT("J02  地址无效，请填写房主显示的 IP:端口。"));
+			return;
+		}
+		StartJoinTravel(Endpoint, Code);
 		return;
 	}
 	bJoinSearching = true;
@@ -1104,7 +1122,8 @@ void UStudyMenuWidget::StartJoinTravel(const FString& Address, const FString& Co
 	if (!PC || !GI) { return; }
 	GI->bMainMenuDone = false;
 	GI->bMultiplayerMode = true;
-	GI->M2JoinAddress = Address; // Internal resolved address, not user input.
+	GI->M2JoinAddress = Address;
+	if (auto* Rooms = GI->GetSubsystem<UStudyLanRoomSubsystem>()) { Rooms->WatchJoin(Address, Code); }
 	GI->M2RoomCode = Code;
 	GI->M2JoinCode = Code;
 	GI->bWaitingForHostJoin = true;

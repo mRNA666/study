@@ -64,7 +64,7 @@ protected:
 	void BuildLayout();
 
 	/** 每帧把数据同步到控件 */
-	void Refresh();
+	void Refresh(float InDeltaTime);
 
 	void ChooseOption(int32 Index);
 
@@ -134,12 +134,20 @@ protected:
 
 	// ---------------- 矿洞加载遮罩 ----------------
 
+	UPROPERTY() TObjectPtr<UBorder> NetPanel;
+	UPROPERTY() TObjectPtr<UTextBlock> NetHistory;
+	bool bNetOpen = false;
+	bool bNetKeyDown = false;
 	UPROPERTY() TObjectPtr<UBorder> LoadingBorder;
 	UPROPERTY() TObjectPtr<UTextBlock> LoadingText;
 	UPROPERTY() TObjectPtr<UProgressBar> LoadingBar;
 
 	/** 上一帧是不是在加载（用来检测状态变化） */
 	bool bWasLoading = false;
+	UPROPERTY() TObjectPtr<UBorder> UpperLid;
+	UPROPERTY() TObjectPtr<UBorder> LowerLid;
+	float LidAmount = 0.f;
+	float SleepTransitionTime = 0.f;
 	double SinglePlayerMineCompletedAt = -1.0;
 
 	/** 缓存的矿洞生成器（每帧遍历关卡太浪费） */

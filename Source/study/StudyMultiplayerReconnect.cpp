@@ -1,4 +1,5 @@
 #include "studyMultiplayerGameMode.h"
+#include "StudyLanRoomSubsystem.h"
 #include "studyMultiplayerPlayerState.h"
 #include "studyPlayerController.h"
 #include "studyGameInstance.h"
@@ -92,6 +93,7 @@ void AstudyMultiplayerGameMode::RejectReconnect(APlayerController* Player, const
 	if (!Player) { return; }
 	if (AstudyPlayerController* StudyPC = Cast<AstudyPlayerController>(Player))
 	{
+		if (auto* Rooms = GetGameInstance()->GetSubsystem<UStudyLanRoomSubsystem>()) { Rooms->Record(TEXT("H23  重连拒绝  ") + Reason); }
 		StudyPC->ClientM2ReconnectRejected(Reason);
 	}
 	if (!GameSession || !GameSession->KickPlayer(Player, FText::FromString(Reason)))
@@ -203,6 +205,7 @@ bool AstudyMultiplayerGameMode::HandleReconnectProof(AstudyPlayerController* Req
 	Requester->SetPlayerState(Original);
 	Temporary->SetOwner(nullptr);
 	Temporary->Destroy();
+	if (auto* Rooms = GetGameInstance()->GetSubsystem<UStudyLanRoomSubsystem>()) { Rooms->Record(TEXT("H24  原玩家重连通过")); }
 	Original->bConnectedToRoom = true;
 	Original->ForceNetUpdate();
 

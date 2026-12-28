@@ -111,6 +111,9 @@ class AstudyCharacter : public ACharacter
 	void CreateMiningVisualComponents();
 	void InitializeMiningVisuals();
 	void RefreshMiningToolVisuals();
+	void UpdateBedPose();
+	bool bInBed = false;
+	FTransform AwakeBodyTransform;
 	USkeletalMeshComponent* GetMiningWorldMesh() const;
 	void PlayMiningFirstPersonSwing();
 	void ResumeMiningFirstPersonIdle();
@@ -301,7 +304,7 @@ public:
 	 * 移动和视角不在这里管 —— 那两个是 PlayerController 的 IgnoreMove/Look 锁。
 	 */
 	void SetGameplayInputBlocked(bool bBlocked);
-	bool IsGameplayInputBlocked() const { return bGameplayInputBlocked; }
+	bool IsGameplayInputBlocked() const { return bGameplayInputBlocked || bInBed; }
 
 	/** HUD 每帧写：面板/对话/菜单/加载/结算期间禁止 E / 跳 / 挖 */
 	bool bGameplayInputBlocked = false;

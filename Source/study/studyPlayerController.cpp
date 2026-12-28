@@ -292,7 +292,7 @@ void AstudyPlayerController::RequestSetReady(bool bWantsReady)
 		bWantsReady ? 1 : 0, static_cast<int32>(GetNetMode()), IsLocalController() ? 1 : 0);
 
 	// 不在本地改 PlayerState.bReady：服务器校验并修改后，由属性复制更新到这里。
-	ServerSetReady(bWantsReady);
+	ServerSetReady(bWantsReady, FVector::ZeroVector);
 }
 
 void AstudyPlayerController::RequestMineAction(bool bEnterMine, int32 MineIndex)
@@ -440,7 +440,7 @@ void AstudyPlayerController::ClientM2TeleportPawn_Implementation(FVector Locatio
 		*Location.ToCompactString(), *Rotation.ToCompactString());
 }
 
-void AstudyPlayerController::ServerSetReady_Implementation(bool bWantsReady)
+void AstudyPlayerController::ServerSetReady_Implementation(bool bWantsReady, FVector BedHint)
 {
 	// 这段只在服务器执行。即使客户端手改了本地 PlayerState，也影响不到这里读到的服务器副本。
 	AstudyMultiplayerGameMode* GM = GetWorld() ? Cast<AstudyMultiplayerGameMode>(GetWorld()->GetAuthGameMode()) : nullptr;
@@ -450,7 +450,7 @@ void AstudyPlayerController::ServerSetReady_Implementation(bool bWantsReady)
 		return;
 	}
 
-	GM->HandleReadyRequest(this, bWantsReady);
+	GM->HandleReadyRequest(this, bWantsReady, BedHint);
 }
 
 void AstudyPlayerController::ServerM2MineMeshesReady_Implementation(int32 Revision, int32 MineIndex)
@@ -885,8 +885,8 @@ void AstudyPlayerController::OpenM2MerchantPage(EStudyM2DialogPage Page, const F
 		{
 			FString Body = FString::Printf(
 				TEXT("房间等待开始：第 1 天 08:00，时钟已冻结。\n已准备 %d/%d 人。\n\n"
-					"四名真人全部准备后，才会重置状态并正式开始计时。"),
-				GS->GetReadyPlayerCount(), AstudyGameState::MaxPlayers);
+					"在场玩家全部准备后开始计时，房主也可以独自开局。开局后仅允许原玩家重连。"),
+				GS->GetReadyPlayerCount(), GS->ReadyTarget);
 			if (PS->IsReady())
 			{
 				Body += TEXT("\n\n你已经准备好开局，正在等其他玩家。");
@@ -901,7 +901,7 @@ void AstudyPlayerController::OpenM2MerchantPage(EStudyM2DialogPage Page, const F
 		}
 
 		FString Body = FString::Printf(TEXT("现在已经 第 %d/%d 天。\n已准备 %d/%d 人。\n\n"),
-			GS->GetDayIndex(), AstudyGameState::TotalDays, GS->GetReadyPlayerCount(), AstudyGameState::MaxPlayers);
+			GS->GetDayIndex(), AstudyGameState::TotalDays, GS->GetReadyPlayerCount(), GS->ReadyTarget);
 		if (PS->IsReady())
 		{
 			Body += TEXT("你已经准备好了，正在等其他玩家。取消准备后可以继续在营地里活动。");
@@ -910,9 +910,9 @@ void AstudyPlayerController::OpenM2MerchantPage(EStudyM2DialogPage Page, const F
 		else
 		{
 			Body += GS->GetDayIndex() >= AstudyGameState::TotalDays
-				? TEXT("今天是最后一天。到 20:00 且四人全部准备后进行最终资产结算；可以提前准备。")
-				: TEXT("休息吧。四名玩家全部准备后进入下一天。");
-			OpenOptions(Body, { TEXT("准备休息"), TEXT("离开") });
+				? TEXT("今天是最后一天。到 20:00 且全员上床后进行最终资产结算；可以提前准备。")
+				: TEXT("全员上床后进入下一天。等待时按 E 可以起床。");
+			OpenOptions(Body, { TEXT("上床睡觉"), TEXT("离开") });
 		}
 		return;
 	}
@@ -1023,8 +1023,9 @@ bool AstudyPlayerController::HandleM2DialogOption(AMerchant* Merchant, int32 Ind
 			|| GS->GetPhase() == EGamePhase::WaitingToStart))
 		{
 			const bool bWantsReady = !PS->IsReady();
+			const FVector BedHint = Merchant->GetActorLocation();
 			CloseM2MerchantState();
-			RequestSetReady(bWantsReady);
+			ServerSetReady(bWantsReady, BedHint);
 			return true;
 		}
 		CloseM2MerchantState();

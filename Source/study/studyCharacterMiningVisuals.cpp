@@ -219,9 +219,9 @@ void AstudyCharacter::RefreshMiningToolVisuals()
 			FVector::ZeroVector, FRotator::ZeroRotator);
 	}
 	ThirdPersonPickaxe->SetRelativeScale3D(HeldScale);
-	ThirdPersonPickaxe->SetVisibility(bWorldGripAttached && ThirdPersonPickaxe->GetStaticMesh());
+	ThirdPersonPickaxe->SetVisibility(!bInBed && bWorldGripAttached && ThirdPersonPickaxe->GetStaticMesh());
 
-	const bool bLocal = IsLocallyControlled();
+	const bool bLocal = !bInBed && IsLocallyControlled();
 	const bool bShowArms = bLocal && HasGrip(MiningFirstPersonArms, PickaxeGripBone);
 	USkeletalMeshComponent* OwnerGrip = bShowArms ? MiningFirstPersonArms.Get()
 		: (bLocal && HasGrip(FirstPersonMesh, PickaxeGripBone) ? FirstPersonMesh : nullptr);
@@ -342,7 +342,7 @@ void AstudyCharacter::PlayMiningThirdPersonSwing()
 {
 	USkeletalMeshComponent* Body = GetMiningWorldMesh();
 	if (!Body || !Body->GetSkeletalMeshAsset() || !GetWorld()) { return; }
-	if (IsCrouched())
+	if (!bInBed && IsCrouched())
 	{
 		if (!MiningTPCrouchSwing) { return; }
 		EnterMiningCrouchPresentation(Body);
@@ -378,7 +378,7 @@ void AstudyCharacter::UpdateMiningThirdPersonIdle()
 	const UCharacterMovementComponent* Movement = GetCharacterMovement();
 	const FVector Velocity = GetVelocity();
 	const float Speed = Velocity.Size2D();
-	if (IsCrouched())
+	if (!bInBed && IsCrouched())
 	{
 		if (!MiningTPCrouchIdle) { return; }
 		EnterMiningCrouchPresentation(Body);

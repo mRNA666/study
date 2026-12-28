@@ -2,6 +2,7 @@
 
 
 #include "StudyHUDWidget.h"
+#include "StudyLanRoomSubsystem.h"
 #include "StudyRoomVoiceSubsystem.h"
 #include "UI/StudyUIFactory.h"
 #include "studyCharacter.h"
@@ -394,6 +395,20 @@ void UStudyHUDWidget::BuildLayout()
 	Place(Root, DialogBorder, FVector2D(0.5f, 0.62f), FVector2D(0.5f, 0.5f), FVector2D(0.f, 0.f));
 
 	// ---------------- 矿洞加载遮罩（全屏，必须最后加，才能盖住所有东西） ----------------
+	// Two anchored halves close towards the centre before the opaque day card.
+	auto MakeLid = [this, Root](bool bUpper)
+	{
+		auto* Lid = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+		Lid->SetBrushColor(FLinearColor(0.003f, 0.005f, 0.012f, 1.f));
+		Lid->SetRenderTransformPivot(FVector2D(.5f, bUpper ? 0.f : 1.f));
+		Lid->SetVisibility(ESlateVisibility::Collapsed);
+		auto* SlotLid = Root->AddChildToCanvas(Lid);
+		SlotLid->SetAnchors(FAnchors(0.f, bUpper ? 0.f : .499f, 1.f, bUpper ? .501f : 1.f));
+		SlotLid->SetOffsets(FMargin(0.f));
+		return Lid;
+	};
+	UpperLid = MakeLid(true);
+	LowerLid = MakeLid(false);
 	LoadingBorder = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
 	LoadingBorder->SetBrushColor(FLinearColor(0.f, 0.f, 0.f, 1.f));
 	LoadingBorder->SetHorizontalAlignment(HAlign_Center);
@@ -429,6 +444,14 @@ void UStudyHUDWidget::BuildLayout()
 		LoadSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
 		LoadSlot->SetOffsets(FMargin(0.f));
 	}
+	NetPanel = WidgetTree->ConstructWidget<UBorder>();
+	StudyUI::Panel(NetPanel, .94f);
+	NetPanel->SetPadding(FMargin(16, 12));
+	NetHistory = StudyUI::Text(WidgetTree, TEXT(""), 16, Theme.Text);
+	NetHistory->SetWrapTextAt(550.f);
+	NetPanel->SetContent(NetHistory);
+	Place(Root, NetPanel, FVector2D(1,.5), FVector2D(1,.5), FVector2D(-20,0));
+	NetPanel->SetVisibility(ESlateVisibility::Collapsed);
 }
 
 // ---------------- 每帧刷新 ----------------
@@ -474,10 +497,23 @@ void UStudyHUDWidget::NativeDestruct()
 void UStudyHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
-	Refresh();
+	if (auto* PC = GetOwningPlayer())
+	{
+		const bool bDown = PC->IsInputKeyDown(EKeys::F8);
+		if (bDown && !bNetKeyDown) { bNetOpen = !bNetOpen; }
+		bNetKeyDown = bDown;
+		if (NetPanel)
+		{
+			const auto* Rooms = GetGameInstance()->GetSubsystem<UStudyLanRoomSubsystem>();
+			const FString History = bNetOpen && Rooms ? Rooms->RoomHistory() : FString();
+			if (!History.IsEmpty() && NetHistory->GetText().ToString() != History) { NetHistory->SetText(FText::FromString(History)); }
+			NetPanel->SetVisibility(History.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+		}
+	}
+	Refresh(InDeltaTime);
 }
 
-void UStudyHUDWidget::Refresh()
+void UStudyHUDWidget::Refresh(float InDeltaTime)
 {
 	if (APlayerController* PC = GetOwningPlayer())
 	{
@@ -509,6 +545,11 @@ void UStudyHUDWidget::Refresh()
 	}
 	AstudyCharacter* Character = GetStudyCharacter();
 	AstudyGameState* GS = GetStudyState();
+	const auto JoinLabel = [this]() -> FString
+	{
+		const auto* Rooms = GetGameInstance()->GetSubsystem<UStudyLanRoomSubsystem>();
+		return Rooms ? Rooms->JoinProgress() : FString(TEXT("正在加入游戏……"));
+	};
 	const bool bProceduralMineWorld = StudyMineLevel::IsProceduralMineWorld(GetWorld());
 	if (!Character)
 	{
@@ -523,7 +564,7 @@ void UStudyHUDWidget::Refresh()
 		}
 		else if (GetWorld() && GetWorld()->GetNetMode() != NM_Standalone)
 		{
-			if (LoadingText) { LoadingText->SetText(FText::FromString(TEXT("正在加入游戏……"))); }
+			if (LoadingText) { LoadingText->SetText(FText::FromString(JoinLabel())); }
 			if (LoadingBar) { LoadingBar->SetVisibility(ESlateVisibility::Collapsed); }
 			SetLoadingState(true);
 			bWasLoading = true;
@@ -605,37 +646,45 @@ void UStudyHUDWidget::Refresh()
 				}
 				else if (GS->GetPhase() == EGamePhase::WaitingToStart)
 				{
-					M2Line = FString::Printf(TEXT("等待开局 · 已准备 %d/4 · 到床边准备开局，四人全准备后开始计时"), GS->GetReadyPlayerCount());
+					M2Line = FString::Printf(TEXT("等待开局 · 准备：%d/%d · 到床边准备开局"), GS->GetReadyPlayerCount(), GS->ReadyTarget);
 				}
 				else if (GS->GetPhase() == EGamePhase::InProgress && GS->GetDayIndex() >= AstudyGameState::TotalDays)
 				{
 					const int32 Ready = GS->GetReadyPlayerCount();
 					const bool bAtDeadline = GS->GetClockMinutes() >= AstudyGameState::DayEndMinutes - 0.01f;
-					if (!bAtDeadline && Ready == AstudyGameState::MaxPlayers)
+					if (!bAtDeadline && GS->AllPresentReady())
 					{
 						const int32 RealSeconds = FMath::CeilToInt(FMath::Max(0.f, AstudyGameState::DayEndMinutes - GS->GetClockMinutes())
 							* AstudyGameState::RealSecondsPerGameHour / 60.f);
-						M2Line = FString::Printf(TEXT("最后一天 · 已准备 %d/4 · 等待 20:00（还剩 %d分%02d秒）"), Ready, RealSeconds / 60, RealSeconds % 60);
+						M2Line = FString::Printf(TEXT("最后一天 · 准备：%d/%d · 等待 20:00（还剩 %d分%02d秒）"), Ready, GS->ReadyTarget, RealSeconds / 60, RealSeconds % 60);
 					}
-					else if (bAtDeadline && Ready == AstudyGameState::MaxPlayers)
+					else if (bAtDeadline && GS->AllPresentReady())
 					{
-						M2Line = TEXT("最后一天 · 已准备 4/4 · 正在完成最后的结算……");
+						M2Line = TEXT("最后一天 · 全员已准备 · 正在结算……");
 					}
 					else
 					{
-						M2Line = FString::Printf(TEXT("最后一天 · 20:00 且四人准备后结算 · 已准备 %d/4"), Ready);
+						M2Line = FString::Printf(TEXT("最后一天 · 20:00 全员准备后结算 · 准备：%d/%d"), Ready, GS->ReadyTarget);
 					}
 				}
 				else
 				{
-					M2Line = FString::Printf(TEXT("已准备 %d/4 · 到床边准备或取消准备"),
-						GS->GetReadyPlayerCount());
+					M2Line = FString::Printf(TEXT("准备：%d/%d · %s"),
+						GS->GetReadyPlayerCount(), GS->ReadyTarget, M2PS && M2PS->IsInBed() ? TEXT("按 E 起床") : TEXT("到床边睡觉"));
 				}
 				if (const UstudyGameInstance* RoomGI = GetGameInstance<UstudyGameInstance>())
 				{
 					if (!RoomGI->M2RoomCode.IsEmpty())
 					{
 						M2Line = FString::Printf(TEXT("房间码：%s  ·  %s"), *RoomGI->M2RoomCode, *M2Line);
+						if (const auto* Rooms = RoomGI->GetSubsystem<UStudyLanRoomSubsystem>())
+						{
+							const FString Endpoints = Rooms->HostEndpoints();
+							if (GetWorld()->GetNetMode() == NM_ListenServer)
+							{
+								M2Line += TEXT("\n直连：") + (Endpoints.IsEmpty() ? FString(TEXT("检查监听地址")) : Endpoints) + TEXT("  ·  F8 联机记录");
+							}
+						}
 					}
 				}
 				M2StatusText->SetText(FText::FromString(M2Line));
@@ -740,6 +789,7 @@ void UStudyHUDWidget::Refresh()
 				Hint = FString::Printf(TEXT("按  E  和「%s」说话"), *M->DisplayName);
 			}
 		}
+		if (M2PS && M2PS->IsInBed()) { Hint = TEXT("按  E  起床"); }
 		HintText->SetText(FText::FromString(Hint));
 		HintText->SetVisibility(Hint.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	}
@@ -780,12 +830,27 @@ void UStudyHUDWidget::Refresh()
 		const bool bM2World = GetWorld() && GetWorld()->GetNetMode() != NM_Standalone;
 		const bool bNextDay = bM2World && GS && GS->GetPhase() == EGamePhase::PreparingNextDay;
 		const bool bJoining = (GI && GI->bRoomTravelPending) || (bM2World && (!GS || !M2PS || !StudyPC));
+		const bool bResting = M2PS && M2PS->IsInBed() && GS && GS->GetPhase() == EGamePhase::InProgress;
+		const bool bClosing = bResting && GS->AllPresentReady() && GS->GetDayIndex() < AstudyGameState::TotalDays;
+		const float Target = bClosing || bNextDay ? 1.f : bResting ? .22f + .045f * FMath::Sin(GetWorld()->GetTimeSeconds() * 1.45f) : 0.f;
+		LidAmount = FMath::FInterpConstantTo(LidAmount, Target, InDeltaTime, bClosing ? 1.05f : 1.8f);
+		for (UBorder* Lid : { UpperLid.Get(), LowerLid.Get() })
+		{
+			Lid->SetRenderScale(FVector2D(1.f, LidAmount));
+			Lid->SetVisibility(LidAmount > .001f ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		}
+		SleepTransitionTime = bNextDay ? SleepTransitionTime + InDeltaTime : 0.f;
+		if (LoadingText)
+		{
+			const float Fade = FMath::Min(SleepTransitionTime / .45f, (2.4f - SleepTransitionTime) / .45f);
+			LoadingText->SetRenderOpacity(bNextDay ? FMath::Clamp(Fade, 0.f, 1.f) : 1.f);
+		}
 		if (bNextDay || bJoining)
 		{
 			if (Character->IsDialogOpen()) { Character->CloseDialog(); }
 			if (ABagHUD* BagHud = Cast<ABagHUD>(StudyPC ? StudyPC->GetHUD() : nullptr)) { BagHud->CloseHandicraftPanels(); }
 			bLoading = true;
-			if (LoadingText) { LoadingText->SetText(FText::FromString(bNextDay ? TEXT("睡觉中……") : TEXT("正在加入游戏……"))); }
+			if (LoadingText) { LoadingText->SetText(FText::FromString(bNextDay ? FString::Printf(TEXT("第 %d 天   ·   08:00"), GS->GetDayIndex()) : JoinLabel())); }
 		}
 		else if (M2PS && StudyPC && GS && StudyPC->IsM2MineEntryLoading())
 		{
@@ -1092,7 +1157,8 @@ void UStudyHUDWidget::RefreshNameplates(AstudyCharacter& Viewer, const AstudyGam
 			if (AstudyCharacter* Character = Cast<AstudyCharacter>(PS->GetPawn()))
 			{
 				const double Height = Character->GetSimpleCollisionHalfHeight() + 23.0;
-				const FVector NameAnchor = Character->GetActorLocation() + FVector(0, 0, Height);
+				const FVector NameAnchor = PS->IsInBed() ? PS->SleepBed.TransformPosition(FVector(-45, 0, 64))
+					: Character->GetActorLocation() + FVector(0, 0, Height);
 				const TOptional<FVector2D> Position = PlaceName(*Character, PS->GetPlayerName(), NameAnchor,
 					StudyPlayerIdentity::Color(PS->NameColorIndex), bInMine ? 8000.f : 2500.f, bInMine);
 				const float Level = Voice && Position.IsSet() ? Voice->GetRemoteSpeechLevel(*PS) : 0.f;

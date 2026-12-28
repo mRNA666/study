@@ -52,13 +52,13 @@ void AstudyGameState::ResetForMatch()
 	NoticeTimeLeft = 0.f;
 
 	// 创建房间/进入地图只建立一个“等待开始”的房间：时钟和玩法都不启动。
-	// 四名真人全部准备好后，由 GameMode::StartMatchFromWaitingRoom 再重置并发牌。
+	// 在线玩家全部准备好后，由 GameMode::StartMatchFromWaitingRoom 再重置并发牌。
 	SetPhase(EGamePhase::WaitingToStart);
 
 	UE_LOG(LogTemp, Log, TEXT("[M2] GameState ResetForMatch：阶段=%s 第 %d 天 %02d:%02d 准备人数=%d/%d | 黑市日价=%.3f 乘数=1 严格度=0"),
 		PhaseName(Phase), DayIndex,
 		FMath::FloorToInt(ClockMinutes) / 60, FMath::FloorToInt(ClockMinutes) % 60,
-		ReadyPlayerCount, MaxPlayers, BlackMarketDailyRate);
+		ReadyPlayerCount, ReadyTarget, BlackMarketDailyRate);
 }
 
 void AstudyGameState::SetPhase(EGamePhase NewPhase)
@@ -158,21 +158,25 @@ int32 AstudyGameState::RefreshReadyPlayerCount()
 	}
 
 	int32 Count = 0;
+	int32 Present = 0;
 	for (const APlayerState* PlayerState : PlayerArray)
 	{
 		if (const AstudyMultiplayerPlayerState* StudyPS = Cast<AstudyMultiplayerPlayerState>(PlayerState))
 		{
 			const int32 Slot = StudyPS->GetSlotIndex();
-			if (Slot >= 0 && Slot < MaxPlayers && StudyPS->IsReady())
+			if (Slot >= 0 && Slot < MaxPlayers && StudyPS->bConnectedToRoom && StudyPS->IsAlive())
 			{
-				Count++;
+				++Present;
+				if (StudyPS->IsReady()) { ++Count; }
 			}
 		}
 	}
 
-	if (ReadyPlayerCount != Count)
+	if (ReadyPlayerCount != Count || ReadyTarget != Present)
 	{
+		ReadyTarget = Present;
 		ReadyPlayerCount = Count;
+		ForceNetUpdate();
 		OnRep_ReadyPlayerCount();
 	}
 
@@ -289,13 +293,13 @@ void AstudyGameState::OnRep_DayIndex()
 	UE_LOG(LogTemp, Log, TEXT("[M2] DayReplicated：第 %d 天 %02d:%02d | 阶段=%s | 准备=%d/%d"),
 		DayIndex,
 		FMath::FloorToInt(ClockMinutes) / 60, FMath::FloorToInt(ClockMinutes) % 60,
-		PhaseName(Phase), ReadyPlayerCount, MaxPlayers);
+		PhaseName(Phase), ReadyPlayerCount, ReadyTarget);
 }
 
 void AstudyGameState::OnRep_ReadyPlayerCount()
 {
 	UE_LOG(LogTemp, Log, TEXT("[M2] ReadyCountReplicated：%d / %d | 第 %d 天"),
-		ReadyPlayerCount, MaxPlayers, DayIndex);
+		ReadyPlayerCount, ReadyTarget, DayIndex);
 }
 
 void AstudyGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -307,6 +311,7 @@ void AstudyGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
 	DOREPLIFETIME(AstudyGameState, DayIndex);
 	DOREPLIFETIME(AstudyGameState, ClockMinutes);
 	DOREPLIFETIME(AstudyGameState, ReadyPlayerCount);
+	DOREPLIFETIME(AstudyGameState, ReadyTarget);
 	DOREPLIFETIME(AstudyGameState, M2MineVolumesByType);
 	DOREPLIFETIME(AstudyGameState, M2MineRevision);
 
