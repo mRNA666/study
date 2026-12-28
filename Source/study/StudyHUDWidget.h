@@ -136,6 +136,7 @@ protected:
 
 	UPROPERTY() TObjectPtr<UBorder> NetPanel;
 	UPROPERTY() TObjectPtr<UTextBlock> NetHistory;
+	double CopyNoticeUntil = 0.0;
 	bool bNetOpen = false;
 	bool bNetKeyDown = false;
 	UPROPERTY() TObjectPtr<UBorder> LoadingBorder;

@@ -103,7 +103,7 @@ void AstudyGameMode::BeginPlay()
 		GI->bWaitingForHostJoin = false;
 		GI->bRoomTravelPending = false;
 		GI->bJoinFailedFallback = true;
-		if (UStudyLanRoomSubsystem* Rooms = GI->GetSubsystem<UStudyLanRoomSubsystem>()) { Rooms->CloseHostedRoom(); Rooms->CancelSearch(); }
+		if (UStudyLanRoomSubsystem* Rooms = GI->GetSubsystem<UStudyLanRoomSubsystem>()) { Rooms->CloseHostedRoom(); }
 		GI->M2RoomCode.Reset();
 		if (GI->LastJoinError.IsEmpty())
 		{

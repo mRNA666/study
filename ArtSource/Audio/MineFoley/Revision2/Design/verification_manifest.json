@@ -1,0 +1,1460 @@
+{
+  "total": 84,
+  "old_pcm_set": 84,
+  "new_pcm_set": 84,
+  "groups": {
+    "JumpBoot": 4,
+    "LandSoft": 4,
+    "LandFirm": 4,
+    "LandHeavy": 4,
+    "PickSwing": 4,
+    "HitSandstone": 5,
+    "HitLimestone": 5,
+    "HitShale": 5,
+    "HitGranite": 5,
+    "HitOre": 4,
+    "HitResist": 4,
+    "Rubble": 4,
+    "NpcForeman": 2,
+    "NpcSmith": 2,
+    "NpcAppraiser": 2,
+    "NpcBuyer": 2,
+    "NpcBroker": 2,
+    "NpcBank": 2,
+    "NpcEnforcer": 2,
+    "NpcGeneric": 2,
+    "BedSettle": 4,
+    "StepCamp": 6,
+    "StepMine": 6
+  },
+  "records": [
+    {
+      "asset": "SW_MF_BedSettle_01",
+      "old": {
+        "duration_s": 1.20733,
+        "peak_dbfs": -8.69,
+        "rms_dbfs": -25.58,
+        "start_threshold_ms": 29.2,
+        "sha256_pcm": "d2a455ca3463808a5d15d3326a260365e9fb9e722f0e082948a8de5633f628b5"
+      },
+      "new": {
+        "duration_s": 1.18,
+        "peak_dbfs": -12.2,
+        "rms_dbfs": -31.29,
+        "start_threshold_ms": 138.6,
+        "sha256_pcm": "6a69bcd64c6a99abd665c2bdc7a3908f787ba7eeccd9904f46bb018d3b4d0c58"
+      }
+    },
+    {
+      "asset": "SW_MF_BedSettle_02",
+      "old": {
+        "duration_s": 1.2126,
+        "peak_dbfs": -9.04,
+        "rms_dbfs": -27.29,
+        "start_threshold_ms": 22.8,
+        "sha256_pcm": "c7b0b62520b8273d506e3105626963dd6823f11d8d60a833252f2c7b3f87bbb5"
+      },
+      "new": {
+        "duration_s": 1.144,
+        "peak_dbfs": -13.0,
+        "rms_dbfs": -33.13,
+        "start_threshold_ms": 19.3,
+        "sha256_pcm": "15369c3d0b9817a5516f2d4665185323679a7bc7f6c21eae22e43a622352af5c"
+      }
+    },
+    {
+      "asset": "SW_MF_BedSettle_03",
+      "old": {
+        "duration_s": 1.19373,
+        "peak_dbfs": -8.54,
+        "rms_dbfs": -27.23,
+        "start_threshold_ms": 53.6,
+        "sha256_pcm": "0764f2b3c652dd49740cb9ea89d52e96da2f9b3d71508ecab19b489ac0a422e6"
+      },
+      "new": {
+        "duration_s": 1.294,
+        "peak_dbfs": -13.0,
+        "rms_dbfs": -32.92,
+        "start_threshold_ms": 68.3,
+        "sha256_pcm": "12c8fec4041486a93380c86f88e1a29ae79c9ab91a42102e7ecec4d668d249e8"
+      }
+    },
+    {
+      "asset": "SW_MF_BedSettle_04",
+      "old": {
+        "duration_s": 1.2391,
+        "peak_dbfs": -9.16,
+        "rms_dbfs": -28.86,
+        "start_threshold_ms": 51.7,
+        "sha256_pcm": "5ef26b76ebac63da46419df3560494799cad5bcc3b12b36f70c5f55587649d13"
+      },
+      "new": {
+        "duration_s": 1.257,
+        "peak_dbfs": -14.2,
+        "rms_dbfs": -30.9,
+        "start_threshold_ms": 137.2,
+        "sha256_pcm": "489bd888d10cc3795630ba639a04fb73496760b33c351393131f1ad2c01f7950"
+      }
+    },
+    {
+      "asset": "SW_MF_HitGranite_01",
+      "old": {
+        "duration_s": 0.18438,
+        "peak_dbfs": -9.5,
+        "rms_dbfs": -27.87,
+        "start_threshold_ms": 2.5,
+        "sha256_pcm": "3cd20078bfa01c6f07512d068ed9e71620098c882d887160fa9bbdda4a7f1008"
+      },
+      "new": {
+        "duration_s": 0.274,
+        "peak_dbfs": -6.7,
+        "rms_dbfs": -30.49,
+        "start_threshold_ms": 19.1,
+        "sha256_pcm": "57bb9bb82fff8085694c3a6dca345e649c7bc82b7b674c1e314a7767ad3f62f5"
+      }
+    },
+    {
+      "asset": "SW_MF_HitGranite_02",
+      "old": {
+        "duration_s": 0.22056,
+        "peak_dbfs": -8.51,
+        "rms_dbfs": -27.92,
+        "start_threshold_ms": 2.7,
+        "sha256_pcm": "92c6109316cbef647dc80b97ffcbee15bd5f47a263b7893470e7647467b51a5b"
+      },
+      "new": {
+        "duration_s": 0.274,
+        "peak_dbfs": -7.5,
+        "rms_dbfs": -32.53,
+        "start_threshold_ms": 19.1,
+        "sha256_pcm": "a552788a95fa92ea787b513fbd0349e3b4b888ae25dd08c523e1856d1c82df7a"
+      }
+    },
+    {
+      "asset": "SW_MF_HitGranite_03",
+      "old": {
+        "duration_s": 0.20915,
+        "peak_dbfs": -9.68,
+        "rms_dbfs": -27.85,
+        "start_threshold_ms": 3.7,
+        "sha256_pcm": "2fe2376b68e833ff93366ef15753dfd8327a79ae1153d6d9c79e05cfc07796d2"
+      },
+      "new": {
+        "duration_s": 0.274,
+        "peak_dbfs": -6.8,
+        "rms_dbfs": -30.63,
+        "start_threshold_ms": 19.1,
+        "sha256_pcm": "e19f9c99de14bd93db96ac3b284741a5c4cfe549248cbd94f6b1ff77dccf21bd"
+      }
+    },
+    {
+      "asset": "SW_MF_HitGranite_04",
+      "old": {
+        "duration_s": 0.21431,
+        "peak_dbfs": -8.75,
+        "rms_dbfs": -28.34,
+        "start_threshold_ms": 3.0,
+        "sha256_pcm": "9a79381f4b233259b66c082b8900b81d6cb3c4b1c11522990fed7c551e187ec6"
+      },
+      "new": {
+        "duration_s": 0.274,
+        "peak_dbfs": -7.3,
+        "rms_dbfs": -30.67,
+        "start_threshold_ms": 10.6,
+        "sha256_pcm": "5536fc586f895f0285d85cd7f8b0f89ef6d8c96850612d6a0852f6266a38a8df"
+      }
+    },
+    {
+      "asset": "SW_MF_HitGranite_05",
+      "old": {
+        "duration_s": 0.17665,
+        "peak_dbfs": -8.2,
+        "rms_dbfs": -27.19,
+        "start_threshold_ms": 4.0,
+        "sha256_pcm": "953e9262d22699e46227f504455f46a6c78d8d237d77f0edec6a4c549faa37df"
+      },
+      "new": {
+        "duration_s": 0.274,
+        "peak_dbfs": -6.9,
+        "rms_dbfs": -30.82,
+        "start_threshold_ms": 19.1,
+        "sha256_pcm": "74dcafe3f75429317bc6cd2db09a9b9aeffb12119735e9ec900e9d5d16d6315a"
+      }
+    },
+    {
+      "asset": "SW_MF_HitLimestone_01",
+      "old": {
+        "duration_s": 0.25133,
+        "peak_dbfs": -9.24,
+        "rms_dbfs": -29.38,
+        "start_threshold_ms": 3.6,
+        "sha256_pcm": "8b75bcfe782ee2d5bde08b57594babed594503f78bb7224703871142a5eba965"
+      },
+      "new": {
+        "duration_s": 0.249,
+        "peak_dbfs": -8.2,
+        "rms_dbfs": -28.59,
+        "start_threshold_ms": 31.9,
+        "sha256_pcm": "946b6b359ddeb50ffbf36c27e34dc606b04e2e2ed7769835c53bb7e05f41256b"
+      }
+    },
+    {
+      "asset": "SW_MF_HitLimestone_02",
+      "old": {
+        "duration_s": 0.19044,
+        "peak_dbfs": -9.27,
+        "rms_dbfs": -28.73,
+        "start_threshold_ms": 3.2,
+        "sha256_pcm": "0d80504c72c915f3b87af3f1351ec7ab341879b9b411bee3064de9b6a1b94c35"
+      },
+      "new": {
+        "duration_s": 0.249,
+        "peak_dbfs": -8.7,
+        "rms_dbfs": -30.81,
+        "start_threshold_ms": 31.9,
+        "sha256_pcm": "17a810a7a6001ce5c2f8d7ca8735c05370af60844f7d32c570905fd7f650cb2d"
+      }
+    },
+    {
+      "asset": "SW_MF_HitLimestone_03",
+      "old": {
+        "duration_s": 0.21596,
+        "peak_dbfs": -9.16,
+        "rms_dbfs": -29.69,
+        "start_threshold_ms": 2.4,
+        "sha256_pcm": "1a126f2df1219cdd4de87ba7db2ce2c010c316136ccf7df57c9607b8ee62513a"
+      },
+      "new": {
+        "duration_s": 0.249,
+        "peak_dbfs": -7.8,
+        "rms_dbfs": -30.09,
+        "start_threshold_ms": 31.9,
+        "sha256_pcm": "1502aa64ed0237da46cf8d194f15b396037ff7f99b1fb2530227ffa540093551"
+      }
+    },
+    {
+      "asset": "SW_MF_HitLimestone_04",
+      "old": {
+        "duration_s": 0.26052,
+        "peak_dbfs": -10.78,
+        "rms_dbfs": -29.99,
+        "start_threshold_ms": 2.8,
+        "sha256_pcm": "344fa9000a837dd37f4ff76e46d223e65ee78930a5dc13dce7937012d6d17afc"
+      },
+      "new": {
+        "duration_s": 0.249,
+        "peak_dbfs": -8.9,
+        "rms_dbfs": -30.32,
+        "start_threshold_ms": 21.1,
+        "sha256_pcm": "2b6f96f504bbdd136245ed8ac409dca1ae377d36ca79c3ff1fb4f7988ae2d548"
+      }
+    },
+    {
+      "asset": "SW_MF_HitLimestone_05",
+      "old": {
+        "duration_s": 0.21335,
+        "peak_dbfs": -9.38,
+        "rms_dbfs": -29.49,
+        "start_threshold_ms": 2.6,
+        "sha256_pcm": "34381d24a6d4bed389253c4cc40add89a80a3001edbee616743844262f672b65"
+      },
+      "new": {
+        "duration_s": 0.249,
+        "peak_dbfs": -8.4,
+        "rms_dbfs": -28.83,
+        "start_threshold_ms": 20.8,
+        "sha256_pcm": "25ef6d33ba2e0cb670b40dd216b19b71ed8406283636ea66af206d707eabb502"
+      }
+    },
+    {
+      "asset": "SW_MF_HitOre_01",
+      "old": {
+        "duration_s": 0.18627,
+        "peak_dbfs": -8.7,
+        "rms_dbfs": -28.24,
+        "start_threshold_ms": 2.7,
+        "sha256_pcm": "02a0377ad9bbd149ea8d26c4b68350fcce17f3c918b92101bf0bcb894dc8d531"
+      },
+      "new": {
+        "duration_s": 0.264,
+        "peak_dbfs": -7.4,
+        "rms_dbfs": -29.26,
+        "start_threshold_ms": 17.6,
+        "sha256_pcm": "6d5acba8ef6a2409192c9b135628b5941d0b089d0d3316dd52f29153a2aa3cec"
+      }
+    },
+    {
+      "asset": "SW_MF_HitOre_02",
+      "old": {
+        "duration_s": 0.18115,
+        "peak_dbfs": -9.67,
+        "rms_dbfs": -29.26,
+        "start_threshold_ms": 3.6,
+        "sha256_pcm": "8bfb68f19169a04de0eb3e9458e313bbc5f9008bb2861525380ee729b32c6dc4"
+      },
+      "new": {
+        "duration_s": 0.264,
+        "peak_dbfs": -7.9,
+        "rms_dbfs": -29.69,
+        "start_threshold_ms": 14.7,
+        "sha256_pcm": "eabbc3bd22835528b61299e7a3bd47f413e6a380c854833c9a2ed350e4a4713d"
+      }
+    },
+    {
+      "asset": "SW_MF_HitOre_03",
+      "old": {
+        "duration_s": 0.18967,
+        "peak_dbfs": -10.21,
+        "rms_dbfs": -29.72,
+        "start_threshold_ms": 3.3,
+        "sha256_pcm": "3efd6c0b320b6f67b2f53ada199402f726f13e5f6ac38f5e7bfa40f31c6bbbfe"
+      },
+      "new": {
+        "duration_s": 0.264,
+        "peak_dbfs": -7.3,
+        "rms_dbfs": -28.96,
+        "start_threshold_ms": 18.1,
+        "sha256_pcm": "71a7b9262aa16876c538a3dcf109f3184952314f70e08c852b37cf3ebbeaab76"
+      }
+    },
+    {
+      "asset": "SW_MF_HitOre_04",
+      "old": {
+        "duration_s": 0.18917,
+        "peak_dbfs": -8.6,
+        "rms_dbfs": -26.9,
+        "start_threshold_ms": 2.8,
+        "sha256_pcm": "ee6d8b7aa39f7e6c925dc56980309e8d3b6fd2b47ef5dac371a155c809881981"
+      },
+      "new": {
+        "duration_s": 0.264,
+        "peak_dbfs": -8.1,
+        "rms_dbfs": -31.45,
+        "start_threshold_ms": 15.5,
+        "sha256_pcm": "53bf155c901f523834755c266d1915eaede288a8b923523942f61df6e1476a17"
+      }
+    },
+    {
+      "asset": "SW_MF_HitResist_01",
+      "old": {
+        "duration_s": 0.17994,
+        "peak_dbfs": -11.67,
+        "rms_dbfs": -30.15,
+        "start_threshold_ms": 2.6,
+        "sha256_pcm": "ddd6b50f3a5362d203cf98ca5e5b6827f767c8ce7c89aeb9f5b1766e12474b8f"
+      },
+      "new": {
+        "duration_s": 0.246,
+        "peak_dbfs": -12.0,
+        "rms_dbfs": -36.41,
+        "start_threshold_ms": 30.3,
+        "sha256_pcm": "f6ebf6bdb7f065bafa678fc59a3d7555c5045fdc99d688b9dc0cc6d89a1ddc0f"
+      }
+    },
+    {
+      "asset": "SW_MF_HitResist_02",
+      "old": {
+        "duration_s": 0.16312,
+        "peak_dbfs": -12.62,
+        "rms_dbfs": -30.07,
+        "start_threshold_ms": 3.6,
+        "sha256_pcm": "3eeb0223d6e2728ea53c3a033cab59b961d42a88e214013241e206c920fb855c"
+      },
+      "new": {
+        "duration_s": 0.246,
+        "peak_dbfs": -12.6,
+        "rms_dbfs": -35.28,
+        "start_threshold_ms": 28.9,
+        "sha256_pcm": "ac0e18a7a02b77a209111f3e366bf00847e5315ebc88d25b8b7573612621457b"
+      }
+    },
+    {
+      "asset": "SW_MF_HitResist_03",
+      "old": {
+        "duration_s": 0.15579,
+        "peak_dbfs": -14.21,
+        "rms_dbfs": -30.94,
+        "start_threshold_ms": 3.2,
+        "sha256_pcm": "1a03234400f746fe55291f64d42703e893f0ab8e9e999a0bd70fb1a8d1833a69"
+      },
+      "new": {
+        "duration_s": 0.246,
+        "peak_dbfs": -11.5,
+        "rms_dbfs": -33.87,
+        "start_threshold_ms": 20.0,
+        "sha256_pcm": "d0727b57de68ef0c81ee4a3e74cfb5c5c70555e98ee30a27a184f2dc3c35f58f"
+      }
+    },
+    {
+      "asset": "SW_MF_HitResist_04",
+      "old": {
+        "duration_s": 0.18377,
+        "peak_dbfs": -12.37,
+        "rms_dbfs": -30.63,
+        "start_threshold_ms": 2.9,
+        "sha256_pcm": "2df7855b575264b2224561b6dd6802d2cb169715300b15b6968efbb33410be81"
+      },
+      "new": {
+        "duration_s": 0.246,
+        "peak_dbfs": -12.1,
+        "rms_dbfs": -36.18,
+        "start_threshold_ms": 21.0,
+        "sha256_pcm": "7ea57322d7bff7c211fb9737064a0adb65c42095026dc9d32f740c4e5805b1ca"
+      }
+    },
+    {
+      "asset": "SW_MF_HitSandstone_01",
+      "old": {
+        "duration_s": 0.20317,
+        "peak_dbfs": -8.87,
+        "rms_dbfs": -26.27,
+        "start_threshold_ms": 3.5,
+        "sha256_pcm": "e1ac20a55fa7253186dd1b01773e6f42abba6a6eb82d9da6d9d7e0f29a89593b"
+      },
+      "new": {
+        "duration_s": 0.241,
+        "peak_dbfs": -8.8,
+        "rms_dbfs": -31.84,
+        "start_threshold_ms": 39.5,
+        "sha256_pcm": "59f84f8d3d5aa93a1d0da509206a23e5b452599b73cdb44311fd66cd808ed3eb"
+      }
+    },
+    {
+      "asset": "SW_MF_HitSandstone_02",
+      "old": {
+        "duration_s": 0.19073,
+        "peak_dbfs": -9.08,
+        "rms_dbfs": -27.17,
+        "start_threshold_ms": 3.2,
+        "sha256_pcm": "5a30b677644a73ae659247929495d6975e6c873e30233850f4a19143f5d62769"
+      },
+      "new": {
+        "duration_s": 0.241,
+        "peak_dbfs": -9.5,
+        "rms_dbfs": -30.8,
+        "start_threshold_ms": 34.2,
+        "sha256_pcm": "84d1be2467859326cf77c3e4958fa3d45169251b33c45cbf4d8d8df136e44ced"
+      }
+    },
+    {
+      "asset": "SW_MF_HitSandstone_03",
+      "old": {
+        "duration_s": 0.19992,
+        "peak_dbfs": -9.24,
+        "rms_dbfs": -27.38,
+        "start_threshold_ms": 2.5,
+        "sha256_pcm": "f5b3573de51b2288628f238f5f453ab7a5efb6373379ca91f8e79f1a2a35d507"
+      },
+      "new": {
+        "duration_s": 0.241,
+        "peak_dbfs": -8.9,
+        "rms_dbfs": -32.18,
+        "start_threshold_ms": 30.6,
+        "sha256_pcm": "767193d1c8a6cee34179591187eef0cc833cbe9a4113bbfdb63588a30ddeb77f"
+      }
+    },
+    {
+      "asset": "SW_MF_HitSandstone_04",
+      "old": {
+        "duration_s": 0.2034,
+        "peak_dbfs": -9.66,
+        "rms_dbfs": -27.05,
+        "start_threshold_ms": 3.1,
+        "sha256_pcm": "5098ee650932c8cab4e8d8649becb0246731913ebd065e583085b0b19aa8a476"
+      },
+      "new": {
+        "duration_s": 0.241,
+        "peak_dbfs": -9.2,
+        "rms_dbfs": -29.94,
+        "start_threshold_ms": 39.2,
+        "sha256_pcm": "75cefb777bfd755ac79a5d84dc7dfc974c0cd2cdc1a0674645753f1b9497855d"
+      }
+    },
+    {
+      "asset": "SW_MF_HitSandstone_05",
+      "old": {
+        "duration_s": 0.20744,
+        "peak_dbfs": -10.29,
+        "rms_dbfs": -27.23,
+        "start_threshold_ms": 3.2,
+        "sha256_pcm": "d5250ff307f39cf736789a4c09f7c253a002c5b5c7dd9287758a544e5e42ae78"
+      },
+      "new": {
+        "duration_s": 0.241,
+        "peak_dbfs": -9.7,
+        "rms_dbfs": -31.53,
+        "start_threshold_ms": 39.5,
+        "sha256_pcm": "c80f354a424b8eebdd8f148cdb3142c657741cb276b8ac04833c956e6c19cf06"
+      }
+    },
+    {
+      "asset": "SW_MF_HitShale_01",
+      "old": {
+        "duration_s": 0.20938,
+        "peak_dbfs": -7.41,
+        "rms_dbfs": -27.34,
+        "start_threshold_ms": 2.8,
+        "sha256_pcm": "48d9ad0b305cdc000687e133f2cea8894ecd39210b4ae97bc5aeebbf780bf880"
+      },
+      "new": {
+        "duration_s": 0.221,
+        "peak_dbfs": -7.5,
+        "rms_dbfs": -28.23,
+        "start_threshold_ms": 19.2,
+        "sha256_pcm": "d97053f03a072a20370d53b9fb16c98ddf28d3ad754d31a1f4fa48c405d7ac49"
+      }
+    },
+    {
+      "asset": "SW_MF_HitShale_02",
+      "old": {
+        "duration_s": 0.18898,
+        "peak_dbfs": -8.42,
+        "rms_dbfs": -27.98,
+        "start_threshold_ms": 2.8,
+        "sha256_pcm": "9c950f69d090e1228121903fb5aabdf6e5c72119bb457bce908b3060fc7bbbc9"
+      },
+      "new": {
+        "duration_s": 0.221,
+        "peak_dbfs": -8.3,
+        "rms_dbfs": -32.21,
+        "start_threshold_ms": 19.2,
+        "sha256_pcm": "c66bc21755f993bfa5444862aa358a942f53d8bf2ee676e42330206b51b1cc3f"
+      }
+    },
+    {
+      "asset": "SW_MF_HitShale_03",
+      "old": {
+        "duration_s": 0.22879,
+        "peak_dbfs": -7.57,
+        "rms_dbfs": -28.48,
+        "start_threshold_ms": 2.9,
+        "sha256_pcm": "b294ff4cb629bd791ad1f44b2a7d7dc2b80e250a250e28ac9a0e2c1b72e54dfd"
+      },
+      "new": {
+        "duration_s": 0.221,
+        "peak_dbfs": -7.6,
+        "rms_dbfs": -28.98,
+        "start_threshold_ms": 19.2,
+        "sha256_pcm": "f30650ad3008ca082d771824a18bd5be2e2690b0533cd672ed8684afacbf5740"
+      }
+    },
+    {
+      "asset": "SW_MF_HitShale_04",
+      "old": {
+        "duration_s": 0.23198,
+        "peak_dbfs": -8.41,
+        "rms_dbfs": -27.37,
+        "start_threshold_ms": 3.2,
+        "sha256_pcm": "03afb735d19e9c74aea1126debba4fada21c04a6743cf7c3dfe7be0274638857"
+      },
+      "new": {
+        "duration_s": 0.221,
+        "peak_dbfs": -7.9,
+        "rms_dbfs": -29.43,
+        "start_threshold_ms": 19.2,
+        "sha256_pcm": "1d9a957df08496e0de52e4dba2209dddab0fa7d4466377104c1e464fbc39aa5a"
+      }
+    },
+    {
+      "asset": "SW_MF_HitShale_05",
+      "old": {
+        "duration_s": 0.18502,
+        "peak_dbfs": -8.76,
+        "rms_dbfs": -28.2,
+        "start_threshold_ms": 2.4,
+        "sha256_pcm": "518fe59faa29d77d4723172396ab532c5948037faeb2aacbfcd4ca35b9bfba7b"
+      },
+      "new": {
+        "duration_s": 0.221,
+        "peak_dbfs": -8.1,
+        "rms_dbfs": -29.22,
+        "start_threshold_ms": 19.2,
+        "sha256_pcm": "0f49dd3b11f5cd2d6b8348eef1930f77c888cac3903678c0160febe97b91aa83"
+      }
+    },
+    {
+      "asset": "SW_MF_JumpBoot_01",
+      "old": {
+        "duration_s": 0.22167,
+        "peak_dbfs": -11.97,
+        "rms_dbfs": -29.78,
+        "start_threshold_ms": 24.6,
+        "sha256_pcm": "f14a0669a1f1cff48b56a38b852e226058ffdd2f3253fc17444a223d6630cca1"
+      },
+      "new": {
+        "duration_s": 0.26473,
+        "peak_dbfs": -15.8,
+        "rms_dbfs": -34.32,
+        "start_threshold_ms": 2.8,
+        "sha256_pcm": "40e2bcf0f026097d0f127f5aef82889d5adb5378451e0d4df225a58ef1effc76"
+      }
+    },
+    {
+      "asset": "SW_MF_JumpBoot_02",
+      "old": {
+        "duration_s": 0.2454,
+        "peak_dbfs": -11.77,
+        "rms_dbfs": -28.92,
+        "start_threshold_ms": 25.6,
+        "sha256_pcm": "1c1c47c0ee338a06567c9d9ce48b3b17869182d46734e7a9448b62e951ca3d1f"
+      },
+      "new": {
+        "duration_s": 0.40363,
+        "peak_dbfs": -16.3,
+        "rms_dbfs": -40.54,
+        "start_threshold_ms": 38.0,
+        "sha256_pcm": "c4cddf7b4bc8ab6be5a6aa0b07d7f0087a48a9364635ebd0aacbe7b0e3f87014"
+      }
+    },
+    {
+      "asset": "SW_MF_JumpBoot_03",
+      "old": {
+        "duration_s": 0.22975,
+        "peak_dbfs": -12.26,
+        "rms_dbfs": -28.79,
+        "start_threshold_ms": 21.8,
+        "sha256_pcm": "4852d72db66a2f73d201625425ee86b0780443b66fba35063c6f1080209d69e7"
+      },
+      "new": {
+        "duration_s": 0.36658,
+        "peak_dbfs": -15.4,
+        "rms_dbfs": -40.03,
+        "start_threshold_ms": 6.3,
+        "sha256_pcm": "2a45fe1502663f22ce14125db3f1ed5ab34f421341a5611f0c4f0a033d2cfa1b"
+      }
+    },
+    {
+      "asset": "SW_MF_JumpBoot_04",
+      "old": {
+        "duration_s": 0.22537,
+        "peak_dbfs": -11.29,
+        "rms_dbfs": -29.08,
+        "start_threshold_ms": 31.1,
+        "sha256_pcm": "12af1dad391782b4b5affae6dbc2d3b29b0fd27a094a779d31616aee1b588570"
+      },
+      "new": {
+        "duration_s": 0.39435,
+        "peak_dbfs": -15.9,
+        "rms_dbfs": -38.23,
+        "start_threshold_ms": 2.8,
+        "sha256_pcm": "f6daae4133b09f84052db6fe0927f3d7affe2c62448182a769ebc2062631a3a9"
+      }
+    },
+    {
+      "asset": "SW_MF_LandFirm_01",
+      "old": {
+        "duration_s": 0.18646,
+        "peak_dbfs": -9.9,
+        "rms_dbfs": -25.75,
+        "start_threshold_ms": 5.2,
+        "sha256_pcm": "f5c3d5407295dd0b7c1d65b475d19e2ec1f839176ac8a3a0b7647671b191f6c5"
+      },
+      "new": {
+        "duration_s": 0.325,
+        "peak_dbfs": -11.5,
+        "rms_dbfs": -30.73,
+        "start_threshold_ms": 20.6,
+        "sha256_pcm": "c06b59fef6c1839181a296bdc1747eb475fb041e2c6de94d70cee62e0717e5b3"
+      }
+    },
+    {
+      "asset": "SW_MF_LandFirm_02",
+      "old": {
+        "duration_s": 0.21223,
+        "peak_dbfs": -9.42,
+        "rms_dbfs": -27.43,
+        "start_threshold_ms": 5.4,
+        "sha256_pcm": "97eeca6f889ff72a6b7e1edc5039a377cd42d9f8aa309e3df74631b62460902c"
+      },
+      "new": {
+        "duration_s": 0.44523,
+        "peak_dbfs": -11.0,
+        "rms_dbfs": -35.55,
+        "start_threshold_ms": 35.9,
+        "sha256_pcm": "2a98a8f09b9a0428d0b97e9bbe2b3214cc4b4a72d8c20862974bb631d6e2fb87"
+      }
+    },
+    {
+      "asset": "SW_MF_LandFirm_03",
+      "old": {
+        "duration_s": 0.20479,
+        "peak_dbfs": -8.45,
+        "rms_dbfs": -29.03,
+        "start_threshold_ms": 5.3,
+        "sha256_pcm": "c76c26f5d6e19447019144126305ee8004527dccf8c4a7d84262946a143e9462"
+      },
+      "new": {
+        "duration_s": 0.40675,
+        "peak_dbfs": -12.0,
+        "rms_dbfs": -33.96,
+        "start_threshold_ms": 34.5,
+        "sha256_pcm": "8d48df4315973728d87d2559e9ee6b648fbf2f3a1ae592863f3393038a1569e5"
+      }
+    },
+    {
+      "asset": "SW_MF_LandFirm_04",
+      "old": {
+        "duration_s": 0.17165,
+        "peak_dbfs": -9.62,
+        "rms_dbfs": -26.89,
+        "start_threshold_ms": 5.3,
+        "sha256_pcm": "02f1ce7848921ee8e388cfa8c9b60d3fbc58301681a30de84d80287a3a11be83"
+      },
+      "new": {
+        "duration_s": 0.4356,
+        "peak_dbfs": -11.4,
+        "rms_dbfs": -35.48,
+        "start_threshold_ms": 23.5,
+        "sha256_pcm": "38f61e38902a480c35dd8729ef1c9d4b764b29d5e6d441b2e1e01888903c0d0d"
+      }
+    },
+    {
+      "asset": "SW_MF_LandHeavy_01",
+      "old": {
+        "duration_s": 0.28146,
+        "peak_dbfs": -7.17,
+        "rms_dbfs": -23.87,
+        "start_threshold_ms": 5.3,
+        "sha256_pcm": "9bab0406fd5120a9e4b1cdb0262658dc06b284b18b24dbfc08376bb988b9890e"
+      },
+      "new": {
+        "duration_s": 0.31862,
+        "peak_dbfs": -7.4,
+        "rms_dbfs": -28.52,
+        "start_threshold_ms": 27.5,
+        "sha256_pcm": "129055fc61a6b17aa6f758a3c221333b2b16d46287257063a21081c117f6de58"
+      }
+    },
+    {
+      "asset": "SW_MF_LandHeavy_02",
+      "old": {
+        "duration_s": 0.24131,
+        "peak_dbfs": -6.84,
+        "rms_dbfs": -24.46,
+        "start_threshold_ms": 5.3,
+        "sha256_pcm": "dfb5b80dce94f81a22f1242d9ac163eb9db49fbfad39ff09de493e7a972f1554"
+      },
+      "new": {
+        "duration_s": 0.43596,
+        "peak_dbfs": -8.2,
+        "rms_dbfs": -31.16,
+        "start_threshold_ms": 33.5,
+        "sha256_pcm": "b0a2b08696469d7267f744fc4d69be8f33bf336c6d8e7370182224d0f0706415"
+      }
+    },
+    {
+      "asset": "SW_MF_LandHeavy_03",
+      "old": {
+        "duration_s": 0.22621,
+        "peak_dbfs": -6.05,
+        "rms_dbfs": -23.42,
+        "start_threshold_ms": 5.7,
+        "sha256_pcm": "b0ed62ecb975303f095729372fb9f1c5a9ef5ce805e7ed2cf32de19850caaea7"
+      },
+      "new": {
+        "duration_s": 0.39673,
+        "peak_dbfs": -7.5,
+        "rms_dbfs": -28.97,
+        "start_threshold_ms": 40.1,
+        "sha256_pcm": "cbbb9046794d4376ac095547ce0ac546876907791353625d20f9b546c0a0977c"
+      }
+    },
+    {
+      "asset": "SW_MF_LandHeavy_04",
+      "old": {
+        "duration_s": 0.23081,
+        "peak_dbfs": -5.92,
+        "rms_dbfs": -23.84,
+        "start_threshold_ms": 5.4,
+        "sha256_pcm": "d91aa97250788ac96642bf84892fec01061068eb7c581e415512524f77e2693a"
+      },
+      "new": {
+        "duration_s": 0.42615,
+        "peak_dbfs": -8.3,
+        "rms_dbfs": -27.82,
+        "start_threshold_ms": 22.0,
+        "sha256_pcm": "c7aae56406826201f67a451974cfa2ef7e3d36ac1efdd25e75196e931e06a125"
+      }
+    },
+    {
+      "asset": "SW_MF_LandSoft_01",
+      "old": {
+        "duration_s": 0.19696,
+        "peak_dbfs": -15.02,
+        "rms_dbfs": -30.84,
+        "start_threshold_ms": 5.7,
+        "sha256_pcm": "b89db68575d6f8669e50d58c494f5c767a45d3a951d2f69283a577a24bda4597"
+      },
+      "new": {
+        "duration_s": 0.279,
+        "peak_dbfs": -13.9,
+        "rms_dbfs": -34.24,
+        "start_threshold_ms": 38.7,
+        "sha256_pcm": "83fce76ef00355c953a3b78540aa10c157f6c711e69d21da6e384155d81a6243"
+      }
+    },
+    {
+      "asset": "SW_MF_LandSoft_02",
+      "old": {
+        "duration_s": 0.172,
+        "peak_dbfs": -15.7,
+        "rms_dbfs": -30.71,
+        "start_threshold_ms": 5.5,
+        "sha256_pcm": "d7eabcf6af630ab5e3e41390326c532c6bbf56c1df66a948e0a572b8f108630f"
+      },
+      "new": {
+        "duration_s": 0.38065,
+        "peak_dbfs": -14.4,
+        "rms_dbfs": -37.49,
+        "start_threshold_ms": 30.0,
+        "sha256_pcm": "e6fb4267978ad6cf1c0d7c1e8f3929e1103ae70b9abcd0616af3256cd47eb98c"
+      }
+    },
+    {
+      "asset": "SW_MF_LandSoft_03",
+      "old": {
+        "duration_s": 0.14825,
+        "peak_dbfs": -14.14,
+        "rms_dbfs": -30.27,
+        "start_threshold_ms": 5.4,
+        "sha256_pcm": "42cd640302760e8a1909b173d69688c710edeba694c4ccb232eb540dee8958de"
+      },
+      "new": {
+        "duration_s": 0.34554,
+        "peak_dbfs": -13.7,
+        "rms_dbfs": -37.14,
+        "start_threshold_ms": 34.6,
+        "sha256_pcm": "fd165919e59eab6bd7613764d56a9dd503dcc440d867204e5672ede0f65ce2fc"
+      }
+    },
+    {
+      "asset": "SW_MF_LandSoft_04",
+      "old": {
+        "duration_s": 0.15348,
+        "peak_dbfs": -13.78,
+        "rms_dbfs": -31.17,
+        "start_threshold_ms": 5.9,
+        "sha256_pcm": "a0789d83b23baad7612d936c21f891b3f49e86f61afe62415b9d8ad3b409aa20"
+      },
+      "new": {
+        "duration_s": 0.37188,
+        "peak_dbfs": -14.8,
+        "rms_dbfs": -38.4,
+        "start_threshold_ms": 3.4,
+        "sha256_pcm": "095d803c526011cdd4a752770e7ccc940896da6a22cc15eb83651852bec3467f"
+      }
+    },
+    {
+      "asset": "SW_MF_NpcAppraiser_01",
+      "old": {
+        "duration_s": 0.53138,
+        "peak_dbfs": -10.95,
+        "rms_dbfs": -29.49,
+        "start_threshold_ms": 31.3,
+        "sha256_pcm": "da7a661930a7a2564911cadf47a157c8b4eb925f5e2abf8e405299af8f93815e"
+      },
+      "new": {
+        "duration_s": 0.326,
+        "peak_dbfs": -15.62,
+        "rms_dbfs": -31.35,
+        "start_threshold_ms": 9.9,
+        "sha256_pcm": "be2d9039c50bf9ca76600db967354039bc794c148dfee166c28ef097536f030d"
+      }
+    },
+    {
+      "asset": "SW_MF_NpcAppraiser_02",
+      "old": {
+        "duration_s": 0.57502,
+        "peak_dbfs": -11.12,
+        "rms_dbfs": -32.02,
+        "start_threshold_ms": 33.3,
+        "sha256_pcm": "d6acbe6815288d62098fd45236c5f971ef5d2892c3d8af125a3fa1e4cdcd72f2"
+      },
+      "new": {
+        "duration_s": 0.323,
+        "peak_dbfs": -15.54,
+        "rms_dbfs": -31.85,
+        "start_threshold_ms": 11.1,
+        "sha256_pcm": "2e7d1bf3bc6ad5d4a6b1c11c681c65332ed5e65ab8507321ac4c6a9b6aecc122"
+      }
+    },
+    {
+      "asset": "SW_MF_NpcBank_01",
+      "old": {
+        "duration_s": 0.50344,
+        "peak_dbfs": -9.97,
+        "rms_dbfs": -29.84,
+        "start_threshold_ms": 9.2,
+        "sha256_pcm": "7a81d2c1e1fb27fc3f3760ddc256708785a04c0f4f9439d7775339bc4a5e7ede"
+      },
+      "new": {
+        "duration_s": 0.294,
+        "peak_dbfs": -16.2,
+        "rms_dbfs": -31.22,
+        "start_threshold_ms": 10.0,
+        "sha256_pcm": "03dee6f8d1a4314faf07b84f42b2d59ebbb3f43c3ad17422e077697658d9456a"
+      }
+    },
+    {
+      "asset": "SW_MF_NpcBank_02",
+      "old": {
+        "duration_s": 0.53975,
+        "peak_dbfs": -10.04,
+        "rms_dbfs": -27.46,
+        "start_threshold_ms": 11.6,
+        "sha256_pcm": "7ce543dd7d93003e6d99b5bb584037ebf248457061e2555ef9a66c57e36c2f11"
+      },
+      "new": {
+        "duration_s": 0.309,
+        "peak_dbfs": -15.5,
+        "rms_dbfs": -34.87,
+        "start_threshold_ms": 11.9,
+        "sha256_pcm": "e22d12b29617092f2fdb8857440ec02c16b87dba77b838fe63c0a07825953e39"
+      }
+    },
+    {
+      "asset": "SW_MF_NpcBroker_01",
+      "old": {
+        "duration_s": 0.51046,
+        "peak_dbfs": -9.62,
+        "rms_dbfs": -26.08,
+        "start_threshold_ms": 16.6,
+        "sha256_pcm": "a627a563345997e6f5a43657e3acc11875662e5d9279ccaaa68e144732d4e22e"
+      },
+      "new": {
+        "duration_s": 0.32,
+        "peak_dbfs": -14.9,
+        "rms_dbfs": -30.9,
+        "start_threshold_ms": 8.8,
+        "sha256_pcm": "9fc58bde8f8d50a47d30228bbbebc22c8566f93b6ce5685df0a375fbe84222cb"
+      }
+    },
+    {
+      "asset": "SW_MF_NpcBroker_02",
+      "old": {
+        "duration_s": 0.55998,
+        "peak_dbfs": -9.64,
+        "rms_dbfs": -26.52,
+        "start_threshold_ms": 10.9,
+        "sha256_pcm": "d5c0b3d5f820cd543d23416ed39462d898c6ee33354b6cd13132a7ec902ea5b6"
+      },
+      "new": {
+        "duration_s": 0.308,
+        "peak_dbfs": -15.29,
+        "rms_dbfs": -29.11,
+        "start_threshold_ms": 8.4,
+        "sha256_pcm": "6346e530598dde0422104ffb3e412a47be6a872fd6c76cd5595bd584634503ae"
+      }
+    },
+    {
+      "asset": "SW_MF_NpcBuyer_01",
+      "old": {
+        "duration_s": 0.47475,
+        "peak_dbfs": -10.17,
+        "rms_dbfs": -28.59,
+        "start_threshold_ms": 30.8,
+        "sha256_pcm": "42b4d98356fd15754ec0f7a1c177eac5b81f458ea84a59e1142d2b1822f32ffd"
+      },
+      "new": {
+        "duration_s": 0.32,
+        "peak_dbfs": -16.19,
+        "rms_dbfs": -31.05,
+        "start_threshold_ms": 8.9,
+        "sha256_pcm": "3dfce74dec755db34559f0a2764d5dac988e93a9768ba4ef6f7f57e74f874517"
+      }
+    },
+    {
+      "asset": "SW_MF_NpcBuyer_02",
+      "old": {
+        "duration_s": 0.4324,
+        "peak_dbfs": -10.29,
+        "rms_dbfs": -26.58,
+        "start_threshold_ms": 13.7,
+        "sha256_pcm": "42b300e156f0e675844db3bb19c17543948c0df77e0a72badb6dd32705528772"
+      },
+      "new": {
+        "duration_s": 0.34,
+        "peak_dbfs": -15.55,
+        "rms_dbfs": -29.33,
+        "start_threshold_ms": 8.0,
+        "sha256_pcm": "22b55302c238d819ba8c4612123666a58be22b7846af44018e952a7b634072fb"
+      }
+    },
+    {
+      "asset": "SW_MF_NpcEnforcer_01",
+      "old": {
+        "duration_s": 0.40517,
+        "peak_dbfs": -10.63,
+        "rms_dbfs": -26.13,
+        "start_threshold_ms": 22.3,
+        "sha256_pcm": "5cc2ac969f2f0d1ccd8e7040b099cdba4906ff3261dd5848873e1515dc60315c"
+      },
+      "new": {
+        "duration_s": 0.282,
+        "peak_dbfs": -15.0,
+        "rms_dbfs": -32.26,
+        "start_threshold_ms": 31.2,
+        "sha256_pcm": "09f764eab0728e7e5fffced15d8f34fbb1119a1935120136ff99d63160208d68"
+      }
+    },
+    {
+      "asset": "SW_MF_NpcEnforcer_02",
+      "old": {
+        "duration_s": 0.42942,
+        "peak_dbfs": -10.51,
+        "rms_dbfs": -28.25,
+        "start_threshold_ms": 36.3,
+        "sha256_pcm": "14a3c1cdb27e96d72e5be181b7bab6e5ee16111b515712f3a23b34e07aee0d68"
+      },
+      "new": {
+        "duration_s": 0.32,
+        "peak_dbfs": -14.64,
+        "rms_dbfs": -32.21,
+        "start_threshold_ms": 10.5,
+        "sha256_pcm": "6dd23ed3d113e3d38955f401efe4a77e6b650faf78fce8a0ecb9a5a87542b297"
+      }
+    },
+    {
+      "asset": "SW_MF_NpcForeman_01",
+      "old": {
+        "duration_s": 0.56629,
+        "peak_dbfs": -10.29,
+        "rms_dbfs": -26.38,
+        "start_threshold_ms": 18.3,
+        "sha256_pcm": "057c3b34cbdc47a415105a44c1b35c7232fac79a1db06d36fd77bdf3d802d56d"
+      },
+      "new": {
+        "duration_s": 0.297,
+        "peak_dbfs": -14.74,
+        "rms_dbfs": -33.14,
+        "start_threshold_ms": 26.4,
+        "sha256_pcm": "a377a265c3b8ee51bcdc37b80469afc684057c78d1b9626aaf6b9a8cb722f030"
+      }
+    },
+    {
+      "asset": "SW_MF_NpcForeman_02",
+      "old": {
+        "duration_s": 0.6199,
+        "peak_dbfs": -10.43,
+        "rms_dbfs": -25.75,
+        "start_threshold_ms": 25.2,
+        "sha256_pcm": "b2c30022edd15a75e8e6fcba22e2bf1221dc173be1d6d7a9a42b2d3725c2365d"
+      },
+      "new": {
+        "duration_s": 0.313,
+        "peak_dbfs": -15.4,
+        "rms_dbfs": -33.37,
+        "start_threshold_ms": 43.0,
+        "sha256_pcm": "1e25f5868d43a73df9eda847c469ac3adecc1e7806410a226b84c55754916406"
+      }
+    },
+    {
+      "asset": "SW_MF_NpcGeneric_01",
+      "old": {
+        "duration_s": 0.33552,
+        "peak_dbfs": -10.95,
+        "rms_dbfs": -25.63,
+        "start_threshold_ms": 13.9,
+        "sha256_pcm": "f08a24f58acbcea4ab6b62262b3a218b34d61bd35dd753b0f95c5387968dfae9"
+      },
+      "new": {
+        "duration_s": 0.32,
+        "peak_dbfs": -15.1,
+        "rms_dbfs": -31.74,
+        "start_threshold_ms": 11.8,
+        "sha256_pcm": "2d0ec8712fbdaa9cb6bb9bde5e775d9b136a82d9b0e75d83aaf57ff4c0ecf81d"
+      }
+    },
+    {
+      "asset": "SW_MF_NpcGeneric_02",
+      "old": {
+        "duration_s": 0.30721,
+        "peak_dbfs": -10.54,
+        "rms_dbfs": -27.28,
+        "start_threshold_ms": 19.1,
+        "sha256_pcm": "09c7758b4995fe2459b06c63a02a4614e09c4d080860a67a5c8b094b41cc9271"
+      },
+      "new": {
+        "duration_s": 0.32,
+        "peak_dbfs": -15.4,
+        "rms_dbfs": -32.36,
+        "start_threshold_ms": 25.6,
+        "sha256_pcm": "3867db8d9ed174e3ea5b56b174cd8be18e9180c54078a4b66c116a1519d54c4b"
+      }
+    },
+    {
+      "asset": "SW_MF_NpcSmith_01",
+      "old": {
+        "duration_s": 0.46767,
+        "peak_dbfs": -8.97,
+        "rms_dbfs": -28.09,
+        "start_threshold_ms": 22.0,
+        "sha256_pcm": "174881bd2b786e7850abab6b3c78d1cd0f3b005cff3351b856e58ea08f5d62d0"
+      },
+      "new": {
+        "duration_s": 0.33,
+        "peak_dbfs": -14.89,
+        "rms_dbfs": -31.65,
+        "start_threshold_ms": 41.2,
+        "sha256_pcm": "120490edb47335ab3651a9bf37b208f75593c9f5608a2259830b3e7242c34a7b"
+      }
+    },
+    {
+      "asset": "SW_MF_NpcSmith_02",
+      "old": {
+        "duration_s": 0.5394,
+        "peak_dbfs": -9.08,
+        "rms_dbfs": -28.06,
+        "start_threshold_ms": 33.6,
+        "sha256_pcm": "33b73199003480e37d452240c621b8afe8cdb5736d361533278dc5aebb9d3e8a"
+      },
+      "new": {
+        "duration_s": 0.324,
+        "peak_dbfs": -15.01,
+        "rms_dbfs": -34.25,
+        "start_threshold_ms": 16.0,
+        "sha256_pcm": "79dfebdb24262b5e13d64af1b12a118b7a739de3edd1d95517a64d156ec842f2"
+      }
+    },
+    {
+      "asset": "SW_MF_PickSwing_01",
+      "old": {
+        "duration_s": 0.2099,
+        "peak_dbfs": -14.56,
+        "rms_dbfs": -29.41,
+        "start_threshold_ms": 34.1,
+        "sha256_pcm": "c77ce958d6e1cac6bf82b3643fef07186c760cd7572186ea1927adf3932264dd"
+      },
+      "new": {
+        "duration_s": 0.39394,
+        "peak_dbfs": -15.8,
+        "rms_dbfs": -34.3,
+        "start_threshold_ms": 82.7,
+        "sha256_pcm": "5657ed82acef29dd1bb2496a1112345c36d5cc3d965d3a7040259a4fcee63e91"
+      }
+    },
+    {
+      "asset": "SW_MF_PickSwing_02",
+      "old": {
+        "duration_s": 0.21744,
+        "peak_dbfs": -13.85,
+        "rms_dbfs": -30.14,
+        "start_threshold_ms": 30.1,
+        "sha256_pcm": "81647129358470dc8762fa96669b96fa3a3fa15e0118a22b64dec4530b441752"
+      },
+      "new": {
+        "duration_s": 0.37365,
+        "peak_dbfs": -15.6,
+        "rms_dbfs": -37.1,
+        "start_threshold_ms": 114.1,
+        "sha256_pcm": "b2d6350cc7f1bd0fb4feb8850a41ec28f0bfa1dd3dcaa264e2cbde422bfeeb6f"
+      }
+    },
+    {
+      "asset": "SW_MF_PickSwing_03",
+      "old": {
+        "duration_s": 0.21865,
+        "peak_dbfs": -14.04,
+        "rms_dbfs": -29.9,
+        "start_threshold_ms": 30.4,
+        "sha256_pcm": "8be3bd17af7190246bc3333c14635c9c648af5025331357c453ec776a373ebbe"
+      },
+      "new": {
+        "duration_s": 0.40129,
+        "peak_dbfs": -16.2,
+        "rms_dbfs": -37.35,
+        "start_threshold_ms": 49.0,
+        "sha256_pcm": "42a9a9cc6a49ba1e3a906f33034cdbb596eb556859f811896f25f967c4879d00"
+      }
+    },
+    {
+      "asset": "SW_MF_PickSwing_04",
+      "old": {
+        "duration_s": 0.20181,
+        "peak_dbfs": -13.75,
+        "rms_dbfs": -31.32,
+        "start_threshold_ms": 22.0,
+        "sha256_pcm": "88a3454ecef9a0931a2111a875ca7fcdd2b31123c5e9d0616f36560e7b24f373"
+      },
+      "new": {
+        "duration_s": 0.384,
+        "peak_dbfs": -16.0,
+        "rms_dbfs": -37.12,
+        "start_threshold_ms": 129.6,
+        "sha256_pcm": "2dc0fd68e86dd454f90c6fbb2f785a54266b1b7e7ffc54bdc9a368ef35abceb2"
+      }
+    },
+    {
+      "asset": "SW_MF_Rubble_01",
+      "old": {
+        "duration_s": 0.3414,
+        "peak_dbfs": -14.76,
+        "rms_dbfs": -32.5,
+        "start_threshold_ms": 18.8,
+        "sha256_pcm": "18e8ca5b284ca8083de0927c4e4bdc560d17bf0ab80e9e36124ed286396f125a"
+      },
+      "new": {
+        "duration_s": 0.384,
+        "peak_dbfs": -13.2,
+        "rms_dbfs": -38.25,
+        "start_threshold_ms": 39.3,
+        "sha256_pcm": "d2e3505b2075e72d649a1a39ade67987e6eddf0b078d2f6d5ae0706d3cc93ece"
+      }
+    },
+    {
+      "asset": "SW_MF_Rubble_02",
+      "old": {
+        "duration_s": 0.31073,
+        "peak_dbfs": -13.62,
+        "rms_dbfs": -33.64,
+        "start_threshold_ms": 14.4,
+        "sha256_pcm": "66adaaeaaade7a52aa8edb131e6f277df422dc970521aaca0bac21d950350fb7"
+      },
+      "new": {
+        "duration_s": 0.414,
+        "peak_dbfs": -13.4,
+        "rms_dbfs": -39.07,
+        "start_threshold_ms": 12.2,
+        "sha256_pcm": "3e677ca9ce2086ea6014418daca62319849502cb79a2a938fe32ad7b988e11f2"
+      }
+    },
+    {
+      "asset": "SW_MF_Rubble_03",
+      "old": {
+        "duration_s": 0.27619,
+        "peak_dbfs": -14.35,
+        "rms_dbfs": -31.29,
+        "start_threshold_ms": 17.8,
+        "sha256_pcm": "698dde9e3c690d5ba06b773e86f865aecdcaec6a92e6c2fe0f8062ffea8ed838"
+      },
+      "new": {
+        "duration_s": 0.424,
+        "peak_dbfs": -13.7,
+        "rms_dbfs": -37.69,
+        "start_threshold_ms": 37.7,
+        "sha256_pcm": "4d1f7d5d87ebbd2a50e3cb33338b32beacca4aeeb99f7f0fc97864a109dc1db7"
+      }
+    },
+    {
+      "asset": "SW_MF_Rubble_04",
+      "old": {
+        "duration_s": 0.4215,
+        "peak_dbfs": -14.46,
+        "rms_dbfs": -32.61,
+        "start_threshold_ms": 15.0,
+        "sha256_pcm": "9fb0ecb0b3a163d83125aac69f12f298ac510f339a72218d27e1aae9adb8628f"
+      },
+      "new": {
+        "duration_s": 0.384,
+        "peak_dbfs": -13.3,
+        "rms_dbfs": -38.93,
+        "start_threshold_ms": 34.6,
+        "sha256_pcm": "56d0840fa3ba86329b4bfa5033d297f213edcdc7806b1bde375c1e27187413de"
+      }
+    },
+    {
+      "asset": "SW_MF_StepCamp_01",
+      "old": {
+        "duration_s": 0.305,
+        "peak_dbfs": -5.85,
+        "rms_dbfs": -23.3,
+        "start_threshold_ms": 3.6,
+        "sha256_pcm": "0eb9bd3d59b0566bb1c62444238f79d5f8e5d52ae1e686e63d28a9cc65906734"
+      },
+      "new": {
+        "duration_s": 0.343,
+        "peak_dbfs": -4.7,
+        "rms_dbfs": -26.68,
+        "start_threshold_ms": 12.1,
+        "sha256_pcm": "4fe94fc83d1953676da77529b77f47565aad2fa1edccc008cb3999542cca394d"
+      }
+    },
+    {
+      "asset": "SW_MF_StepCamp_02",
+      "old": {
+        "duration_s": 0.312,
+        "peak_dbfs": -6.39,
+        "rms_dbfs": -23.77,
+        "start_threshold_ms": 4.6,
+        "sha256_pcm": "5ed0d1eeb0f4ae219da628f7bd71294db0816d3aa74f3fb3f3a679944557dcee"
+      },
+      "new": {
+        "duration_s": 0.308,
+        "peak_dbfs": -4.7,
+        "rms_dbfs": -28.24,
+        "start_threshold_ms": 24.5,
+        "sha256_pcm": "f56ff7d51730ebd24f479f043987a4715b06e800f965cbeb4c3d7b6f50abdebc"
+      }
+    },
+    {
+      "asset": "SW_MF_StepCamp_03",
+      "old": {
+        "duration_s": 0.319,
+        "peak_dbfs": -5.18,
+        "rms_dbfs": -22.46,
+        "start_threshold_ms": 3.5,
+        "sha256_pcm": "c086f23ca1331fb91bf19c2674d197373d3d544b14c1536950868d36b955d51d"
+      },
+      "new": {
+        "duration_s": 0.386,
+        "peak_dbfs": -5.5,
+        "rms_dbfs": -25.97,
+        "start_threshold_ms": 3.4,
+        "sha256_pcm": "d06ad2cb89fae0168f01cb8be62872ba7555fb3339ba8f5830ac3eef55343b7f"
+      }
+    },
+    {
+      "asset": "SW_MF_StepCamp_04",
+      "old": {
+        "duration_s": 0.305,
+        "peak_dbfs": -5.94,
+        "rms_dbfs": -26.13,
+        "start_threshold_ms": 3.8,
+        "sha256_pcm": "67d858a1fb1eaee8d1862d8a10837367cea00da5654caf0b63ed2b6466db1e2e"
+      },
+      "new": {
+        "duration_s": 0.357,
+        "peak_dbfs": -7.47,
+        "rms_dbfs": -24.87,
+        "start_threshold_ms": 11.1,
+        "sha256_pcm": "3c93c2e0740cb1f17b7772ce777c72013208581898b9ad681f7f05fab4744f84"
+      }
+    },
+    {
+      "asset": "SW_MF_StepCamp_05",
+      "old": {
+        "duration_s": 0.312,
+        "peak_dbfs": -6.48,
+        "rms_dbfs": -24.65,
+        "start_threshold_ms": 3.8,
+        "sha256_pcm": "f441e4aa586564ab01ebed240d24eb894baca0bdb263273da18e6f4a78bd7891"
+      },
+      "new": {
+        "duration_s": 0.372,
+        "peak_dbfs": -8.03,
+        "rms_dbfs": -24.74,
+        "start_threshold_ms": 13.0,
+        "sha256_pcm": "830562f4551352e2786dad43e11358dbb80844a6eecb12d3e9d97606e0d6acaf"
+      }
+    },
+    {
+      "asset": "SW_MF_StepCamp_06",
+      "old": {
+        "duration_s": 0.319,
+        "peak_dbfs": -5.42,
+        "rms_dbfs": -22.6,
+        "start_threshold_ms": 3.3,
+        "sha256_pcm": "3a1c3724049607832dd4a0d55e4fe462bf69ff5da3313b65daa496b5ffed2fd3"
+      },
+      "new": {
+        "duration_s": 0.341,
+        "peak_dbfs": -7.06,
+        "rms_dbfs": -26.21,
+        "start_threshold_ms": 4.6,
+        "sha256_pcm": "0382135fe2fbd22ff6c312e9c560ce098e163baaef49b46f178599180812ceaf"
+      }
+    },
+    {
+      "asset": "SW_MF_StepMine_01",
+      "old": {
+        "duration_s": 0.345,
+        "peak_dbfs": -5.19,
+        "rms_dbfs": -24.6,
+        "start_threshold_ms": 3.2,
+        "sha256_pcm": "6f4750cf26987b667c94988c74ba3d15207ca9bf9a80302f3c58600a763c3103"
+      },
+      "new": {
+        "duration_s": 0.23702,
+        "peak_dbfs": -6.54,
+        "rms_dbfs": -23.86,
+        "start_threshold_ms": 24.5,
+        "sha256_pcm": "bd4b217c4f6a455510d09e5efbee748808f951f115626c1e99ae3587bc3699ac"
+      }
+    },
+    {
+      "asset": "SW_MF_StepMine_02",
+      "old": {
+        "duration_s": 0.352,
+        "peak_dbfs": -5.73,
+        "rms_dbfs": -27.58,
+        "start_threshold_ms": 3.1,
+        "sha256_pcm": "e5491bbcd10ee2e9156b6f504cebdd65e32a72fa9ea073f62232f46dbeec643e"
+      },
+      "new": {
+        "duration_s": 0.293,
+        "peak_dbfs": -4.7,
+        "rms_dbfs": -27.12,
+        "start_threshold_ms": 7.7,
+        "sha256_pcm": "2ed5a32cde516392192ee2018d7da6bdc39304f6e0a1b0215c7e2d9ef8118e4c"
+      }
+    },
+    {
+      "asset": "SW_MF_StepMine_03",
+      "old": {
+        "duration_s": 0.359,
+        "peak_dbfs": -4.52,
+        "rms_dbfs": -27.74,
+        "start_threshold_ms": 4.3,
+        "sha256_pcm": "a5681514b9976f156aa6872b9dc5ff7c66549d6cf70d33692ad0c01dbd86b4fc"
+      },
+      "new": {
+        "duration_s": 0.338,
+        "peak_dbfs": -5.31,
+        "rms_dbfs": -25.0,
+        "start_threshold_ms": 19.9,
+        "sha256_pcm": "9c62223c1f43f9adac5ebf314e37b1776e9588d014f0887b9ab5f6ccd1144594"
+      }
+    },
+    {
+      "asset": "SW_MF_StepMine_04",
+      "old": {
+        "duration_s": 0.345,
+        "peak_dbfs": -5.28,
+        "rms_dbfs": -24.54,
+        "start_threshold_ms": 3.1,
+        "sha256_pcm": "d93933b0031bb03beec9a7655f761fdda5867efe0a6e4df0c72728649da6073d"
+      },
+      "new": {
+        "duration_s": 0.321,
+        "peak_dbfs": -4.7,
+        "rms_dbfs": -29.22,
+        "start_threshold_ms": 17.2,
+        "sha256_pcm": "f3be96d2c52456774cc46e2117074f726bbc2ec6d60ca06ba7a8f4cd3df7d064"
+      }
+    },
+    {
+      "asset": "SW_MF_StepMine_05",
+      "old": {
+        "duration_s": 0.352,
+        "peak_dbfs": -5.82,
+        "rms_dbfs": -26.88,
+        "start_threshold_ms": 3.4,
+        "sha256_pcm": "f8e39ca75e9f13eb755d32241c662c34f86eaf24d1dac37c328c5ecb26df16ac"
+      },
+      "new": {
+        "duration_s": 0.351,
+        "peak_dbfs": -4.7,
+        "rms_dbfs": -25.68,
+        "start_threshold_ms": 23.9,
+        "sha256_pcm": "e0a2059e55bd0aacbc4d5820ecc9ca10022bf50cda67fc07725223afc4d50d2b"
+      }
+    },
+    {
+      "asset": "SW_MF_StepMine_06",
+      "old": {
+        "duration_s": 0.359,
+        "peak_dbfs": -4.77,
+        "rms_dbfs": -24.64,
+        "start_threshold_ms": 2.7,
+        "sha256_pcm": "448be77c1f11cfc4505d2d72aede6752380c6375c11841e010dde28a479fbbd4"
+      },
+      "new": {
+        "duration_s": 0.397,
+        "peak_dbfs": -4.7,
+        "rms_dbfs": -29.81,
+        "start_threshold_ms": 12.8,
+        "sha256_pcm": "d6e1e0c335f2775caa699ab47da6aeb906e856767a284960edd89a44c6143914"
+      }
+    }
+  ]
+}

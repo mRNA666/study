@@ -6,15 +6,10 @@
 #include "Subsystems/GameInstanceSubsystem.h"
 #include "StudyLanRoomSubsystem.generated.h"
 
-class FOnlineSessionSearch;
-class FOnlineSessionSearchResult;
 class IOnlineSession;
 class FStudyLanProbe;
 
-/**
- * A room code is an advertised LAN lookup key, not a public/cloud rendezvous
- * service. Discovery resolves it to the existing local listen server.
- */
+/** Local direct connections. Room codes encode a network endpoint, not identity. */
 UCLASS()
 class STUDY_API UStudyLanRoomSubsystem : public UGameInstanceSubsystem
 {
@@ -23,14 +18,12 @@ class STUDY_API UStudyLanRoomSubsystem : public UGameInstanceSubsystem
 public:
 	using FCompletion = TFunction<void(bool, const FString&)>;
 	static FString NormalizeCode(const FString& In);
-	static bool IsValidCode(const FString& Code);
-	static FString GenerateCode();
-
-	void CreateRoom(const FString& Code, FCompletion Completion);
-	void FindRoom(const FString& Code, FCompletion Completion);
-	bool PrepareDirectJoin(const FString& Input, const FString& Code, FString& Address);
+	static FString DisplayCode(const FString& Code);
+	void CreateRoom(FCompletion Completion);
+	bool PrepareDirectJoin(const FString& Code, FString& Address);
+	bool AcceptsCode(const FString& Code) const;
+	bool IsHostingRoom() const { return bOwnsHostSession; }
 	FString HostEndpoints() const;
-	void CancelSearch();
 	void CloseHostedRoom();
 	// After direct room travel succeeds, register the locally joined Null session for VOIP.
 	bool EnsureJoinedVoiceRoom(const FString& RoomCode);
@@ -57,25 +50,17 @@ private:
 	TSet<TWeakObjectPtr<UNetConnection>> Connections;
 	TSharedPtr<FStudyLanProbe> DirectProbe;
 
-private:
 	TSharedPtr<IOnlineSession, ESPMode::ThreadSafe> Session;
-	TSharedPtr<FOnlineSessionSearch> Search;
 	FDelegateHandle CreateHandle;
-	FDelegateHandle FindHandle;
 	FCompletion CreateCompletion;
-	FCompletion FindCompletion;
-	FString SearchingCode;
 	TSharedPtr<FStudyLanProbe> Probe;
 	TArray<FString> HostIPs;
-	bool bDirectVoice = false;
+	TArray<FString> HostCodes;
 	bool bOwnsHostSession = false;
-	TSharedPtr<FOnlineSessionSearchResult> PendingVoiceRoom;
 	FString PendingVoiceRoomCode;
 	bool bOwnsJoinedVoiceRoom = false;
 	bool bVoiceJoinAttempted = false;
 
 	void OnCreateComplete(FName SessionName, bool bSuccess);
-	void OnFindComplete(bool bSuccess);
 	void FinishCreate(bool bSuccess, const FString& Message);
-	void FinishFind(bool bSuccess, const FString& Message);
 };

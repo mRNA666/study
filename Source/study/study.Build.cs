@@ -33,6 +33,7 @@ public class study : ModuleRules
 			"AssetRegistry",
 			"OnlineSubsystem",
 			"OnlineSubsystemUtils",
+			"ApplicationCore",
 			"Sockets",
 			"Networking"
 		});

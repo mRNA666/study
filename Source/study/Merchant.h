@@ -151,6 +151,8 @@ public:
 	/** 玩家按 E 时调用。返回 true = 这次按键被消费掉了 */
 	bool Interact(AstudyCharacter* Character);
 	void OpenSharedDialogue(AstudyCharacter* Character);
+	/** Owner-only foley for the initial NPC greeting, never for dialogue refreshes. */
+	void PlayOpeningFoley(AstudyCharacter* Character) const;
 
 	// ---------------- 对话（子类重写这三条） ----------------
 

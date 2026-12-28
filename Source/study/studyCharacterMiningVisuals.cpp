@@ -467,14 +467,4 @@ void AstudyCharacter::UpdateMiningThirdPersonIdle()
 		}
 	}
 }
-void AstudyCharacter::MulticastMiningSwing_Implementation()
-{
-	if (GetNetMode() == NM_DedicatedServer || !GetWorld()) { return; }
-	// The owning player already swung exactly once when PerformDig was
-	// triggered. Even a slow server confirmation must never replay that swing.
-	if (!IsLocallyControlled())
-	{
-		PlayMiningThirdPersonSwing();
-	}
-}
 

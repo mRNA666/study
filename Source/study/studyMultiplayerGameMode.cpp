@@ -1805,7 +1805,8 @@ void AstudyMultiplayerGameMode::PreLogin(const FString& Options, const FString& 
 	if (const UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>())
 	{
 		const FString Supplied = UGameplayStatics::ParseOption(Options, TEXT("RoomCode"));
-		if (!GI->M2RoomCode.IsEmpty() && Supplied != GI->M2RoomCode)
+		const auto* Rooms = GI->GetSubsystem<UStudyLanRoomSubsystem>();
+		if (Rooms && Rooms->IsHostingRoom() && !Rooms->AcceptsCode(Supplied))
 		{
 			ErrorMessage = TEXT("房间码不匹配，请从加入游戏页重新输入。");
 			UE_LOG(LogTemp, Warning, TEXT("[RoomCode] PreLogin rejected wrong code"));

@@ -685,6 +685,7 @@ bool AstudyPlayerController::BeginM2MerchantInteraction(AMerchant* Merchant, Ast
 	M2DialogPendingMine = INDEX_NONE;
 	M2DialogPage = EStudyM2DialogPage::MerchantMain;
 	OpenM2MerchantPage(EStudyM2DialogPage::MerchantMain);
+	Merchant->PlayOpeningFoley(InCharacter);
 	return true;
 }
 

@@ -1,0 +1,158 @@
+﻿output,role,source_file,source_start_s,source_end_s,output_offset_s,relative_layer_peak,highpass_Hz,lowpass_Hz,speed_factor,tail_fade_s,family_peak_target_dBFS
+SW_MF_JumpBoot_01.wav,actual foot push before landing,FS_558477_Boots_Nox_Sound_hq.mp3,0.06500,0.24500,0.00000,1,75,10000,1,0.06,-15.8
+SW_MF_JumpBoot_01.wav,clothing on ascent,FS_495390_Jacket_Nox_Sound_hq.mp3,0.08000,0.34000,0.01500,0.2,110,9000,1.08,0.075,-15.8
+SW_MF_JumpBoot_02.wav,actual foot push before landing,FS_558477_Boots_Nox_Sound_hq.mp3,1.57000,1.76500,0.00000,1,75,10000,1,0.06,-16.3
+SW_MF_JumpBoot_02.wav,clothing on ascent,FS_495390_Jacket_Nox_Sound_hq.mp3,1.47000,1.88000,0.01500,0.2,110,9000,1.08,0.075,-16.3
+SW_MF_JumpBoot_03.wav,actual foot push before landing,BSB_1837_jump-dirt1.wav,0.14800,0.24800,0.00000,1,75,10000,1,0.06,-15.4
+SW_MF_JumpBoot_03.wav,clothing on ascent,FS_495390_Jacket_Nox_Sound_hq.mp3,2.91000,3.28000,0.01500,0.2,110,9000,1.08,0.075,-15.4
+SW_MF_JumpBoot_04.wav,actual foot push before landing,FS_558477_Boots_Nox_Sound_hq.mp3,6.12000,6.32500,0.00000,1,75,10000,1,0.06,-15.9
+SW_MF_JumpBoot_04.wav,clothing on ascent,FS_495390_Jacket_Nox_Sound_hq.mp3,6.22000,6.62000,0.01500,0.2,110,9000,1.08,0.075,-15.9
+SW_MF_LandSoft_01.wav,soft landing,FS_558477_Boots_Nox_Sound_hq.mp3,3.39500,3.66500,0.00000,1,55,8000,1,0.07,-13.9
+SW_MF_LandSoft_01.wav,light stone dust,BSB_0085_gravel-step.wav,0.64000,0.77501,0.04000,0.2,180,8500,1,0.055,-13.9
+SW_MF_LandSoft_01.wav,settling clothing,FS_495390_Jacket_Nox_Sound_hq.mp3,0.08000,0.34000,0.01200,0.13,130,7500,1.14,0.08,-13.9
+SW_MF_LandFirm_01.wav,firm landing,FS_558477_Boots_Nox_Sound_hq.mp3,0.44900,0.76500,0.00000,1,48,13000,1,0.065,-11.5
+SW_MF_LandFirm_01.wav,surface gravel,BSB_0510_gravel-steps.wav,1.19400,1.32500,0.03600,0.16,150,8500,1,0.065,-11.5
+SW_MF_LandFirm_01.wav,gear movement,FS_495390_Jacket_Nox_Sound_hq.mp3,0.08000,0.34000,0.04200,0.12,120,8500,1.04,0.075,-11.5
+SW_MF_LandHeavy_01.wav,heavy rock/concrete contact,FS_558477_Boots_Nox_Sound_hq.mp3,1.97500,2.28000,0.00000,1,38,10500,0.985,0.075,-7.4
+SW_MF_LandHeavy_01.wav,second foot / boot sole body,BSB_1838_jump-dirt2.wav,0.84800,1.03000,0.03200,0.34,42,3800,0.97,0.07,-7.4
+SW_MF_LandHeavy_01.wav,loose stone under boot,BSB_0085_gravel-step.wav,7.28800,7.44000,0.05800,0.22,125,8500,1,0.07,-7.4
+SW_MF_LandHeavy_01.wav,settling vest and gear,FS_495390_Jacket_Nox_Sound_hq.mp3,0.08000,0.34000,0.02500,0.17,130,8500,1.02,0.07,-7.4
+SW_MF_LandHeavy_01.wav,faint gear clink,BSB_0234_iron-fall.wav,0.08601,0.20499,0.07800,0.04,200,6200,1,0.06,-7.4
+SW_MF_LandSoft_02.wav,soft landing,BSB_1837_jump-dirt1.wav,0.51400,0.77000,0.00000,1,55,8000,1,0.07,-14.4
+SW_MF_LandSoft_02.wav,light stone dust,BSB_0085_gravel-step.wav,2.96000,3.09501,0.04000,0.2,180,8500,1,0.055,-14.4
+SW_MF_LandSoft_02.wav,settling clothing,FS_495390_Jacket_Nox_Sound_hq.mp3,1.47000,1.88000,0.01200,0.13,130,7500,1.14,0.08,-14.4
+SW_MF_LandFirm_02.wav,firm landing,FS_558477_Boots_Nox_Sound_hq.mp3,4.92600,5.21000,0.00000,1,48,13000,1,0.065,-11
+SW_MF_LandFirm_02.wav,surface gravel,BSB_0510_gravel-steps.wav,3.30400,3.43500,0.03600,0.16,150,8500,1,0.065,-11
+SW_MF_LandFirm_02.wav,gear movement,FS_495390_Jacket_Nox_Sound_hq.mp3,1.47000,1.88000,0.04200,0.12,120,8500,1.04,0.075,-11
+SW_MF_LandHeavy_02.wav,heavy rock/concrete contact,FS_558477_Boots_Nox_Sound_hq.mp3,7.85100,8.16500,0.00000,1,38,10500,0.985,0.075,-8.2
+SW_MF_LandHeavy_02.wav,second foot / boot sole body,BSB_1837_jump-dirt1.wav,0.51800,0.70000,0.03200,0.34,42,3800,0.97,0.07,-8.2
+SW_MF_LandHeavy_02.wav,loose stone under boot,BSB_0085_gravel-step.wav,3.42800,3.58000,0.05800,0.22,125,8500,1,0.07,-8.2
+SW_MF_LandHeavy_02.wav,settling vest and gear,FS_495390_Jacket_Nox_Sound_hq.mp3,1.47000,1.88000,0.02500,0.17,130,8500,1.02,0.07,-8.2
+SW_MF_LandHeavy_02.wav,faint gear clink,BSB_0234_iron-fall.wav,0.08601,0.20499,0.07800,0.04,200,6200,1,0.06,-8.2
+SW_MF_LandSoft_03.wav,soft landing,BSB_1838_jump-dirt2.wav,0.83400,1.10000,0.00000,1,55,8000,1,0.07,-13.7
+SW_MF_LandSoft_03.wav,light stone dust,BSB_0085_gravel-step.wav,3.43000,3.56501,0.04000,0.2,180,8500,1,0.055,-13.7
+SW_MF_LandSoft_03.wav,settling clothing,FS_495390_Jacket_Nox_Sound_hq.mp3,2.91000,3.28000,0.01200,0.13,130,7500,1.14,0.08,-13.7
+SW_MF_LandFirm_03.wav,firm landing,BSB_1835_jump-concrete1.wav,0.95600,1.24000,0.00000,1,48,13000,1,0.065,-12
+SW_MF_LandFirm_03.wav,surface gravel,BSB_0510_gravel-steps.wav,4.01400,4.14500,0.03600,0.16,150,8500,1,0.065,-12
+SW_MF_LandFirm_03.wav,gear movement,FS_495390_Jacket_Nox_Sound_hq.mp3,2.91000,3.28000,0.04200,0.12,120,8500,1.04,0.075,-12
+SW_MF_LandHeavy_03.wav,heavy rock/concrete contact,BSB_1836_jump-concrete2.wav,0.37700,0.70000,0.00000,1,38,10500,0.985,0.075,-7.5
+SW_MF_LandHeavy_03.wav,second foot / boot sole body,BSB_1838_jump-dirt2.wav,0.84800,1.03000,0.03200,0.34,42,3800,0.97,0.07,-7.5
+SW_MF_LandHeavy_03.wav,loose stone under boot,BSB_0085_gravel-step.wav,2.95800,3.11000,0.05800,0.22,125,8500,1,0.07,-7.5
+SW_MF_LandHeavy_03.wav,settling vest and gear,FS_495390_Jacket_Nox_Sound_hq.mp3,2.91000,3.28000,0.02500,0.17,130,8500,1.02,0.07,-7.5
+SW_MF_LandHeavy_03.wav,faint gear clink,BSB_0234_iron-fall.wav,0.08601,0.20499,0.07800,0.04,200,6200,1,0.06,-7.5
+SW_MF_LandSoft_04.wav,soft landing,BSB_0510_gravel-steps.wav,6.68000,6.95000,0.00000,1,55,8000,1,0.07,-14.8
+SW_MF_LandSoft_04.wav,light stone dust,BSB_0085_gravel-step.wav,7.29000,7.42499,0.04000,0.2,180,8500,1,0.055,-14.8
+SW_MF_LandSoft_04.wav,settling clothing,FS_495390_Jacket_Nox_Sound_hq.mp3,6.22000,6.62000,0.01200,0.13,130,7500,1.14,0.08,-14.8
+SW_MF_LandFirm_04.wav,firm landing,FS_558477_Boots_Nox_Sound_hq.mp3,6.49100,6.77500,0.00000,1,48,13000,1,0.065,-11.4
+SW_MF_LandFirm_04.wav,surface gravel,BSB_0510_gravel-steps.wav,8.46400,8.59500,0.03600,0.16,150,8500,1,0.065,-11.4
+SW_MF_LandFirm_04.wav,gear movement,FS_495390_Jacket_Nox_Sound_hq.mp3,6.22000,6.62000,0.04200,0.12,120,8500,1.04,0.075,-11.4
+SW_MF_LandHeavy_04.wav,heavy rock/concrete contact,FS_558477_Boots_Nox_Sound_hq.mp3,0.44800,0.79500,0.00000,1,38,10500,0.985,0.075,-8.3
+SW_MF_LandHeavy_04.wav,second foot / boot sole body,BSB_1837_jump-dirt1.wav,0.51800,0.70000,0.03200,0.34,42,3800,0.97,0.07,-8.3
+SW_MF_LandHeavy_04.wav,loose stone under boot,BSB_0085_gravel-step.wav,0.63800,0.79000,0.05800,0.22,125,8500,1,0.07,-8.3
+SW_MF_LandHeavy_04.wav,settling vest and gear,FS_495390_Jacket_Nox_Sound_hq.mp3,6.22000,6.62000,0.02500,0.17,130,8500,1.02,0.07,-8.3
+SW_MF_LandHeavy_04.wav,faint gear clink,BSB_0234_iron-fall.wav,0.08601,0.20499,0.07800,0.04,200,6200,1,0.06,-8.3
+SW_MF_PickSwing_01.wav,real swung object through air,BSB_1797_wood-swing.wav,0.03500,0.47000,0.00000,1,90,9000,1.13,0.065,-15.8
+SW_MF_PickSwing_01.wav,moving jacket,FS_495390_Jacket_Nox_Sound_hq.mp3,0.08000,0.34000,0.00500,0.2,120,8800,1.14,0.065,-15.8
+SW_MF_PickSwing_02.wav,real swung object through air,BSB_0572_whoosh1.wav,2.18000,2.58000,0.00000,1,90,9000,1.13,0.065,-15.6
+SW_MF_PickSwing_02.wav,moving jacket,FS_495390_Jacket_Nox_Sound_hq.mp3,1.47000,1.88000,0.00500,0.2,120,8800,1.14,0.065,-15.6
+SW_MF_PickSwing_03.wav,real swung object through air,BSB_0573_whoosh2.wav,4.55000,5.06000,0.00000,1,90,9000,1.3,0.065,-16.2
+SW_MF_PickSwing_03.wav,moving jacket,FS_495390_Jacket_Nox_Sound_hq.mp3,2.91000,3.28000,0.00500,0.2,120,8800,1.14,0.065,-16.2
+SW_MF_PickSwing_04.wav,real swung object through air,BSB_0572_whoosh1.wav,7.40000,7.85000,0.00000,1,90,9000,1.2,0.065,-16.0
+SW_MF_PickSwing_04.wav,moving jacket,FS_495390_Jacket_Nox_Sound_hq.mp3,6.22000,6.62000,0.00500,0.2,120,8800,1.14,0.065,-16.0
+SW_MF_HitSandstone_01.wav,damped steel digging into sandy rock,FS_855629_Pickaxe_Sadiquecat_hq.mp3,6.12200,6.34500,0.00000,1,70,5400,1,0.09,-8.8
+SW_MF_HitSandstone_01.wav,broken granular dirt,BSB_1305_dirt-shovel.wav,20.03500,20.24000,0.02700,0.42,105,6500,1,0.07,-8.8
+SW_MF_HitSandstone_01.wav,dry loose grains,BSB_0085_gravel-step.wav,2.95501,3.11000,0.04800,0.24,170,8200,1,0.06,-8.8
+SW_MF_HitSandstone_02.wav,damped steel digging into sandy rock,FS_855629_Pickaxe_Sadiquecat_hq.mp3,18.12700,18.35000,0.00000,1,70,5400,1,0.09,-9.5
+SW_MF_HitSandstone_02.wav,broken granular dirt,BSB_1305_dirt-shovel.wav,24.43500,24.64000,0.02700,0.42,105,6500,1,0.07,-9.5
+SW_MF_HitSandstone_02.wav,dry loose grains,BSB_0085_gravel-step.wav,3.42499,3.58000,0.04800,0.24,170,8200,1,0.06,-9.5
+SW_MF_HitSandstone_03.wav,damped steel digging into sandy rock,FS_855629_Pickaxe_Sadiquecat_hq.mp3,20.08200,20.30500,0.00000,1,70,5400,1,0.09,-8.9
+SW_MF_HitSandstone_03.wav,broken granular dirt,BSB_1305_dirt-shovel.wav,35.91500,36.12000,0.02700,0.42,105,6500,1,0.07,-8.9
+SW_MF_HitSandstone_03.wav,dry loose grains,BSB_0085_gravel-step.wav,6.76499,6.92000,0.04800,0.24,170,8200,1,0.06,-8.9
+SW_MF_HitSandstone_04.wav,damped steel digging into sandy rock,FS_855629_Pickaxe_Sadiquecat_hq.mp3,34.68700,34.91000,0.00000,1,70,5400,1,0.09,-9.2
+SW_MF_HitSandstone_04.wav,broken granular dirt,BSB_1305_dirt-shovel.wav,1.24500,1.45000,0.02700,0.42,105,6500,1,0.07,-9.2
+SW_MF_HitSandstone_04.wav,dry loose grains,BSB_0085_gravel-step.wav,5.15499,5.31000,0.04800,0.24,170,8200,1,0.06,-9.2
+SW_MF_HitSandstone_05.wav,damped steel digging into sandy rock,FS_855629_Pickaxe_Sadiquecat_hq.mp3,46.61200,46.83500,0.00000,1,70,5400,1,0.09,-9.7
+SW_MF_HitSandstone_05.wav,broken granular dirt,BSB_1305_dirt-shovel.wav,34.34500,34.55000,0.02700,0.42,105,6500,1,0.07,-9.7
+SW_MF_HitSandstone_05.wav,dry loose grains,BSB_0085_gravel-step.wav,2.32501,2.48000,0.04800,0.24,170,8200,1,0.06,-9.7
+SW_MF_HitLimestone_01.wav,natural pick contact,FS_855629_Pickaxe_Sadiquecat_hq.mp3,2.28000,2.52000,0.00000,1,60,10500,1,0.075,-8.2
+SW_MF_HitLimestone_01.wav,actual limestone fragment spill,BSB_1635_limestone-shovel.wav,4.98300,5.20000,0.01900,0.52,95,10000,1,0.085,-8.2
+SW_MF_HitLimestone_01.wav,hard chalky edge reinforcement,FS_431019_StoneHit_CamoMano_hq.mp3,0.01500,0.16000,0.00300,0.18,150,8500,1.0,0.055,-8.2
+SW_MF_HitLimestone_02.wav,natural pick contact,FS_855629_Pickaxe_Sadiquecat_hq.mp3,8.27000,8.51000,0.00000,1,60,10500,1,0.075,-8.7
+SW_MF_HitLimestone_02.wav,actual limestone fragment spill,BSB_1635_limestone-shovel.wav,8.06300,8.28000,0.01900,0.52,95,10000,1,0.085,-8.7
+SW_MF_HitLimestone_02.wav,hard chalky edge reinforcement,FS_431019_StoneHit_CamoMano_hq.mp3,0.01500,0.16000,0.00300,0.18,150,8500,1.0,0.055,-8.7
+SW_MF_HitLimestone_03.wav,natural pick contact,FS_855629_Pickaxe_Sadiquecat_hq.mp3,13.55500,13.79500,0.00000,1,60,10500,1,0.075,-7.8
+SW_MF_HitLimestone_03.wav,actual limestone fragment spill,BSB_1635_limestone-shovel.wav,17.05300,17.27000,0.01900,0.52,95,10000,1,0.085,-7.8
+SW_MF_HitLimestone_03.wav,hard chalky edge reinforcement,FS_431019_StoneHit_CamoMano_hq.mp3,0.01500,0.16000,0.00300,0.18,150,8500,1.0,0.055,-7.8
+SW_MF_HitLimestone_04.wav,natural pick contact,FS_855629_Pickaxe_Sadiquecat_hq.mp3,23.77500,24.01500,0.00000,1,60,10500,1,0.075,-8.9
+SW_MF_HitLimestone_04.wav,actual limestone fragment spill,BSB_1635_limestone-shovel.wav,22.51300,22.73000,0.01900,0.52,95,10000,1,0.085,-8.9
+SW_MF_HitLimestone_04.wav,hard chalky edge reinforcement,FS_431019_StoneHit_CamoMano_hq.mp3,0.01500,0.16000,0.00300,0.18,150,8500,1.0,0.055,-8.9
+SW_MF_HitLimestone_05.wav,natural pick contact,FS_855629_Pickaxe_Sadiquecat_hq.mp3,31.89000,32.13000,0.00000,1,60,10500,1,0.075,-8.4
+SW_MF_HitLimestone_05.wav,actual limestone fragment spill,BSB_1635_limestone-shovel.wav,34.67300,34.89000,0.01900,0.52,95,10000,1,0.085,-8.4
+SW_MF_HitLimestone_05.wav,hard chalky edge reinforcement,FS_431019_StoneHit_CamoMano_hq.mp3,0.01500,0.16000,0.00300,0.18,150,8500,1.0,0.055,-8.4
+SW_MF_HitShale_01.wav,thin hard fractured stone impact,FS_855629_Pickaxe_Sadiquecat_hq.mp3,4.23300,4.44500,0.00000,1,75,14500,1,0.065,-7.5
+SW_MF_HitShale_01.wav,small sharp stone chip,BSB_1022_stone-fall.wav,3.09000,3.24000,0.01800,0.31,155,12800,1.04,0.07,-7.5
+SW_MF_HitShale_01.wav,scattered sharp grit,BSB_0510_gravel-steps.wav,0.38500,0.53500,0.06100,0.22,280,13300,1.035,0.065,-7.5
+SW_MF_HitShale_01.wav,short hard stone edge,FS_760565_RockPick_NoiseRedFox_hq.mp3,0.00000,0.13501,0.00600,0.13,210,11000,1,0.045,-7.5
+SW_MF_HitShale_02.wav,thin hard fractured stone impact,FS_855629_Pickaxe_Sadiquecat_hq.mp3,22.21800,22.43000,0.00000,1,75,14500,1,0.065,-8.3
+SW_MF_HitShale_02.wav,small sharp stone chip,BSB_1022_stone-fall.wav,6.22000,6.37000,0.01800,0.31,155,12800,1.04,0.07,-8.3
+SW_MF_HitShale_02.wav,scattered sharp grit,BSB_0510_gravel-steps.wav,2.24500,2.39500,0.06100,0.22,280,13300,1.035,0.065,-8.3
+SW_MF_HitShale_02.wav,short hard stone edge,FS_760565_RockPick_NoiseRedFox_hq.mp3,0.00000,0.13501,0.00600,0.13,210,11000,1,0.045,-8.3
+SW_MF_HitShale_03.wav,thin hard fractured stone impact,FS_855629_Pickaxe_Sadiquecat_hq.mp3,33.33300,33.54500,0.00000,1,75,14500,1,0.065,-7.6
+SW_MF_HitShale_03.wav,small sharp stone chip,BSB_1022_stone-fall.wav,8.31000,8.46000,0.01800,0.31,155,12800,1.04,0.07,-7.6
+SW_MF_HitShale_03.wav,scattered sharp grit,BSB_0510_gravel-steps.wav,3.04500,3.19500,0.06100,0.22,280,13300,1.035,0.065,-7.6
+SW_MF_HitShale_03.wav,short hard stone edge,FS_760565_RockPick_NoiseRedFox_hq.mp3,0.00000,0.13501,0.00600,0.13,210,11000,1,0.045,-7.6
+SW_MF_HitShale_04.wav,thin hard fractured stone impact,FS_855629_Pickaxe_Sadiquecat_hq.mp3,40.46800,40.68000,0.00000,1,75,14500,1,0.065,-7.9
+SW_MF_HitShale_04.wav,small sharp stone chip,BSB_1022_stone-fall.wav,20.03000,20.18000,0.01800,0.31,155,12800,1.04,0.07,-7.9
+SW_MF_HitShale_04.wav,scattered sharp grit,BSB_0510_gravel-steps.wav,4.97500,5.12500,0.06100,0.22,280,13300,1.035,0.065,-7.9
+SW_MF_HitShale_04.wav,short hard stone edge,FS_760565_RockPick_NoiseRedFox_hq.mp3,0.00000,0.13501,0.00600,0.13,210,11000,1,0.045,-7.9
+SW_MF_HitShale_05.wav,thin hard fractured stone impact,FS_855629_Pickaxe_Sadiquecat_hq.mp3,62.43800,62.65000,0.00000,1,75,14500,1,0.065,-8.1
+SW_MF_HitShale_05.wav,small sharp stone chip,BSB_1022_stone-fall.wav,21.96000,22.11000,0.01800,0.31,155,12800,1.04,0.07,-8.1
+SW_MF_HitShale_05.wav,scattered sharp grit,BSB_0510_gravel-steps.wav,7.62500,7.77500,0.06100,0.22,280,13300,1.035,0.065,-8.1
+SW_MF_HitShale_05.wav,short hard stone edge,FS_760565_RockPick_NoiseRedFox_hq.mp3,0.00000,0.13501,0.00600,0.13,210,11000,1,0.045,-8.1
+SW_MF_HitGranite_01.wav,heavy natural pick impact and head resonance,FS_855629_Pickaxe_Sadiquecat_hq.mp3,15.26600,15.53100,0.00000,1,45,14500,1,0.065,-6.7
+SW_MF_HitGranite_01.wav,heavy dense stone body,BSB_1022_stone-fall.wav,4.65300,4.76000,0.00800,0.4,48,3700,0.98,0.046,-6.7
+SW_MF_HitGranite_01.wav,sharp hard-mineral edge,FS_760565_RockPick_NoiseRedFox_hq.mp3,0.00000,0.14000,0.00600,0.21,130,12000,1,0.055,-6.7
+SW_MF_HitGranite_02.wav,heavy natural pick impact and head resonance,FS_855629_Pickaxe_Sadiquecat_hq.mp3,26.28100,26.54600,0.00000,1,45,14500,1,0.065,-7.5
+SW_MF_HitGranite_02.wav,heavy dense stone body,BSB_1022_stone-fall.wav,6.22300,6.33000,0.00800,0.4,48,3700,0.98,0.046,-7.5
+SW_MF_HitGranite_02.wav,sharp hard-mineral edge,FS_760565_RockPick_NoiseRedFox_hq.mp3,0.00000,0.14000,0.00600,0.21,130,12000,1,0.055,-7.5
+SW_MF_HitGranite_03.wav,heavy natural pick impact and head resonance,FS_855629_Pickaxe_Sadiquecat_hq.mp3,42.21100,42.47600,0.00000,1,45,14500,1,0.065,-6.8
+SW_MF_HitGranite_03.wav,heavy dense stone body,BSB_1022_stone-fall.wav,0.18300,0.29000,0.00800,0.4,48,3700,0.98,0.046,-6.8
+SW_MF_HitGranite_03.wav,sharp hard-mineral edge,FS_760565_RockPick_NoiseRedFox_hq.mp3,0.00000,0.14000,0.00600,0.21,130,12000,1,0.055,-6.8
+SW_MF_HitGranite_04.wav,heavy natural pick impact and head resonance,FS_855629_Pickaxe_Sadiquecat_hq.mp3,60.80100,61.06600,0.00000,1,45,14500,1,0.065,-7.3
+SW_MF_HitGranite_04.wav,heavy dense stone body,BSB_1022_stone-fall.wav,8.31300,8.42000,0.00800,0.4,48,3700,0.98,0.046,-7.3
+SW_MF_HitGranite_04.wav,sharp hard-mineral edge,FS_760565_RockPick_NoiseRedFox_hq.mp3,0.00000,0.14000,0.00600,0.21,130,12000,1,0.055,-7.3
+SW_MF_HitGranite_05.wav,heavy natural pick impact and head resonance,FS_855629_Pickaxe_Sadiquecat_hq.mp3,68.16100,68.42600,0.00000,1,45,14500,1,0.065,-6.9
+SW_MF_HitGranite_05.wav,heavy dense stone body,BSB_1022_stone-fall.wav,20.03300,20.14000,0.00800,0.4,48,3700,0.98,0.046,-6.9
+SW_MF_HitGranite_05.wav,sharp hard-mineral edge,FS_760565_RockPick_NoiseRedFox_hq.mp3,0.00000,0.14000,0.00600,0.21,130,12000,1,0.055,-6.9
+SW_MF_HitOre_01.wav,pick striking mineral matrix,FS_855629_Pickaxe_Sadiquecat_hq.mp3,10.28500,10.54000,0.00000,1,55,13000,1,0.07,-7.4
+SW_MF_HitOre_01.wav,short metallic ring from actual forge,BSB_3589_anvil.wav,0.10800,0.30000,0.01200,0.27,250,10000,1,0.09,-7.4
+SW_MF_HitOre_01.wav,bright mineral impact edge,FS_760566_CrystalPick_NoiseRedFox_hq.mp3,0.00000,0.14499,0.00500,0.23,120,12500,1,0.065,-7.4
+SW_MF_HitOre_02.wav,pick striking mineral matrix,FS_855629_Pickaxe_Sadiquecat_hq.mp3,24.90500,25.16000,0.00000,1,55,13000,1,0.07,-7.9
+SW_MF_HitOre_02.wav,short metallic ring from actual forge,BSB_3589_anvil.wav,2.39800,2.59000,0.01200,0.27,250,10000,1,0.09,-7.9
+SW_MF_HitOre_02.wav,bright mineral impact edge,FS_760567_MetalPick_NoiseRedFox_hq.mp3,0.00000,0.14499,0.00500,0.23,120,12500,1,0.065,-7.9
+SW_MF_HitOre_03.wav,pick striking mineral matrix,FS_855629_Pickaxe_Sadiquecat_hq.mp3,36.48000,36.73500,0.00000,1,55,13000,1,0.07,-7.3
+SW_MF_HitOre_03.wav,short metallic ring from actual forge,BSB_3589_anvil.wav,5.98800,6.18000,0.01200,0.27,250,10000,1,0.09,-7.3
+SW_MF_HitOre_03.wav,bright mineral impact edge,FS_760566_CrystalPick_NoiseRedFox_hq.mp3,0.00000,0.14499,0.00500,0.23,120,12500,1,0.065,-7.3
+SW_MF_HitOre_04.wav,pick striking mineral matrix,FS_855629_Pickaxe_Sadiquecat_hq.mp3,64.04500,64.30000,0.00000,1,55,13000,1,0.07,-8.1
+SW_MF_HitOre_04.wav,short metallic ring from actual forge,BSB_3589_anvil.wav,9.16800,9.36000,0.01200,0.27,250,10000,1,0.09,-8.1
+SW_MF_HitOre_04.wav,bright mineral impact edge,FS_760567_MetalPick_NoiseRedFox_hq.mp3,0.00000,0.14499,0.00500,0.23,120,12500,1,0.065,-8.1
+SW_MF_HitResist_01.wav,real lighter unyielding pick strike,FS_855629_Pickaxe_Sadiquecat_hq.mp3,16.68300,16.92000,0.00000,1,110,14000,1,0.075,-12
+SW_MF_HitResist_01.wav,short scraping glance,BSB_0327_blade-scrape1.wav,0.04800,0.19501,0.01800,0.29,280,11500,1,0.056,-12
+SW_MF_HitResist_01.wav,subtle tool rebound metal transient,BSB_1084_shovel-hit.wav,0.16500,0.27000,0.00600,0.13,250,9000,1,0.045,-12
+SW_MF_HitResist_02.wav,real lighter unyielding pick strike,FS_855629_Pickaxe_Sadiquecat_hq.mp3,27.53300,27.77000,0.00000,1,110,14000,1,0.075,-12.6
+SW_MF_HitResist_02.wav,short scraping glance,BSB_0328_blade-scrape2.wav,0.06800,0.21501,0.01800,0.29,280,11500,1,0.056,-12.6
+SW_MF_HitResist_02.wav,subtle tool rebound metal transient,BSB_1084_shovel-hit.wav,3.21500,3.32000,0.00600,0.13,250,9000,1,0.045,-12.6
+SW_MF_HitResist_03.wav,real lighter unyielding pick strike,FS_855629_Pickaxe_Sadiquecat_hq.mp3,56.01300,56.25000,0.00000,1,110,14000,1,0.075,-11.5
+SW_MF_HitResist_03.wav,short scraping glance,BSB_0327_blade-scrape1.wav,0.25800,0.40499,0.01800,0.29,280,11500,1,0.056,-11.5
+SW_MF_HitResist_03.wav,subtle tool rebound metal transient,BSB_1084_shovel-hit.wav,6.91500,7.02000,0.00600,0.13,250,9000,1,0.045,-11.5
+SW_MF_HitResist_04.wav,real lighter unyielding pick strike,FS_855629_Pickaxe_Sadiquecat_hq.mp3,69.66300,69.90000,0.00000,1,110,14000,1,0.075,-12.1
+SW_MF_HitResist_04.wav,short scraping glance,BSB_0328_blade-scrape2.wav,0.23800,0.38499,0.01800,0.29,280,11500,1,0.056,-12.1
+SW_MF_HitResist_04.wav,subtle tool rebound metal transient,BSB_1084_shovel-hit.wav,10.37500,10.48000,0.00600,0.13,250,9000,1,0.045,-12.1
+SW_MF_Rubble_01.wav,real stones falling on a stone pile,BSB_1022_stone-fall.wav,3.07500,3.45000,0.00000,1,120,10000,1,0.095,-13.2
+SW_MF_Rubble_01.wav,real tail of loose rubble,FS_569510_Rubble_Sheyvan_hq.mp3,0.04000,0.28000,0.06000,0.3,180,9000,1.02,0.105,-13.2
+SW_MF_Rubble_02.wav,real stones falling on a stone pile,BSB_1022_stone-fall.wav,6.20500,6.61000,0.00000,1,120,10000,1,0.095,-13.4
+SW_MF_Rubble_02.wav,real tail of loose rubble,FS_569510_Rubble_Sheyvan_hq.mp3,0.06000,0.30000,0.06000,0.3,180,9000,1.02,0.105,-13.4
+SW_MF_Rubble_03.wav,real stones falling on a stone pile,BSB_1022_stone-fall.wav,20.01500,20.43000,0.00000,1,120,10000,1,0.095,-13.7
+SW_MF_Rubble_03.wav,real tail of loose rubble,FS_569510_Rubble_Sheyvan_hq.mp3,0.08000,0.32000,0.06000,0.3,180,9000,1.02,0.105,-13.7
+SW_MF_Rubble_04.wav,real stones falling on a stone pile,BSB_1022_stone-fall.wav,21.94500,22.32000,0.00000,1,120,10000,1,0.095,-13.3
+SW_MF_Rubble_04.wav,real tail of loose rubble,FS_569510_Rubble_Sheyvan_hq.mp3,0.10000,0.34000,0.06000,0.3,180,9000,1.02,0.105,-13.3

@@ -610,7 +610,17 @@ public:
 
 	/** Server-approved cosmetic world swing; no gameplay state is changed. */
 	UFUNCTION(NetMulticast, Unreliable)
-	void MulticastMiningSwing();
+	void MulticastMiningSwing(FVector_NetQuantize10 Contact, int32 SourceArea, uint8 ImpactKind);
+
+	// A successful movement transition, not a key press. Owner prediction is never echoed.
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastMovementFoley(FVector_NetQuantize10 Location, int32 SourceArea, uint8 Kind);
+
+	void EmitMovementFoley(uint8 Kind, const FVector& Location);
+	bool CanHearFoleyArea(int32 SourceArea) const;
+	void QueueMiningContact(const FVector& Contact, int32 SourceArea, uint8 ImpactKind, double Delay);
+	double LastMiningFoleySwingTime = -1.0;
+	double SuppressLandingFoleyUntil = -1.0;
 
 	/** 客户端 -> 服务器：尝试捡起指定的掉落物。服务器校验位置/遮挡/容量后再改自己的 PlayerState。 */
 	UFUNCTION(Server, Reliable)
@@ -634,6 +644,9 @@ protected:
 	virtual void OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
 	void ApplyMinerStature();
 	virtual void BeginPlay() override;
+	virtual void OnJumped_Implementation() override;
+	virtual void Landed(const FHitResult& Hit) override;
+	virtual void TeleportSucceeded(bool bIsATest) override;
 	virtual void PawnClientRestart() override;
 	virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
 

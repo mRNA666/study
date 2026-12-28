@@ -1,0 +1,806 @@
+{
+  "sources": {
+    "BSB_0575_belt": {
+      "name": "BSB_0575_belt",
+      "page_url": "https://bigsoundbank.com/belt-buckle-s0575.html",
+      "media_url": "https://bigsoundbank.com/UPLOAD/bwf-en/0575.wav",
+      "author": "Joseph SARDIN",
+      "description": "Leather belt and buckle handling",
+      "license": "CC0 1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_format": "Original licensed WAV as published",
+      "retrieved_at": "2026-12-28T17:13:59.5305793+08:00",
+      "file": "BSB_0575_belt.wav",
+      "bytes": 587618,
+      "sha256": "F2CB81370E2336A27E9AE5B7C161C962C9A8135D4855F728E8124A4D18530A0E"
+    },
+    "BSB_0576_canvas": {
+      "name": "BSB_0576_canvas",
+      "page_url": "https://bigsoundbank.com/canvas-bag-on-floor-s0576.html",
+      "media_url": "https://bigsoundbank.com/UPLOAD/bwf-en/0576.wav",
+      "author": "Joseph SARDIN",
+      "description": "Canvas bag hitting floor, nine takes",
+      "license": "CC0 1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_format": "Original licensed WAV as published",
+      "retrieved_at": "2026-12-28T17:14:00.5988074+08:00",
+      "file": "BSB_0576_canvas.wav",
+      "bytes": 700438,
+      "sha256": "90EE960A18CC96CA29BC97AD9CA724FD81CB13189E3483E8B587A0A8E82EF8A9"
+    },
+    "BSB_0785_paper": {
+      "name": "BSB_0785_paper",
+      "page_url": "https://bigsoundbank.com/paper-s0785.html",
+      "media_url": "https://bigsoundbank.com/UPLOAD/bwf-en/0785.wav",
+      "author": "Joseph SARDIN",
+      "description": "Paper handling",
+      "license": "CC0 1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_format": "Original licensed WAV as published",
+      "retrieved_at": "2026-12-28T17:13:57.4907823+08:00",
+      "file": "BSB_0785_paper.wav",
+      "bytes": 2874298,
+      "sha256": "D39EC62E16243B1B9CCB1F0F7F1176449900061CB0A0B48DE4957D063CAC7599"
+    },
+    "BSB_1104_coat": {
+      "name": "BSB_1104_coat",
+      "page_url": "https://bigsoundbank.com/synthetic-coat-rubbed-s1104.html",
+      "media_url": "https://bigsoundbank.com/UPLOAD/bwf-en/1104.wav",
+      "author": "Joseph SARDIN",
+      "description": "Synthetic coat rubbed by hand in recording",
+      "license": "CC0 1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_format": "Original licensed WAV as published",
+      "retrieved_at": "2026-12-28T17:13:57.4538870+08:00",
+      "file": "BSB_1104_coat.wav",
+      "bytes": 806994,
+      "sha256": "83083DC075BAC4A17955604F096DD07DB40A048CD3EA1AB0AEBDD84E93D17EF6"
+    },
+    "BSB_1190_plate": {
+      "name": "BSB_1190_plate",
+      "page_url": "https://bigsoundbank.com/small-plate-set-on-table-s1190.html",
+      "media_url": "https://bigsoundbank.com/UPLOAD/bwf-en/1190.wav",
+      "author": "Joseph SARDIN",
+      "description": "Small plate set or removed on wood",
+      "license": "CC0 1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_format": "Original licensed WAV as published",
+      "retrieved_at": "2026-12-28T17:13:58.9502776+08:00",
+      "file": "BSB_1190_plate.wav",
+      "bytes": 2345130,
+      "sha256": "62F52D88CABC20C4B433C2EFE75D09B2131D5CF0EF05EDBFB88261628B35B45F"
+    },
+    "BSB_2805_map": {
+      "name": "BSB_2805_map",
+      "page_url": "https://bigsoundbank.com/road-map-10-s2805.html",
+      "media_url": "https://bigsoundbank.com/UPLOAD/bwf-en/2805.wav",
+      "author": "Joseph SARDIN",
+      "description": "Large paper map handling",
+      "license": "CC0 1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_format": "Original licensed WAV as published",
+      "retrieved_at": "2026-12-28T17:13:57.1819762+08:00",
+      "file": "BSB_2805_map.wav",
+      "bytes": 277386,
+      "sha256": "0D71007AFFB8CBA0F7F2A358B2DECBD20C834B4DBD0AEC57C725CFDB3E62776A"
+    },
+    "BSB_3056_wood": {
+      "name": "BSB_3056_wood",
+      "page_url": "https://bigsoundbank.com/squeaking-parquet-6-s3056.html",
+      "media_url": "https://bigsoundbank.com/UPLOAD/bwf-en/3056.wav",
+      "author": "Joseph SARDIN",
+      "description": "Oak flooring creak, one take",
+      "license": "CC0 1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_format": "Original licensed WAV as published",
+      "retrieved_at": "2026-12-28T17:14:00.7244454+08:00",
+      "file": "BSB_3056_wood.wav",
+      "bytes": 145122,
+      "sha256": "160FA2BF579117CDFE00A732D32E9ED3D38EF84FA9E0AF9B1A5C07FBDEBBCC99"
+    },
+    "BSB_3060_wood": {
+      "name": "BSB_3060_wood",
+      "page_url": "https://bigsoundbank.com/squeaking-parquet-10-s3060.html",
+      "media_url": "https://bigsoundbank.com/UPLOAD/bwf-en/3060.wav",
+      "author": "Joseph SARDIN",
+      "description": "Oak flooring creak",
+      "license": "CC0 1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_format": "Original licensed WAV as published",
+      "retrieved_at": "2026-12-28T17:14:01.0209897+08:00",
+      "file": "BSB_3060_wood.wav",
+      "bytes": 272620,
+      "sha256": "41ABA2EA19878E874FEC2CDFC5C134415458793E4C8403C582A47C022894A21F"
+    },
+    "FS_150445_bed": {
+      "name": "FS_150445_bed",
+      "page_url": "https://freesound.org/people/SpliceSound/sounds/150445/",
+      "media_url": "https://cdn.freesound.org/previews/150/150445_1480854-hq.mp3",
+      "author": "SpliceSound",
+      "description": "Real bed and sheet motion, getting in/out of bed",
+      "license": "CC0 1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_format": "Published high-quality MP3 preview; original WAV requires registration and is not used.",
+      "retrieved_at": "2026-12-28T17:14:15.2302215+08:00",
+      "file": "FS_150445_bed.mp3",
+      "bytes": 967488,
+      "sha256": "20E43AFC17777DC683D272E9C15C549D89C7142525FBC820A351E90C830E7C32"
+    },
+    "FS_555307_jacket": {
+      "name": "FS_555307_jacket",
+      "page_url": "https://freesound.org/people/Nox_Sound/sounds/555307/",
+      "media_url": "https://cdn.freesound.org/previews/555/555307_9250976-hq.mp3",
+      "author": "Nox_Sound",
+      "description": "Jacket cloth movement, Rode NT4 Zoom H5",
+      "license": "CC0 1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_format": "Published high-quality MP3 preview; original WAV requires registration and is not used.",
+      "retrieved_at": "2026-12-28T17:14:07.3088203+08:00",
+      "file": "FS_555307_jacket.mp3",
+      "bytes": 351744,
+      "sha256": "501D5F517A612F404B490996A3C17DB52519B170A1E626BCDF9604CD58528B20"
+    },
+    "FS_856380_bed": {
+      "name": "FS_856380_bed",
+      "page_url": "https://freesound.org/people/adina.trx/sounds/856380/",
+      "media_url": "https://cdn.freesound.org/previews/856/856380_10427641-hq.mp3",
+      "author": "adina.trx",
+      "description": "Real bedsheets and blankets, body turning over; no vocals",
+      "license": "CC0 1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_format": "Published high-quality MP3 preview; original WAV requires registration and is not used.",
+      "retrieved_at": "2026-12-28T17:14:26.3214242+08:00",
+      "file": "FS_856380_bed.mp3",
+      "bytes": 1866144,
+      "sha256": "758F6159CAD14A2BF8ACF5E07ED5E3AA53EA158967308CADACB72B2C6D49E8DE"
+    },
+    "FS_870604_cotton": {
+      "name": "FS_870604_cotton",
+      "page_url": "https://freesound.org/people/CHallSmith/sounds/870604/",
+      "media_url": "https://cdn.freesound.org/previews/870/870604_18412227-hq.mp3",
+      "author": "CHallSmith",
+      "description": "Heavy cotton clothing movement, personally recorded",
+      "license": "CC0 1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source_format": "Published high-quality MP3 preview; original WAV requires registration and is not used.",
+      "retrieved_at": "2026-12-28T17:14:30.7312354+08:00",
+      "file": "FS_870604_cotton.mp3",
+      "bytes": 1654464,
+      "sha256": "2EFA8F52F342F8639AB419D701E707C900EFA78779B0E874D89818FA7A5FE6E7"
+    }
+  },
+  "edits": {
+    "SW_MF_NpcForeman_01.wav": {
+      "layers": [
+        {
+          "source": "FS_870604_cotton",
+          "start": 20.47,
+          "end": 20.747,
+          "insert": 0,
+          "target_peak_dbfs": -15.2,
+          "highpass_hz": 90,
+          "lowpass_hz": 6500,
+          "fade_in": 0.006,
+          "fade_out": 0.024,
+          "applied_gain_db": 2.318
+        },
+        {
+          "source": "BSB_2805_map",
+          "start": 0.329,
+          "end": 0.603,
+          "insert": 0.003,
+          "target_peak_dbfs": -25.0,
+          "highpass_hz": 180,
+          "lowpass_hz": 5900,
+          "fade_in": 0.016,
+          "fade_out": 0.043,
+          "applied_gain_db": -9.393
+        }
+      ],
+      "master_gain_db": 0.0,
+      "sha256": "92c795f569e06ddd92ba604249bf689b4e68c97aa7c3a36c05bc9e02f2d5f97a",
+      "duration_s": 0.297,
+      "peak_dbfs": -14.74,
+      "rms_dbfs": -33.14,
+      "dc": 1.434e-05
+    },
+    "SW_MF_NpcForeman_02.wav": {
+      "layers": [
+        {
+          "source": "FS_870604_cotton",
+          "start": 9.461,
+          "end": 9.754,
+          "insert": 0,
+          "target_peak_dbfs": -15.4,
+          "highpass_hz": 90,
+          "lowpass_hz": 6600,
+          "fade_in": 0.006,
+          "fade_out": 0.024,
+          "applied_gain_db": 0.861
+        },
+        {
+          "source": "BSB_0785_paper",
+          "start": 12.257,
+          "end": 12.455,
+          "insert": 0.065,
+          "target_peak_dbfs": -26.8,
+          "highpass_hz": 180,
+          "lowpass_hz": 5800,
+          "fade_in": 0.006,
+          "fade_out": 0.024,
+          "applied_gain_db": -5.639
+        }
+      ],
+      "master_gain_db": 0.0,
+      "sha256": "6d7defab52455ac8475083576c2e246235a4c8ca2e5ed9e4a36ac827a42fc26b",
+      "duration_s": 0.313,
+      "peak_dbfs": -15.4,
+      "rms_dbfs": -33.37,
+      "dc": 1e-07
+    },
+    "SW_MF_NpcSmith_01.wav": {
+      "layers": [
+        {
+          "source": "FS_555307_jacket",
+          "start": 1.917,
+          "end": 2.227,
+          "insert": 0,
+          "target_peak_dbfs": -15.3,
+          "highpass_hz": 90,
+          "lowpass_hz": 6600,
+          "fade_in": 0.006,
+          "fade_out": 0.024,
+          "applied_gain_db": 0.021
+        },
+        {
+          "source": "BSB_0575_belt",
+          "start": 2.713,
+          "end": 2.963,
+          "insert": 0.035,
+          "target_peak_dbfs": -26.7,
+          "highpass_hz": 180,
+          "lowpass_hz": 4600,
+          "fade_in": 0.006,
+          "fade_out": 0.024,
+          "applied_gain_db": -11.396
+        }
+      ],
+      "master_gain_db": 0.0,
+      "sha256": "baf310a5bfb74e21379b5d60e4e9d1bd74023710c4db2c79b66c1d94b4f54194",
+      "duration_s": 0.33,
+      "peak_dbfs": -14.89,
+      "rms_dbfs": -31.65,
+      "dc": 6.65e-06
+    },
+    "SW_MF_NpcSmith_02.wav": {
+      "layers": [
+        {
+          "source": "FS_870604_cotton",
+          "start": 50.84,
+          "end": 51.14,
+          "insert": 0,
+          "target_peak_dbfs": -15.0,
+          "highpass_hz": 90,
+          "lowpass_hz": 6500,
+          "fade_in": 0.006,
+          "fade_out": 0.024,
+          "applied_gain_db": -2.091
+        },
+        {
+          "source": "BSB_0575_belt",
+          "start": 1.109,
+          "end": 1.413,
+          "insert": 0,
+          "target_peak_dbfs": -26.5,
+          "highpass_hz": 150,
+          "lowpass_hz": 4950,
+          "fade_in": 0.006,
+          "fade_out": 0.024,
+          "applied_gain_db": -6.645
+        }
+      ],
+      "master_gain_db": 0.0,
+      "sha256": "80d65e5abb9e7acb73896e3d6000ac37beb0e2ce1a2436de68bc5980f2c40ffe",
+      "duration_s": 0.324,
+      "peak_dbfs": -15.01,
+      "rms_dbfs": -34.25,
+      "dc": -7.45e-06
+    },
+    "SW_MF_NpcAppraiser_01.wav": {
+      "layers": [
+        {
+          "source": "FS_555307_jacket",
+          "start": 13.304,
+          "end": 13.61,
+          "insert": 0,
+          "target_peak_dbfs": -15.8,
+          "highpass_hz": 90,
+          "lowpass_hz": 6500,
+          "fade_in": 0.006,
+          "fade_out": 0.024,
+          "applied_gain_db": 5.013
+        },
+        {
+          "source": "BSB_1190_plate",
+          "start": 0.344,
+          "end": 0.547,
+          "insert": 0.045,
+          "target_peak_dbfs": -28.0,
+          "highpass_hz": 120,
+          "lowpass_hz": 3900,
+          "fade_in": 0.006,
+          "fade_out": 0.024,
+          "applied_gain_db": -11.907
+        }
+      ],
+      "master_gain_db": 0.0,
+      "sha256": "d58bf2c014aab6626199c38f9cdb1b0ddd45db741e54ec9f396039c2bbf14ad0",
+      "duration_s": 0.326,
+      "peak_dbfs": -15.62,
+      "rms_dbfs": -31.35,
+      "dc": 5.14e-06
+    },
+    "SW_MF_NpcAppraiser_02.wav": {
+      "layers": [
+        {
+          "source": "FS_870604_cotton",
+          "start": 24.18,
+          "end": 24.48,
+          "insert": 0,
+          "target_peak_dbfs": -15.5,
+          "highpass_hz": 90,
+          "lowpass_hz": 6400,
+          "fade_in": 0.006,
+          "fade_out": 0.024,
+          "applied_gain_db": 5.023
+        },
+        {
+          "source": "BSB_1190_plate",
+          "start": 17.399,
+          "end": 17.702,
+          "insert": 0,
+          "target_peak_dbfs": -27.5,
+          "highpass_hz": 120,
+          "lowpass_hz": 4000,
+          "fade_in": 0.006,
+          "fade_out": 0.024,
+          "applied_gain_db": -11.408
+        }
+      ],
+      "master_gain_db": 0.0,
+      "sha256": "f8d462ff58a30cadf86856055d7da8448a33cebba913c399cd3cd43ebd45ceae",
+      "duration_s": 0.323,
+      "peak_dbfs": -15.54,
+      "rms_dbfs": -31.85,
+      "dc": 4.673e-05
+    },
+    "SW_MF_NpcBuyer_01.wav": {
+      "layers": [
+        {
+          "source": "FS_870604_cotton",
+          "start": 63.4,
+          "end": 63.7,
+          "insert": 0,
+          "target_peak_dbfs": -16.0,
+          "highpass_hz": 90,
+          "lowpass_hz": 6700,
+          "fade_in": 0.006,
+          "fade_out": 0.024,
+          "applied_gain_db": 6.485
+        },
+        {
+          "source": "BSB_0785_paper",
+          "start": 1.285,
+          "end": 1.554,
+          "insert": 0.015,
+          "target_peak_dbfs": -24.5,
+          "highpass_hz": 135,
+          "lowpass_hz": 6200,
+          "fade_in": 0.006,
+          "fade_out": 0.024,
+          "applied_gain_db": -2.727
+        }
+      ],
+      "master_gain_db": 0.0,
+      "sha256": "0c0c3057e21089b5de2138197465863d8b8b326da545e4d1987477d9d42e71dd",
+      "duration_s": 0.32,
+      "peak_dbfs": -16.19,
+      "rms_dbfs": -31.05,
+      "dc": -1.474e-05
+    },
+    "SW_MF_NpcBuyer_02.wav": {
+      "layers": [
+        {
+          "source": "FS_555307_jacket",
+          "start": 16.122,
+          "end": 16.442,
+          "insert": 0,
+          "target_peak_dbfs": -15.5,
+          "highpass_hz": 90,
+          "lowpass_hz": 6800,
+          "fade_in": 0.006,
+          "fade_out": 0.024,
+          "applied_gain_db": 8.366
+        },
+        {
+          "source": "BSB_0785_paper",
+          "start": 9.218,
+          "end": 9.503,
+          "insert": 0.015,
+          "target_peak_dbfs": -26.0,
+          "highpass_hz": 180,
+          "lowpass_hz": 6000,
+          "fade_in": 0.006,
+          "fade_out": 0.024,
+          "applied_gain_db": -9.639
+        }
+      ],
+      "master_gain_db": 0.0,
+      "sha256": "4f4afe8ba909bf4985e9f1f76e973719bb8b51d0621daa3b94aff4ca743d6f7a",
+      "duration_s": 0.34,
+      "peak_dbfs": -15.55,
+      "rms_dbfs": -29.33,
+      "dc": 9.068e-05
+    },
+    "SW_MF_NpcBroker_01.wav": {
+      "layers": [
+        {
+          "source": "FS_870604_cotton",
+          "start": 49.04,
+          "end": 49.34,
+          "insert": 0,
+          "target_peak_dbfs": -14.9,
+          "highpass_hz": 90,
+          "lowpass_hz": 6400,
+          "fade_in": 0.006,
+          "fade_out": 0.024,
+          "applied_gain_db": 8.427
+        }
+      ],
+      "master_gain_db": 0.0,
+      "sha256": "8f5c77cabb176b72144561b86b242497b9a598883acd25cf807d2181be309280",
+      "duration_s": 0.32,
+      "peak_dbfs": -14.9,
+      "rms_dbfs": -30.9,
+      "dc": 4.02e-05
+    },
+    "SW_MF_NpcBroker_02.wav": {
+      "layers": [
+        {
+          "source": "FS_555307_jacket",
+          "start": 15.826,
+          "end": 16.114,
+          "insert": 0,
+          "target_peak_dbfs": -15.3,
+          "highpass_hz": 90,
+          "lowpass_hz": 6800,
+          "fade_in": 0.006,
+          "fade_out": 0.024,
+          "applied_gain_db": 9.752
+        },
+        {
+          "source": "BSB_0575_belt",
+          "start": 2.001,
+          "end": 2.283,
+          "insert": 0.006,
+          "target_peak_dbfs": -26.5,
+          "highpass_hz": 160,
+          "lowpass_hz": 4100,
+          "fade_in": 0.006,
+          "fade_out": 0.024,
+          "applied_gain_db": -3.76
+        }
+      ],
+      "master_gain_db": 0.0,
+      "sha256": "bc3ac56721b0da3e4c12eb37387d702dc729d201b29850e5da2b0dadfe421f26",
+      "duration_s": 0.308,
+      "peak_dbfs": -15.29,
+      "rms_dbfs": -29.11,
+      "dc": -7.804e-05
+    },
+    "SW_MF_NpcBank_01.wav": {
+      "layers": [
+        {
+          "source": "FS_555307_jacket",
+          "start": 0.316,
+          "end": 0.582,
+          "insert": 0,
+          "target_peak_dbfs": -16.1,
+          "highpass_hz": 110,
+          "lowpass_hz": 6600,
+          "fade_in": 0.006,
+          "fade_out": 0.024,
+          "applied_gain_db": 5.488
+        },
+        {
+          "source": "BSB_0785_paper",
+          "start": 8.204,
+          "end": 8.455,
+          "insert": 0.023,
+          "target_peak_dbfs": -24.6,
+          "highpass_hz": 165,
+          "lowpass_hz": 6000,
+          "fade_in": 0.006,
+          "fade_out": 0.024,
+          "applied_gain_db": -8.939
+        }
+      ],
+      "master_gain_db": 0.0,
+      "sha256": "209fda12d7dd37c214453fe13ac5328940cf3786f146c149c990ddb57ef6d3b5",
+      "duration_s": 0.294,
+      "peak_dbfs": -16.2,
+      "rms_dbfs": -31.22,
+      "dc": -9.8e-06
+    },
+    "SW_MF_NpcBank_02.wav": {
+      "layers": [
+        {
+          "source": "FS_870604_cotton",
+          "start": 32.736,
+          "end": 33.005,
+          "insert": 0,
+          "target_peak_dbfs": -15.6,
+          "highpass_hz": 95,
+          "lowpass_hz": 6600,
+          "fade_in": 0.006,
+          "fade_out": 0.024,
+          "applied_gain_db": 1.181
+        },
+        {
+          "source": "BSB_0785_paper",
+          "start": 4.55,
+          "end": 4.832,
+          "insert": 0.007,
+          "target_peak_dbfs": -25.4,
+          "highpass_hz": 160,
+          "lowpass_hz": 6200,
+          "fade_in": 0.006,
+          "fade_out": 0.024,
+          "applied_gain_db": -8.468
+        }
+      ],
+      "master_gain_db": 0.0,
+      "sha256": "c465a944828699abbfb212c76cd6adbb6c02107afcff0beac31b2ad943f05010",
+      "duration_s": 0.309,
+      "peak_dbfs": -15.5,
+      "rms_dbfs": -34.87,
+      "dc": 2.645e-05
+    },
+    "SW_MF_NpcEnforcer_01.wav": {
+      "layers": [
+        {
+          "source": "FS_870604_cotton",
+          "start": 48.43,
+          "end": 48.692,
+          "insert": 0,
+          "target_peak_dbfs": -15.0,
+          "highpass_hz": 80,
+          "lowpass_hz": 5300,
+          "fade_in": 0.006,
+          "fade_out": 0.024,
+          "applied_gain_db": -1.673
+        },
+        {
+          "source": "BSB_0576_canvas",
+          "start": 0.02,
+          "end": 0.221,
+          "insert": 0.046,
+          "target_peak_dbfs": -27.4,
+          "highpass_hz": 80,
+          "lowpass_hz": 3200,
+          "fade_in": 0.006,
+          "fade_out": 0.024,
+          "applied_gain_db": -22.223
+        }
+      ],
+      "master_gain_db": 0.0,
+      "sha256": "4df0a2838129cff1df1114fb60b7dbaf29bc58f7032ec445ebf715e1e8e305df",
+      "duration_s": 0.282,
+      "peak_dbfs": -15.0,
+      "rms_dbfs": -32.26,
+      "dc": -1.91e-06
+    },
+    "SW_MF_NpcEnforcer_02.wav": {
+      "layers": [
+        {
+          "source": "FS_870604_cotton",
+          "start": 29.04,
+          "end": 29.34,
+          "insert": 0,
+          "target_peak_dbfs": -15.0,
+          "highpass_hz": 80,
+          "lowpass_hz": 5400,
+          "fade_in": 0.006,
+          "fade_out": 0.024,
+          "applied_gain_db": 7.302
+        },
+        {
+          "source": "BSB_0576_canvas",
+          "start": 4.157,
+          "end": 4.435,
+          "insert": 0.018,
+          "target_peak_dbfs": -27.2,
+          "highpass_hz": 80,
+          "lowpass_hz": 3150,
+          "fade_in": 0.006,
+          "fade_out": 0.024,
+          "applied_gain_db": -25.029
+        }
+      ],
+      "master_gain_db": 0.0,
+      "sha256": "2cd851db36ef0b188d57c6ff41a1b1cb67bb89ba54833a43c12178552b3d2bbb",
+      "duration_s": 0.32,
+      "peak_dbfs": -14.64,
+      "rms_dbfs": -32.2,
+      "dc": -2.477e-05
+    },
+    "SW_MF_NpcGeneric_01.wav": {
+      "layers": [
+        {
+          "source": "FS_555307_jacket",
+          "start": 14.9,
+          "end": 15.2,
+          "insert": 0,
+          "target_peak_dbfs": -15.1,
+          "highpass_hz": 95,
+          "lowpass_hz": 6300,
+          "fade_in": 0.01,
+          "fade_out": 0.032,
+          "applied_gain_db": 10.625
+        }
+      ],
+      "master_gain_db": 0.0,
+      "sha256": "2065fde879d529b9239bf4ba8dfe4f89c8dc3bec7ba4151b973f015196115032",
+      "duration_s": 0.32,
+      "peak_dbfs": -15.1,
+      "rms_dbfs": -31.74,
+      "dc": -1.813e-05
+    },
+    "SW_MF_NpcGeneric_02.wav": {
+      "layers": [
+        {
+          "source": "BSB_1104_coat",
+          "start": 3.48,
+          "end": 3.78,
+          "insert": 0,
+          "target_peak_dbfs": -15.4,
+          "highpass_hz": 120,
+          "lowpass_hz": 5500,
+          "fade_in": 0.008,
+          "fade_out": 0.026,
+          "applied_gain_db": 0.323
+        }
+      ],
+      "master_gain_db": 0.0,
+      "sha256": "a13ce9a948eea0678c8b1e8c209dd05459b2e56adfed8742055e2e83d2b47b4f",
+      "duration_s": 0.32,
+      "peak_dbfs": -15.4,
+      "rms_dbfs": -32.36,
+      "dc": -3.25e-06
+    },
+    "SW_MF_BedSettle_01.wav": {
+      "layers": [
+        {
+          "source": "FS_150445_bed",
+          "start": 16.89,
+          "end": 18.046,
+          "insert": 0,
+          "target_peak_dbfs": -12.2,
+          "highpass_hz": 48,
+          "lowpass_hz": 7600,
+          "fade_in": 0.014,
+          "fade_out": 0.08,
+          "applied_gain_db": -10.142
+        }
+      ],
+      "master_gain_db": 0.0,
+      "sha256": "fe201ec692c6d7262d73e3e4799e2f279b24916c6528544c37d78ddda1c1905c",
+      "duration_s": 1.18,
+      "peak_dbfs": -12.2,
+      "rms_dbfs": -31.29,
+      "dc": 1.31e-06
+    },
+    "SW_MF_BedSettle_02.wav": {
+      "layers": [
+        {
+          "source": "FS_150445_bed",
+          "start": 0.092,
+          "end": 1.212,
+          "insert": 0,
+          "target_peak_dbfs": -13.0,
+          "highpass_hz": 55,
+          "lowpass_hz": 7800,
+          "fade_in": 0.012,
+          "fade_out": 0.075,
+          "applied_gain_db": 0.396
+        },
+        {
+          "source": "BSB_3060_wood",
+          "start": 0.037,
+          "end": 0.466,
+          "insert": 0.2,
+          "target_peak_dbfs": -25.4,
+          "highpass_hz": 110,
+          "lowpass_hz": 3950,
+          "fade_in": 0.018,
+          "fade_out": 0.05,
+          "applied_gain_db": -20.066
+        }
+      ],
+      "master_gain_db": 0.0,
+      "sha256": "2058322ad2b26d08be4f9bb4253e02350d4c19a8c7ca29a926a729ea26db8e0f",
+      "duration_s": 1.144,
+      "peak_dbfs": -13.0,
+      "rms_dbfs": -33.13,
+      "dc": 2.203e-05
+    },
+    "SW_MF_BedSettle_03.wav": {
+      "layers": [
+        {
+          "source": "FS_150445_bed",
+          "start": 35.3,
+          "end": 36.57,
+          "insert": 0,
+          "target_peak_dbfs": -13.0,
+          "highpass_hz": 50,
+          "lowpass_hz": 7800,
+          "fade_in": 0.01,
+          "fade_out": 0.07,
+          "applied_gain_db": -1.365
+        },
+        {
+          "source": "BSB_0576_canvas",
+          "start": 5.022,
+          "end": 5.282,
+          "insert": 0.115,
+          "target_peak_dbfs": -25.2,
+          "highpass_hz": 68,
+          "lowpass_hz": 2450,
+          "fade_in": 0.008,
+          "fade_out": 0.03,
+          "applied_gain_db": -23.462
+        }
+      ],
+      "master_gain_db": 0.0,
+      "sha256": "1c5845c97f93dac4b1e7026dfe4276d1019018997373b95e3d4e1361d8508036",
+      "duration_s": 1.294,
+      "peak_dbfs": -13.0,
+      "rms_dbfs": -32.92,
+      "dc": -1.497e-05
+    },
+    "SW_MF_BedSettle_04.wav": {
+      "layers": [
+        {
+          "source": "FS_856380_bed",
+          "start": 77.059,
+          "end": 78.292,
+          "insert": 0,
+          "target_peak_dbfs": -14.2,
+          "highpass_hz": 52,
+          "lowpass_hz": 7500,
+          "fade_in": 0.015,
+          "fade_out": 0.09,
+          "applied_gain_db": -2.417
+        },
+        {
+          "source": "BSB_3056_wood",
+          "start": 0.18,
+          "end": 0.865,
+          "insert": 0.193,
+          "target_peak_dbfs": -27.0,
+          "highpass_hz": 140,
+          "lowpass_hz": 4200,
+          "fade_in": 0.02,
+          "fade_out": 0.05,
+          "applied_gain_db": -19.054
+        }
+      ],
+      "master_gain_db": 0.0,
+      "sha256": "79ca19136d5f34d0b0dd8af0dbcae68a1117b60c9333c849ea534660c309c81c",
+      "duration_s": 1.257,
+      "peak_dbfs": -14.2,
+      "rms_dbfs": -30.9,
+      "dc": 1.03e-05
+    }
+  }
+}

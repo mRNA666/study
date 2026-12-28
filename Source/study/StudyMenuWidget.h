@@ -125,13 +125,11 @@ protected:
 	UPROPERTY() TObjectPtr<UTextBlock> VoiceModeValueText;
 	UPROPERTY() TObjectPtr<UTextBlock> SettingsBackText;
 	UPROPERTY() TObjectPtr<UEditableTextBox> JoinCodeBox;
-	UPROPERTY() TObjectPtr<UEditableTextBox> JoinAddressBox;
 	UPROPERTY() TObjectPtr<UButton> HostButton;
 	UPROPERTY() TObjectPtr<UTextBlock> HostStatusText;
 	UPROPERTY() TObjectPtr<UButton> JoinButton;
 	UPROPERTY() TObjectPtr<UTextBlock> JoinStatusText;
 
-	bool bJoinSearching = false;
 	bool bHostCreating = false;
 	bool bUpdatingJoinCode = false;
 	bool bMenuInputLockApplied = false;

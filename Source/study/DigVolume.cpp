@@ -23,7 +23,7 @@
 #include "StudyGoldMaterial.h"
 #include "UObject/ConstructorHelpers.h"
 #include "DropItem.h"
-#include "StudySounds.h"
+#include "StudyFoley.h"
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
 #include "studyGameState.h"
@@ -1913,12 +1913,11 @@ void ADigVolume::SpawnDropForRemovedVolume(float RemovedVolumeIn, float SphereVo
 						OreVolumeCm3, Drop->WeightKg, Drop->GoldGrams);
 				}
 
-				// 石头落地音的"碎块"感（这个素材开头有 100ms 静音，跳过去）
-				if (UWorld* DropWorld = GetWorld())
+				// Continuous mining contact is played once by the character, including on remote peers.
+				// Keep the legacy stand-alone block drop spatial, never a host-only global sound.
+				if (!bContinuousMine && GetNetMode() == NM_Standalone)
 				{
-					// 同上：改 2D，避开打包版的 3D 音效崩
-					UGameplayStatics::SpawnSound2D(DropWorld, StudySounds::Debris(),
-						0.55f, FMath::FRandRange(0.9f, 1.1f), 0.10f);
+					StudyFoley::PlayWorld(this, EStudyFoley::Rubble, Drop->GetActorLocation(), 0.38f);
 				}
 
 				UE_LOG(LogDig, Warning, TEXT("[Drop] 已生成 %s（%.3f kg，%s，值 %.4f g）"),

@@ -2,6 +2,7 @@
 
 
 #include "Merchant.h"
+#include "StudyFoley.h"
 #include "studyCharacter.h"
 #include "studyGameInstance.h"
 #include "StudyRun.h"
@@ -327,6 +328,33 @@ void AMerchant::OpenSharedDialogue(AstudyCharacter* Character)
 
 	ResetSharedDialogState();
 	BuildDialog(Character);
+	PlayOpeningFoley(Character);
+}
+
+void AMerchant::PlayOpeningFoley(AstudyCharacter* Character) const
+{
+	// Called at initial entry only, after the owning player actually has a dialog.
+	// Merchant gesture multicasts, menu refreshes and other players do not play a second copy.
+	if (!Character || !Character->IsLocallyControlled() || !Character->IsDialogOpen()
+		|| IsHidden() || !IsInRange(Character))
+	{
+		return;
+	}
+
+	EStudyFoley Cue;
+	switch (Kind)
+	{
+	case EMerchantKind::BuyMineRight: Cue = EStudyFoley::NpcForeman; break;
+	case EMerchantKind::Blacksmith:   Cue = EStudyFoley::NpcSmith; break;
+	case EMerchantKind::Appraiser:    Cue = EStudyFoley::NpcAppraiser; break;
+	case EMerchantKind::LegitBuyer:   Cue = EStudyFoley::NpcBuyer; break;
+	case EMerchantKind::SellGold:     Cue = EStudyFoley::NpcBroker; break;
+	case EMerchantKind::BankManager:  Cue = EStudyFoley::NpcBank; break;
+	case EMerchantKind::Banker:       Cue = EStudyFoley::NpcEnforcer; break;
+	case EMerchantKind::MineGuide:    Cue = EStudyFoley::NpcGeneric; break;
+	default: return; // A bed or roulette table isn't a person.
+	}
+	StudyFoley::PlayLocal(Character, Cue);
 }
 
 // ---------------- 对话内容 ----------------
@@ -767,6 +795,10 @@ void AMerchant::OnDialogOption(AstudyCharacter* Character, int32 Index)
 				return;
 			}
 			// 先黑屏 1.5 秒，再真的睡/结算 —— 给玩家一个"时间过去了"的感觉
+			if (Character->IsLocallyControlled())
+			{
+				StudyFoley::PlayLocal(Character, EStudyFoley::BedSettle);
+			}
 			Character->ShowTransition(TEXT("睡觉中 zzzzz"), 1.5f);
 
 			FTimerHandle SleepHandle;

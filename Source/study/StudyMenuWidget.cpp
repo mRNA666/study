@@ -225,7 +225,7 @@ void UStudyMenuWidget::BuildLayout()
 			TEXT("【资产排行】\n")
 			TEXT("按 Tab 查看名次与净资产：现金 + 库存/暂存/随身黄金（按本人当前黑市实际到手价折算）+ 工艺品账面价值 − 欠款。本人金额精确，其他人金额为约数，同资产并列。可边移动边查看；打开对话或操作面板时自动关闭，Esc 或再次 Tab 可关闭排行。\n\n")
 			TEXT("【多人联机】\n")
-			TEXT("同一局域网内用六位房间码加入房间（最多四人）。玩家共享营地、矿洞挖掘进度、货架与市场，资产单独计算。房主仍在线时，原玩家掉线可重新加入同一房间恢复原席位并补发未读日报。\n")
+			TEXT("同一局域网内用房间码加入房间（最多四人）。玩家共享营地、矿洞挖掘进度、货架与市场，资产单独计算。房主仍在线时，原玩家掉线可重新加入同一房间恢复原席位并补发未读日报。\n")
 			TEXT("· 默认按住 V 说话、松开静音；设置可切换自由麦。距离越远声音越小，约 24 米外听不见；不同区域不通话。\n")
 			TEXT("· 第 12 天结束后锁定对局并生成最终资产账本；多人必须到 20:00 且在线玩家都已准备，提前准备齐后会明确显示等待收工的倒计时。冠军/并列、所有参赛者金额和各项明细完全公开；点选名字查看明细，可返回主菜单。单人按 R 或点击再来一局；房主返回会结束房间。\n\n")
 			TEXT("【操作】\n")
@@ -276,22 +276,17 @@ void UStudyMenuWidget::BuildLayout()
 	HostStatusText->SetVisibility(ESlateVisibility::Collapsed);
 	MenuUIRow(MultiplayerPage, HostStatusText, 8.f);
 
-	// ---------------- 加入：单独输入六码 ----------------
+	// ---------------- 加入：仅输入房间码 ----------------
 	JoinPage = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	PlaceCenter(Canvas, JoinPage);
 	MenuUIRow(JoinPage, StudyUI::Text(WidgetTree, TEXT("加入游戏"), 54, Gold, true), 10.f);
-	MenuUIRow(JoinPage, StudyUI::Text(WidgetTree, TEXT("六位房间码必填，直连也要填写"), 20, WarmWhite), 8.f);
+	MenuUIRow(JoinPage, StudyUI::Text(WidgetTree, TEXT("输入房主分享的房间码"), 20, WarmWhite), 8.f);
 	JoinCodeBox = WidgetTree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass());
 	StudyUI::Input(JoinCodeBox, 32);
-	JoinCodeBox->SetHintText(FText::FromString(TEXT("例如 A7K2Q9")));
+	JoinCodeBox->SetHintText(FText::FromString(TEXT("房间码（8 或 11 位）")));
 	JoinCodeBox->OnTextChanged.AddDynamic(this, &UStudyMenuWidget::OnJoinCodeChanged);
 	JoinCodeBox->OnTextCommitted.AddDynamic(this, &UStudyMenuWidget::OnJoinCodeCommitted);
 	MenuUIRow(JoinPage, MenuUIWidthBox(WidgetTree, JoinCodeBox, 380.f), 8.f);
-	JoinAddressBox = WidgetTree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass());
-	StudyUI::Input(JoinAddressBox, 20);
-	JoinAddressBox->SetHintText(FText::FromString(TEXT("可选：房主 IP 或 IP:端口")));
-	JoinAddressBox->OnTextCommitted.AddDynamic(this, &UStudyMenuWidget::OnJoinCodeCommitted);
-	MenuUIRow(JoinPage, MenuUIWidthBox(WidgetTree, JoinAddressBox, 380.f), 8.f);
 	{
 		UButton* Btn = nullptr;
 		MenuUIRow(JoinPage, MakeButton(WidgetTree, TEXT("加入游戏"), 380.f, 64.f, Btn, 26, EStudyButtonStyle::Primary), 8.f);
@@ -302,7 +297,7 @@ void UStudyMenuWidget::BuildLayout()
 	JoinStatusText->SetWrapTextAt(500.f);
 	JoinStatusText->SetVisibility(ESlateVisibility::Collapsed);
 	MenuUIRow(JoinPage, JoinStatusText, 4.f);
-	MenuUIRow(JoinPage, StudyUI::Text(WidgetTree, TEXT("留空自动搜房。搜不到时请填写房主营地显示的直连地址。"), 16, Dim), 6.f);
+	MenuUIRow(JoinPage, StudyUI::Text(WidgetTree, TEXT("同一局域网内直接加入，大小写和短横线均可忽略。"), 16, Dim), 6.f);
 	{
 		UButton* Btn = nullptr;
 		MenuUIRow(JoinPage, MakeButton(WidgetTree, TEXT("返回"), 240.f, 52.f, Btn, 22), 8.f);
@@ -654,7 +649,7 @@ void UStudyMenuWidget::ShowPage(EStudyMenuPage Page)
 		if (Page == EStudyMenuPage::JoinGame && JoinCodeBox)
 		{
 			JoinCodeBox->SetText(FText::FromString(GI->M2JoinCode));
-			SetJoinStatus(bJoinSearching ? TEXT("正在查找房间，请稍候……") : GI->LastJoinError, bJoinSearching);
+			SetJoinStatus(GI->LastJoinError);
 		}
 	}
 
@@ -686,10 +681,8 @@ void UStudyMenuWidget::GoBack()
 	case EStudyMenuPage::JoinGame:
 		if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>())
 		{
-			if (UStudyLanRoomSubsystem* Rooms = GI->GetSubsystem<UStudyLanRoomSubsystem>()) { Rooms->CancelSearch(); }
 			GI->LastJoinError.Reset();
 		}
-		bJoinSearching = false;
 		ShowPage(EStudyMenuPage::Multiplayer);
 		break;
 	case EStudyMenuPage::ReturnConfirm:
@@ -912,7 +905,7 @@ void UStudyMenuWidget::OnSinglePlayerClicked()
 		GI->bMainMenuDone = true;
 		GI->bMultiplayerMode = false;
 		GI->M2RoomCode.Reset();
-		if (UStudyLanRoomSubsystem* Rooms = GI->GetSubsystem<UStudyLanRoomSubsystem>()) { Rooms->CloseHostedRoom(); Rooms->CancelSearch(); }
+		if (UStudyLanRoomSubsystem* Rooms = GI->GetSubsystem<UStudyLanRoomSubsystem>()) { Rooms->CloseHostedRoom(); }
 		GI->bWaitingForHostJoin = false;
 		GI->bRoomTravelPending = false;
 		GI->bJoinFailedFallback = false;
@@ -964,7 +957,7 @@ void UStudyMenuWidget::OnJoinCodeChanged(const FText& Text)
 		JoinCodeBox->SetText(FText::FromString(Code));
 	}
 	if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>()) { GI->M2JoinCode = Code; }
-	if (!bJoinSearching) { SetJoinStatus(FString()); }
+	SetJoinStatus(FString());
 }
 
 void UStudyMenuWidget::OnJoinCodeCommitted(const FText& Text, ETextCommit::Type CommitMethod)
@@ -1001,7 +994,6 @@ void UStudyMenuWidget::SetJoinStatus(const FString& Status, bool bPending)
 	}
 	if (JoinButton) { JoinButton->SetIsEnabled(!bPending); }
 	if (JoinCodeBox) { JoinCodeBox->SetIsEnabled(!bPending); }
-	if (JoinAddressBox) { JoinAddressBox->SetIsEnabled(!bPending); }
 }
 
 void UStudyMenuWidget::StartHost()
@@ -1010,21 +1002,12 @@ void UStudyMenuWidget::StartHost()
 	UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
 	UStudyLanRoomSubsystem* Rooms = GI ? GI->GetSubsystem<UStudyLanRoomSubsystem>() : nullptr;
 	if (!World || !GI || !Rooms || bHostCreating) { return; }
-	FString Code = UStudyLanRoomSubsystem::GenerateCode();
-	// Deterministic room identifier is available only to project smoke runs.
-	FString SmokeCode;
-	if (FParse::Param(FCommandLine::Get(), TEXT("M2MenuHostSmoke"))
-		&& FParse::Value(FCommandLine::Get(), TEXT("M2TestRoomCode="), SmokeCode)
-		&& UStudyLanRoomSubsystem::IsValidCode(SmokeCode))
-	{
-		Code = SmokeCode;
-	}
 	bHostCreating = true;
 	GI->M2JoinCode.Reset();
 	GI->LastJoinError.Reset();
 	SetHostStatus(TEXT("正在创建房间……"), true);
 	const TWeakObjectPtr<UStudyMenuWidget> Weak(this);
-	Rooms->CreateRoom(Code, [Weak, Code](bool bSuccess, const FString& Error)
+	Rooms->CreateRoom([Weak](bool bSuccess, const FString& Error)
 	{
 		UStudyMenuWidget* Menu = Weak.Get();
 		if (!Menu) { return; }
@@ -1043,10 +1026,9 @@ void UStudyMenuWidget::StartHost()
 		Instance->bWaitingForHostJoin = false;
 		Instance->bRoomTravelPending = true;
 		Instance->bJoinFailedFallback = false;
-		Instance->M2RoomCode = Code;
+		Instance->M2RoomCode.Reset(); // Generated only after the actual game port is bound.
 		Instance->M2JoinAddress.Reset();
 		Instance->LastJoinError.Reset();
-		UE_LOG(LogTemp, Log, TEXT("[RoomCode] HostTravel code=%s"), *Code);
 		Menu->CloseMenu();
 		FTimerHandle TravelTimer;
 		CurrentWorld->GetTimerManager().SetTimer(TravelTimer, FTimerDelegate::CreateWeakLambda(CurrentWorld, [Weak, CurrentWorld]()
@@ -1074,45 +1056,21 @@ void UStudyMenuWidget::StartJoin()
 {
 	UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
 	UStudyLanRoomSubsystem* Rooms = GI ? GI->GetSubsystem<UStudyLanRoomSubsystem>() : nullptr;
-	if (!GI || !Rooms || !GetOwningPlayer() || bJoinSearching || !JoinCodeBox) { return; }
-	const FString Code = JoinCodeBox->GetText().ToString();
+	if (!GI || !Rooms || !GetOwningPlayer() || GI->bRoomTravelPending || !JoinCodeBox) { return; }
+	const FString Code = UStudyLanRoomSubsystem::NormalizeCode(JoinCodeBox->GetText().ToString());
 	GI->M2JoinCode = Code;
-	if (!UStudyLanRoomSubsystem::IsValidCode(Code))
+	if (Code.Len() != 8 && Code.Len() != 11)
 	{
-		SetJoinStatus(TEXT("J01  请输入六位房间码，直连也需要房间码。"));
-		UE_LOG(LogTemp, Log, TEXT("[RoomCode] InvalidCode length=%d"), Code.Len());
+		SetJoinStatus(Code.Len() == 6 ? TEXT("J01  旧版六位码已停用，请使用同一新版游戏。") : TEXT("J01  请输入完整的 8 位或 11 位房间码。"));
 		return;
 	}
-	const FString Input = JoinAddressBox ? JoinAddressBox->GetText().ToString().TrimStartAndEnd() : FString();
-	if (!Input.IsEmpty())
+	FString Endpoint;
+	if (!Rooms->PrepareDirectJoin(Code, Endpoint))
 	{
-		FString Endpoint;
-		if (!Rooms->PrepareDirectJoin(Input, Code, Endpoint))
-		{
-			SetJoinStatus(TEXT("J02  地址无效，请填写房主显示的 IP:端口。"));
-			return;
-		}
-		StartJoinTravel(Endpoint, Code);
+		SetJoinStatus(TEXT("J02  房间码校验失败，请核对房主当前显示的房间码。"));
 		return;
 	}
-	bJoinSearching = true;
-	GI->LastJoinError.Reset();
-	SetJoinStatus(TEXT("正在查找房间，请稍候……"), true);
-	const TWeakObjectPtr<UStudyMenuWidget> Weak(this);
-	Rooms->FindRoom(Code, [Weak, Code](bool bSuccess, const FString& Result)
-	{
-		UStudyMenuWidget* Menu = Weak.Get();
-		if (!Menu || Menu->CurrentPage != EStudyMenuPage::JoinGame) { return; }
-		Menu->bJoinSearching = false;
-		if (!bSuccess)
-		{
-			if (UstudyGameInstance* Instance = Menu->GetGameInstance<UstudyGameInstance>()) { Instance->LastJoinError = Result; }
-			Menu->SetJoinStatus(Result);
-			UE_LOG(LogTemp, Warning, TEXT("[RoomCode] JoinNotFoundOrFailed code=%s"), *Code);
-			return;
-		}
-		Menu->StartJoinTravel(Result, Code);
-	});
+	StartJoinTravel(Endpoint, Code);
 }
 
 void UStudyMenuWidget::StartJoinTravel(const FString& Address, const FString& Code)

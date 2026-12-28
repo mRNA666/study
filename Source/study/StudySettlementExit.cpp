@@ -45,7 +45,6 @@ bool AstudyPlayerController::LeaveGameToMainMenu(bool bPreserveReconnect)
 	}
 	if (UStudyLanRoomSubsystem* Rooms = GI->GetSubsystem<UStudyLanRoomSubsystem>())
 	{
-		Rooms->CancelSearch();
 		Rooms->CloseHostedRoom(); // also cleans the local joined voice session, if this is a client
 	}
 	// Absolute travel strips listen/game-mode options. Clear the join-failure

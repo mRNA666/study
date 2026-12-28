@@ -231,11 +231,11 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "UI")
 	bool bMultiplayerMode = false;
 
-	/** 上次在多人游戏页填写的直连地址（仅本机 UI 记忆） */
+	/** 从房间码解出的游戏地址 */
 	UPROPERTY(BlueprintReadOnly, Category = "UI")
 	FString M2JoinAddress;
 
-	/** Current six-character room code; host publishes it, clients retain the entered code. */
+	/** Endpoint code for the active room. */
 	UPROPERTY(BlueprintReadOnly, Category = "UI")
 	FString M2RoomCode;
 

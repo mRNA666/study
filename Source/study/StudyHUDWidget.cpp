@@ -3,6 +3,7 @@
 
 #include "StudyHUDWidget.h"
 #include "StudyLanRoomSubsystem.h"
+#include "HAL/PlatformApplicationMisc.h"
 #include "StudyRoomVoiceSubsystem.h"
 #include "UI/StudyUIFactory.h"
 #include "studyCharacter.h"
@@ -18,7 +19,6 @@
 #include "StudyPlayerIdentity.h"
 #include "DropItem.h"
 #include "BagHUD.h"
-#include "StudySounds.h"
 #include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
 #include "Blueprint/WidgetTree.h"
@@ -499,6 +499,14 @@ void UStudyHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 	Super::NativeTick(MyGeometry, InDeltaTime);
 	if (auto* PC = GetOwningPlayer())
 	{
+		if (PC->WasInputKeyJustPressed(EKeys::F7) && GetWorld()->GetNetMode() == NM_ListenServer)
+		{
+			if (const auto* GI = GetGameInstance<UstudyGameInstance>(); GI && !GI->M2RoomCode.IsEmpty())
+			{
+				FPlatformApplicationMisc::ClipboardCopy(*UStudyLanRoomSubsystem::DisplayCode(GI->M2RoomCode));
+				CopyNoticeUntil = FPlatformTime::Seconds() + 2.0;
+			}
+		}
 		const bool bDown = PC->IsInputKeyDown(EKeys::F8);
 		if (bDown && !bNetKeyDown) { bNetOpen = !bNetOpen; }
 		bNetKeyDown = bDown;
@@ -676,15 +684,11 @@ void UStudyHUDWidget::Refresh(float InDeltaTime)
 				{
 					if (!RoomGI->M2RoomCode.IsEmpty())
 					{
-						M2Line = FString::Printf(TEXT("房间码：%s  ·  %s"), *RoomGI->M2RoomCode, *M2Line);
-						if (const auto* Rooms = RoomGI->GetSubsystem<UStudyLanRoomSubsystem>())
-						{
-							const FString Endpoints = Rooms->HostEndpoints();
-							if (GetWorld()->GetNetMode() == NM_ListenServer)
-							{
-								M2Line += TEXT("\n直连：") + (Endpoints.IsEmpty() ? FString(TEXT("检查监听地址")) : Endpoints) + TEXT("  ·  F8 联机记录");
-							}
-						}
+						M2Line = FString::Printf(TEXT("房间码：%s  ·  %s"), *UStudyLanRoomSubsystem::DisplayCode(RoomGI->M2RoomCode), *M2Line);
+					}
+					if (GetWorld()->GetNetMode() == NM_ListenServer)
+					{
+						M2Line += RoomGI->M2RoomCode.IsEmpty() ? TEXT("\n正在获取房间码  ·  F8 联机记录") : FPlatformTime::Seconds() < CopyNoticeUntil ? TEXT("\n房间码已复制") : TEXT("\nF7 复制房间码  ·  F8 联机记录");
 					}
 				}
 				M2StatusText->SetText(FText::FromString(M2Line));
@@ -1272,9 +1276,6 @@ FReply UStudyHUDWidget::NativeOnMouseWheel(const FGeometry& InGeometry, const FP
 
 void UStudyHUDWidget::ChooseOption(int32 Index)
 {
-	// 对话里所有可点的东西（选项 / 确认卖出）都走这个音效
-	UGameplayStatics::PlaySound2D(this, StudySounds::Click(), 0.8f);
-
 	if (AstudyCharacter* Character = GetStudyCharacter())
 	{
 		Character->ChooseDialogOption(Index);
@@ -1283,8 +1284,6 @@ void UStudyHUDWidget::ChooseOption(int32 Index)
 
 void UStudyHUDWidget::OnNumberSubmit()
 {
-	UGameplayStatics::PlaySound2D(this, StudySounds::Click(), 0.8f);
-
 	AstudyCharacter* Character = GetStudyCharacter();
 	if (!Character || !NumberBox)
 	{
@@ -1297,8 +1296,6 @@ void UStudyHUDWidget::OnNumberSubmit()
 
 void UStudyHUDWidget::OnNumberSubmit2()
 {
-	UGameplayStatics::PlaySound2D(this, StudySounds::Click(), 0.8f);
-
 	AstudyCharacter* Character = GetStudyCharacter();
 	if (!Character || !NumberBox2)
 	{

@@ -30,6 +30,9 @@
 #include "Engine/OverlapResult.h"
 #include "Merchant.h"
 #include "StudySounds.h"
+#include "StudyFoley.h"
+#include "StudyFootstepComponent.h"
+#include "ClimbComponent.h"
 #include "LadderActor.h"
 #include "EngineUtils.h"
 #include "UObject/ConstructorHelpers.h"
@@ -39,6 +42,7 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Net/UnrealNetwork.h"
+#include "TimerManager.h"
 
 DEFINE_LOG_CATEGORY(LogTemplateCharacter);
 
@@ -61,6 +65,8 @@ namespace
 	{
 		ADigVolume* Primary = nullptr;
 		FVector Point = FVector::ZeroVector;
+		FVector Contact = FVector::ZeroVector;
+		bool bGoldSurface = false;
 		FVector AirPoint = FVector::ZeroVector;
 		TArray<ADigVolume*> Volumes;
 	};
@@ -113,18 +119,19 @@ namespace
 				Nearest = Distance;
 				Result.Primary = Volume;
 				Result.Point = Root;
+				Result.bGoldSurface = true;
 			}
 		}
-		if (Result.Primary) { Result.AirPoint = Start; }
+		if (Result.Primary) { Result.AirPoint = Start; Result.Contact = Start + Direction * Nearest; }
 		return Result;
 	}
 
-	float CarveStudyDigHit(const FStudyDigHit& Hit, float Radius, int32& OutCarved)
+	float CarveStudyDigHit(const FStudyDigHit& Hit, float Radius, int32& OutCarved, float& TotalOre)
 	{
 		OutCarved = 0;
+		TotalOre = 0.f;
 		if (!Hit.Primary || Radius <= 0.f) { return 0.f; }
 		float Total = 0.f;
-		float TotalOre = 0.f;
 		ADigVolume* DropSource = nullptr;
 		TArray<ADigVolume*> Neighbors;
 		TArray<StudyProceduralMine::FGoldNugget> ExposedGoldBeforeDig;
@@ -186,12 +193,58 @@ namespace
 		}
 		return Total;
 	}
+
+	// Values on the wire are independent of the sound library's enum order.
+	enum class EStudyContact : uint8 { None, Sandstone, Limestone, Shale, Granite, Ore, Resist };
+	EStudyContact DescribeCarve(const FStudyDigHit& Hit, float Removed, float Ore)
+	{
+		if (Removed <= 0.f || !Hit.Primary) { return EStudyContact::None; }
+		if (Hit.bGoldSurface && Ore > 0.f) { return EStudyContact::Ore; }
+		switch (Hit.Primary->MineIndex)
+		{
+		case 1: return EStudyContact::Limestone;
+		case 2: return EStudyContact::Shale;
+		case 3: return EStudyContact::Granite;
+		default: return EStudyContact::Sandstone;
+		}
+	}
+	// OneHand animation impact is frame 6 of a 0.4 second clip (~0.167s).
+	// The contact recordings contain a short natural lead-in; cue just before that pose.
+	constexpr double MiningContactOffset = 0.155;
+	// The four V2 ore strikes peak 36-37 ms into the recording. Target the 167 ms pose.
+	constexpr double OreContactOffset = 0.130;
+	double ContactOffsetFor(EStudyContact Kind)
+	{
+		return Kind == EStudyContact::Ore ? OreContactOffset : MiningContactOffset;
+	}
+	EStudyFoley StudyContactSound(EStudyContact Kind)
+	{
+		switch (Kind)
+		{
+		case EStudyContact::Sandstone: return EStudyFoley::HitSandstone;
+		case EStudyContact::Limestone: return EStudyFoley::HitLimestone;
+		case EStudyContact::Shale: return EStudyFoley::HitShale;
+		case EStudyContact::Granite: return EStudyFoley::HitGranite;
+		case EStudyContact::Ore: return EStudyFoley::HitOre;
+		case EStudyContact::Resist: return EStudyFoley::HitResist;
+		default: return EStudyFoley::Count;
+		}
+	}
+
+	constexpr int32 UnknownFoleyArea = MIN_int32; // Camp = INDEX_NONE, a mine = its actual index.
+	int32 StudyFoleyArea(const AstudyMultiplayerPlayerState* PS)
+	{
+		if (!PS || !PS->IsAlive()) { return UnknownFoleyArea; }
+		if (!PS->IsInMine()) { return INDEX_NONE; }
+		return PS->ActiveMineIndex >= 0 ? PS->ActiveMineIndex : UnknownFoleyArea;
+	}
 }
 
 
 
 AstudyCharacter::AstudyCharacter()
 {
+	CreateDefaultSubobject<UStudyFootstepComponent>(TEXT("StudyFootstepFoley"));
 	// ---- M1 联机骨架 ----
 	// 角色需要被服务器复制到其他客户端；移动由 CharacterMovement 负责复制。
 	bReplicates = true;
@@ -407,9 +460,71 @@ void AstudyCharacter::PreRegisterAllComponents()
 	Super::PreRegisterAllComponents();
 }
 
+bool AstudyCharacter::CanHearFoleyArea(int32 SourceArea) const
+{
+	if (GetNetMode() == NM_DedicatedServer || !GetWorld()) { return false; }
+	if (GetNetMode() == NM_Standalone) { return true; }
+	const APlayerController* Listener = UGameplayStatics::GetPlayerController(this, 0);
+	return SourceArea != UnknownFoleyArea && Listener
+		&& SourceArea == StudyFoleyArea(Listener->GetPlayerState<AstudyMultiplayerPlayerState>());
+}
+
+void AstudyCharacter::EmitMovementFoley(uint8 Kind, const FVector& Location)
+{
+	if ((!HasAuthority() && !IsLocallyControlled()) || !GetWorld() || bClientUpdating || bInBed) { return; }
+	const UClimbComponent* Climb = FindComponentByClass<UClimbComponent>();
+	if (Climb && Climb->IsClimbing()) { return; }
+	const int32 Area = StudyFoleyArea(GetPlayerState<AstudyMultiplayerPlayerState>());
+	if (IsLocallyControlled() && CanHearFoleyArea(Area))
+	{
+		StudyFoley::PlayWorld(this, static_cast<EStudyFoley>(Kind), Location);
+	}
+	if (HasAuthority() && GetNetMode() != NM_Standalone && Area != UnknownFoleyArea)
+	{
+		MulticastMovementFoley(Location, Area, Kind);
+	}
+}
+
+void AstudyCharacter::MulticastMovementFoley_Implementation(FVector_NetQuantize10 Location, int32 SourceArea, uint8 Kind)
+{
+	if (IsLocallyControlled() || !CanHearFoleyArea(SourceArea)) { return; }
+	StudyFoley::PlayWorld(this, static_cast<EStudyFoley>(Kind), Location);
+}
+
+void AstudyCharacter::OnJumped_Implementation()
+{
+	Super::OnJumped_Implementation();
+	const FVector Feet = GetActorLocation() - FVector(0, 0, GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	EmitMovementFoley(static_cast<uint8>(EStudyFoley::JumpBoot), Feet);
+}
+
+void AstudyCharacter::Landed(const FHitResult& Hit)
+{
+	// CharacterMovement calls Landed before clearing falling velocity.
+	const float Speed = FMath::Max(0.f, -static_cast<float>(GetVelocity().Z));
+	if (GetWorld() && GetWorld()->GetTimeSeconds() >= SuppressLandingFoleyUntil && Speed >= 165.f)
+	{
+		const EStudyFoley Cue = Speed < 305.f ? EStudyFoley::LandSoft :
+			(Speed < 610.f ? EStudyFoley::LandFirm : EStudyFoley::LandHeavy);
+		EmitMovementFoley(static_cast<uint8>(Cue), Hit.ImpactPoint);
+	}
+	Super::Landed(Hit);
+}
+
+void AstudyCharacter::TeleportSucceeded(bool bIsATest)
+{
+	Super::TeleportSucceeded(bIsATest);
+	if (!bIsATest && GetWorld())
+	{
+		SuppressLandingFoleyUntil = GetWorld()->GetTimeSeconds() + 0.40;
+		LastMiningFoleySwingTime = -1.0;
+	}
+}
+
 void AstudyCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+	SuppressLandingFoleyUntil = GetWorld()->GetTimeSeconds() + 0.40;
 
 	if (MultiplayerMannequinBody)
 	{
@@ -459,9 +574,7 @@ void AstudyCharacter::BeginPlay()
 	}
 
 	// 预热音效缓存：第一次 LoadObject 要读盘，正好撞上第一下挖掘会听出延迟
-	StudySounds::Dig();
 	StudySounds::Pickup();
-	StudySounds::Debris();
 
 	// 装备栏的初始状态（镐子显示/隐藏）
 }
@@ -497,6 +610,7 @@ void AstudyCharacter::UpdateBedPose()
 		OnRep_HeadLightOn();
 		if (bSleep)
 		{
+			if (IsLocallyControlled()) { StudyFoley::PlayLocal(this, EStudyFoley::BedSettle); }
 			if (Body) { AwakeBodyTransform = Body->GetRelativeTransform(); }
 			OnCrouchReleased();
 			if (HasAuthority() || IsLocallyControlled())
@@ -1622,25 +1736,100 @@ void AstudyCharacter::PerformDig()
 		if (IsLocallyControlled())
 		{
 			const AstudyMultiplayerPlayerState* PS = GetPlayerState<AstudyMultiplayerPlayerState>();
-			if (PS && PS->IsInMine() && PS->IsAlive()) { PlayMiningFirstPersonSwing(); }
+			if (PS && PS->IsInMine() && PS->IsAlive())
+			{
+				LastMiningFoleySwingTime = World->GetTimeSeconds();
+				PlayMiningFirstPersonSwing();
+				StudyFoley::PlayLocal(this, EStudyFoley::PickSwing, 0.65f);
+			}
 			RequestDigAtAimPoint(End);
 		}
 		return;
 	}
 	const FStudyDigHit Hit = FindStudyDigHit(World, this, Start, End);
 	if (!Hit.Primary) { return; }
+	LastMiningFoleySwingTime = World->GetTimeSeconds();
 	PlayMiningFirstPersonSwing();
+	StudyFoley::PlayLocal(this, EStudyFoley::PickSwing, 0.65f);
 	const UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
 	const int32 ToolLevel = GI ? GI->MiningToolLevel : StudyRules::StartingMiningToolLevel;
 	const float Radius = StudyMineLevel::DigRadiusCm(Hit.Primary->MineIndex, ToolLevel, DigRadiusCm);
-	if (Radius <= 0.f) { return; }
-	UGameplayStatics::SpawnSound2D(this, StudySounds::Dig(),
-		0.85f, FMath::FRandRange(0.88f, 1.12f), DigSoundStartTime);
-	int32 Carved = 0;
-	if (CarveStudyDigHit(Hit, Radius, Carved) > 0.f)
+	if (Radius <= 0.f)
 	{
+		QueueMiningContact(Hit.Contact, INDEX_NONE, static_cast<uint8>(EStudyContact::Resist),
+			FMath::Max(0.0, MiningContactOffset - (World->GetTimeSeconds() - LastMiningFoleySwingTime)));
+		return;
+	}
+	int32 Carved = 0;
+	float Ore = 0.f;
+	const float Removed = CarveStudyDigHit(Hit, Radius, Carved, Ore);
+	if (Removed > 0.f)
+	{
+		const EStudyContact Kind = DescribeCarve(Hit, Removed, Ore);
+		QueueMiningContact(Hit.Contact, INDEX_NONE, static_cast<uint8>(Kind),
+			FMath::Max(0.0, ContactOffsetFor(Kind) - (World->GetTimeSeconds() - LastMiningFoleySwingTime)));
 		TriggerDigShake();
 	}
+}
+
+void AstudyCharacter::QueueMiningContact(const FVector& Contact, int32 SourceArea, uint8 ImpactKind, double Delay)
+{
+	const EStudyContact Kind = static_cast<EStudyContact>(ImpactKind);
+	const EStudyFoley Cue = StudyContactSound(Kind);
+	if (!GetWorld() || Cue == EStudyFoley::Count || !CanHearFoleyArea(SourceArea)) { return; }
+
+	// Cosmetic timers only; the actual carve, loot and camera shake stay on their existing path.
+	// Weak binding plus a fresh area/teleport check prevents old sounds from following a player.
+	const double TeleportStamp = SuppressLandingFoleyUntil;
+	auto Schedule = [this, Contact, SourceArea, TeleportStamp](EStudyFoley Sound, float Gain, double Wait)
+	{
+		auto Play = [this, Contact, SourceArea, TeleportStamp, Sound, Gain]()
+		{
+			if (SuppressLandingFoleyUntil != TeleportStamp || !CanHearFoleyArea(SourceArea)) { return; }
+			if (GetNetMode() != NM_Standalone && StudyFoleyArea(GetPlayerState<AstudyMultiplayerPlayerState>()) != SourceArea) { return; }
+			StudyFoley::PlayWorld(this, Sound, Contact, Gain);
+		};
+		if (Wait <= 0.0) { Play(); }
+		else
+		{
+			FTimerHandle CueTimer;
+			GetWorldTimerManager().SetTimer(CueTimer, FTimerDelegate::CreateWeakLambda(this, Play),
+				static_cast<float>(Wait), false);
+		}
+	};
+
+	Schedule(Cue, Kind == EStudyContact::Resist ? 0.72f : 0.94f, Delay);
+	if (Kind == EStudyContact::Ore)
+	{
+		// A small separate fall of loose chips after a real ore strike, never another main hit.
+		Schedule(EStudyFoley::Rubble, 0.37f, Delay + 0.070);
+	}
+}
+
+void AstudyCharacter::MulticastMiningSwing_Implementation(FVector_NetQuantize10 Contact, int32 SourceArea, uint8 ImpactKind)
+{
+	if (GetNetMode() == NM_DedicatedServer || !GetWorld()) { return; }
+	const bool bOwnerView = IsLocallyControlled();
+	if (!bOwnerView) { PlayMiningThirdPersonSwing(); } // Local input already animated exactly once.
+	if (!CanHearFoleyArea(SourceArea)) { return; }
+	const double Offset = ContactOffsetFor(static_cast<EStudyContact>(ImpactKind));
+	double Delay = Offset;
+	if (bOwnerView)
+	{
+		// The owner already began the local swing. A late confirmation must not
+		// restart that animation or incur another full impact delay.
+		const double Age = GetWorld()->GetTimeSeconds() - LastMiningFoleySwingTime;
+		const auto* PS = GetPlayerState<AstudyMultiplayerPlayerState>();
+		const bool bAmbiguousOldSwing = !HasAuthority() && PS
+			&& PS->GetPingInMilliseconds() * 0.001f >= DigCooldownSeconds * 0.75f;
+		Delay = (LastMiningFoleySwingTime >= 0.0 && Age >= 0.0 && !bAmbiguousOldSwing)
+			? FMath::Max(0.0, Offset - Age) : 0.0;
+	}
+	else
+	{
+		StudyFoley::PlayWorld(this, EStudyFoley::PickSwing, GetPawnViewLocation(), 0.56f);
+	}
+	QueueMiningContact(Contact, SourceArea, ImpactKind, Delay);
 }
 
 void AstudyCharacter::RequestDigAtAimPoint(const FVector& AimPoint)
@@ -1651,10 +1840,7 @@ void AstudyCharacter::RequestDigAtAimPoint(const FVector& AimPoint)
 
 void AstudyCharacter::ClientPlayMineDigFeedback_Implementation()
 {
-	if (!IsLocallyControlled()) { return; }
-	UGameplayStatics::SpawnSound2D(this, StudySounds::Dig(),
-		0.85f, FMath::FRandRange(0.88f, 1.12f), DigSoundStartTime);
-	TriggerDigShake();
+	if (IsLocallyControlled()) { TriggerDigShake(); } // Sound comes only through confirmed contact.
 }
 
 void AstudyCharacter::RequestPickupDrop(ADropItem* TargetDrop)
@@ -1705,12 +1891,18 @@ void AstudyCharacter::ServerRequestDig_Implementation(FVector_NetQuantize Impact
 		return;
 	}
 	LastServerDigTime = Now;
-	MulticastMiningSwing();
+	const int32 Area = StudyFoleyArea(PS);
 	const float Radius = StudyMineLevel::DigRadiusCm(Primary->MineIndex, PS->MiningToolLevel, DigRadiusCm);
-	if (Radius <= 0.f) { return; }
+	if (Radius <= 0.f)
+	{
+		MulticastMiningSwing(Hit.Contact, Area, static_cast<uint8>(EStudyContact::Resist));
+		return;
+	}
 	const FVector ServerImpact = Hit.Point;
 	int32 CarvedVolumes = 0;
-	const float TotalRemovedCm3 = CarveStudyDigHit(Hit, Radius, CarvedVolumes);
+	float Ore = 0.f;
+	const float TotalRemovedCm3 = CarveStudyDigHit(Hit, Radius, CarvedVolumes, Ore);
+	MulticastMiningSwing(Hit.Contact, Area, static_cast<uint8>(DescribeCarve(Hit, TotalRemovedCm3, Ore)));
 	if (Primary->bContinuousMine && TotalRemovedCm3 > 0.f)
 	{
 		ClientPlayMineDigFeedback();
