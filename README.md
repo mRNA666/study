@@ -5,7 +5,7 @@
 - > 设计细节见 [`Docs/PRD.md`](Docs/PRD.md)。
   > 本分支正在统一单人与多人经济玩法；下面的 demo 是旧版本，不代表当前功能。
 - **demo压缩包**：夸克网盘链接：https://pan.quark.cn/s/7ddce42cf69b?pwd=NDR7 提取码：NDR7
-- 哔哩哔哩：【28届游戏客户端开发】https://www.bilibili.com/video/BV1ots46NEfX?vd_source=9fd060a1c3f2b0709659745314e313e0
+- 目前新版正在开发，哔哩哔哩马上更新
 
 ---
 
