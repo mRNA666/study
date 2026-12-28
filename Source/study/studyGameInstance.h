@@ -268,10 +268,22 @@ public:
 	// only across standalone map transitions within that run (not on disk).
 	bool bStandaloneHeadLightOn = false;
 	void SetHeadLightSetting(float Value);
-	void SaveHeadLightSetting();
+	// Local preferences are shared by the main and pause menus, never replicated.
+	static constexpr float MinMouseLookSensitivity = 0.1f;
+	static constexpr float MaxMouseLookSensitivity = 3.f;
+	float GetMouseLookSensitivity() const { return MouseLookSensitivity; }
+	void SetMouseLookSensitivity(float Value);
+	void SaveLocalSettings();
 	bool bHeadLightSettingDirty = false;
 
 	virtual void Init() override;
+	virtual void Shutdown() override;
+
+private:
+	float MouseLookSensitivity = 1.f;
+	bool bMouseLookSensitivityDirty = false;
+
+public:
 	void SavePlayerIdentity(const FString& Name, int32 ColorIndex);
 	FString LocalPlayerName;
 	uint8 LocalNameColorIndex = 0;

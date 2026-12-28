@@ -84,6 +84,8 @@ protected:
 	UFUNCTION() void OnQuitClicked();
 	UFUNCTION() void OnVolumeChanged(float Value);
 	UFUNCTION() void OnHeadLightChanged(float Value);
+	UFUNCTION() void OnMouseLookSensitivityChanged(float Value);
+	UFUNCTION() void OnMouseLookSensitivityCommitted();
 	UFUNCTION() void OnVoicePushToTalkClicked();
 	UFUNCTION() void OnVoiceOpenMicClicked();
 
@@ -116,8 +118,10 @@ protected:
 
 	UPROPERTY() TObjectPtr<USlider> VolumeSlider;
 	UPROPERTY() TObjectPtr<USlider> HeadLightSlider;
+	UPROPERTY() TObjectPtr<USlider> MouseLookSensitivitySlider;
 	UPROPERTY() TObjectPtr<UTextBlock> VolumeValueText;
 	UPROPERTY() TObjectPtr<UTextBlock> HeadLightValueText;
+	UPROPERTY() TObjectPtr<UTextBlock> MouseLookSensitivityValueText;
 	UPROPERTY() TObjectPtr<UTextBlock> VoiceModeValueText;
 	UPROPERTY() TObjectPtr<UTextBlock> SettingsBackText;
 	UPROPERTY() TObjectPtr<UEditableTextBox> JoinCodeBox;

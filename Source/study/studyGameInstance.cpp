@@ -31,6 +31,17 @@ void UstudyGameInstance::Init()
 	float SavedLight = 1.f;
 	GConfig->GetFloat(LocalSettingsSection, TEXT("HeadLightScale"), SavedLight, GGameUserSettingsIni);
 	HeadLightScale = FMath::Clamp(FMath::IsFinite(SavedLight) ? SavedLight : 1.f, 0.f, MaxHeadLightScale);
+
+	float SavedMouseSensitivity = 1.f;
+	GConfig->GetFloat(LocalSettingsSection, TEXT("MouseLookSensitivity"), SavedMouseSensitivity, GGameUserSettingsIni);
+	MouseLookSensitivity = FMath::Clamp(FMath::IsFinite(SavedMouseSensitivity) ? SavedMouseSensitivity : 1.f,
+		MinMouseLookSensitivity, MaxMouseLookSensitivity);
+}
+
+void UstudyGameInstance::Shutdown()
+{
+	SaveLocalSettings();
+	Super::Shutdown();
 }
 
 void UstudyGameInstance::SetHeadLightSetting(float Value)
@@ -43,12 +54,31 @@ void UstudyGameInstance::SetHeadLightSetting(float Value)
 	}
 }
 
-void UstudyGameInstance::SaveHeadLightSetting()
+void UstudyGameInstance::SetMouseLookSensitivity(float Value)
 {
-	if (!bHeadLightSettingDirty || !GConfig) { return; }
-	GConfig->SetFloat(LocalSettingsSection, TEXT("HeadLightScale"), HeadLightScale, GGameUserSettingsIni);
+	const float NewValue = FMath::Clamp(FMath::IsFinite(Value) ? Value : 1.f,
+		MinMouseLookSensitivity, MaxMouseLookSensitivity);
+	if (!FMath::IsNearlyEqual(MouseLookSensitivity, NewValue))
+	{
+		MouseLookSensitivity = NewValue;
+		bMouseLookSensitivityDirty = true;
+	}
+}
+
+void UstudyGameInstance::SaveLocalSettings()
+{
+	if ((!bHeadLightSettingDirty && !bMouseLookSensitivityDirty) || !GConfig) { return; }
+	if (bHeadLightSettingDirty)
+	{
+		GConfig->SetFloat(LocalSettingsSection, TEXT("HeadLightScale"), HeadLightScale, GGameUserSettingsIni);
+	}
+	if (bMouseLookSensitivityDirty)
+	{
+		GConfig->SetFloat(LocalSettingsSection, TEXT("MouseLookSensitivity"), MouseLookSensitivity, GGameUserSettingsIni);
+	}
 	GConfig->Flush(false, GGameUserSettingsIni);
 	bHeadLightSettingDirty = false;
+	bMouseLookSensitivityDirty = false;
 }
 
 void UstudyGameInstance::SavePlayerIdentity(const FString& Name, int32 ColorIndex)

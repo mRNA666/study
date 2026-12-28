@@ -790,7 +790,7 @@ void AstudyCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComp
 
 		// Looking/Aiming
 		EnhancedInputComponent->BindAction(LookAction, ETriggerEvent::Triggered, this, &AstudyCharacter::LookInput);
-		EnhancedInputComponent->BindAction(MouseLookAction, ETriggerEvent::Triggered, this, &AstudyCharacter::LookInput);
+		EnhancedInputComponent->BindAction(MouseLookAction, ETriggerEvent::Triggered, this, &AstudyCharacter::MouseLookInput);
 	}
 	else
 	{
@@ -1433,6 +1433,15 @@ void AstudyCharacter::LookInput(const FInputActionValue& Value)
 	// pass the axis values to the aim input
 	DoAim(LookAxisVector.X, LookAxisVector.Y);
 
+}
+
+void AstudyCharacter::MouseLookInput(const FInputActionValue& Value)
+{
+	if (!IsLocallyControlled()) { return; }
+	const UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>();
+	const float Scale = GI ? GI->GetMouseLookSensitivity() : 1.f;
+	const FVector2D MouseDelta = Value.Get<FVector2D>() * Scale;
+	DoAim(MouseDelta.X, MouseDelta.Y);
 }
 
 void AstudyCharacter::DoAim(float Yaw, float Pitch)

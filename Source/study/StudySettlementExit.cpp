@@ -37,7 +37,7 @@ bool AstudyPlayerController::LeaveGameToMainMenu(bool bPreserveReconnect)
 	if (!IsLocalController() || !World || !GI) { return false; }
 	bPreserveReconnect = bPreserveReconnect && World->GetNetMode() == NM_Client;
 	const FString PreviousRoomCode = GI->M2RoomCode.IsEmpty() ? GI->M2JoinCode : GI->M2RoomCode;
-	GI->SaveHeadLightSetting();
+	GI->SaveLocalSettings();
 	if (UStudyRoomVoiceSubsystem* Voice = World->GetSubsystem<UStudyRoomVoiceSubsystem>()) { Voice->ForceMute(); }
 	if (!bPreserveReconnect)
 	{

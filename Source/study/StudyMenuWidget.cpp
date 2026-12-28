@@ -368,6 +368,35 @@ void UStudyMenuWidget::BuildLayout()
 	}
 	{
 		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+		MouseLookSensitivitySlider = WidgetTree->ConstructWidget<USlider>(USlider::StaticClass());
+		StudyUI::Slider(MouseLookSensitivitySlider);
+		MouseLookSensitivitySlider->SetMinValue(UstudyGameInstance::MinMouseLookSensitivity);
+		MouseLookSensitivitySlider->SetMaxValue(UstudyGameInstance::MaxMouseLookSensitivity);
+		MouseLookSensitivitySlider->SetStepSize(0.01f);
+		MouseLookSensitivitySlider->MouseUsesStep = true;
+		MouseLookSensitivitySlider->SetValue(1.f);
+		MouseLookSensitivitySlider->OnValueChanged.AddDynamic(this, &UStudyMenuWidget::OnMouseLookSensitivityChanged);
+		MouseLookSensitivitySlider->OnMouseCaptureEnd.AddDynamic(this, &UStudyMenuWidget::OnMouseLookSensitivityCommitted);
+		MouseLookSensitivitySlider->OnControllerCaptureEnd.AddDynamic(this, &UStudyMenuWidget::OnMouseLookSensitivityCommitted);
+		MouseLookSensitivityValueText = StudyUI::Text(WidgetTree, TEXT("100%"), 24, Dim);
+
+		if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(MenuUIWidthBox(WidgetTree, StudyUI::Text(WidgetTree, TEXT("鼠标灵敏度"), 24, Dim), 150.f)))
+		{
+			S->SetVerticalAlignment(VAlign_Center);
+		}
+		if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(MenuUIWidthBox(WidgetTree, MouseLookSensitivitySlider, 320.f)))
+		{
+			S->SetVerticalAlignment(VAlign_Center);
+		}
+		if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(MouseLookSensitivityValueText))
+		{
+			S->SetVerticalAlignment(VAlign_Center);
+			S->SetPadding(FMargin(16.f, 0.f, 0.f, 0.f));
+		}
+		MenuUIRow(PausePage, Row, 12.f);
+	}
+	{
+		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 		if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(MenuUIWidthBox(
 			WidgetTree, StudyUI::Text(WidgetTree, TEXT("语音模式"), 24, Dim), 150.f)))
 		{
@@ -456,6 +485,7 @@ void UStudyMenuWidget::NativeConstruct()
 	{
 		if (VolumeSlider) { VolumeSlider->SetValue(GI->MasterVolume); }
 		if (HeadLightSlider) { HeadLightSlider->SetValue(GI->HeadLightScale); }
+		if (MouseLookSensitivitySlider) { MouseLookSensitivitySlider->SetValue(GI->GetMouseLookSensitivity()); }
 	}
 	UpdateLabels();
 	RefreshIdentityControls();
@@ -575,7 +605,7 @@ void UStudyMenuWidget::ShowPage(EStudyMenuPage Page)
 {
 	if (CurrentPage == EStudyMenuPage::Settings && Page != EStudyMenuPage::Settings)
 	{
-		if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>()) { GI->SaveHeadLightSetting(); }
+		if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>()) { GI->SaveLocalSettings(); }
 	}
 	bMenuOpen = true;
 	if (UStudyRoomVoiceSubsystem* Voice = GetWorld() ? GetWorld()->GetSubsystem<UStudyRoomVoiceSubsystem>() : nullptr)
@@ -610,6 +640,7 @@ void UStudyMenuWidget::ShowPage(EStudyMenuPage Page)
 		{
 			if (VolumeSlider) { VolumeSlider->SetValue(GI->MasterVolume); }
 			if (HeadLightSlider) { HeadLightSlider->SetValue(GI->HeadLightScale); }
+			if (MouseLookSensitivitySlider) { MouseLookSensitivitySlider->SetValue(GI->GetMouseLookSensitivity()); }
 		}
 		if (Page == EStudyMenuPage::Multiplayer)
 		{
@@ -676,7 +707,7 @@ void UStudyMenuWidget::GoBack()
 
 void UStudyMenuWidget::CloseMenu()
 {
-	if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>()) { GI->SaveHeadLightSetting(); }
+	if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>()) { GI->SaveLocalSettings(); }
 	bMenuOpen = false;
 	CurrentPage = EStudyMenuPage::None;
 	bSettingsFromMain = false;
@@ -740,6 +771,10 @@ void UStudyMenuWidget::UpdateLabels()
 	{
 		HeadLightValueText->SetText(FText::FromString(FString::Printf(TEXT("%.0f%%"), HeadLightSlider->GetValue() * 100.f)));
 	}
+	if (MouseLookSensitivityValueText && MouseLookSensitivitySlider)
+	{
+		MouseLookSensitivityValueText->SetText(FText::FromString(FString::Printf(TEXT("%.0f%%"), MouseLookSensitivitySlider->GetValue() * 100.f)));
+	}
 	if (SettingsBackText && CurrentPage == EStudyMenuPage::Settings)
 	{
 		SettingsBackText->SetText(FText::FromString(bSettingsFromMain ? TEXT("返回") : TEXT("继续游戏")));
@@ -793,6 +828,24 @@ void UStudyMenuWidget::OnVolumeChanged(float Value)
 	}
 	UpdateLabels();
 	ApplySettings();
+}
+
+void UStudyMenuWidget::OnMouseLookSensitivityChanged(float Value)
+{
+	if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>())
+	{
+		// Do not alter input mappings or controller scale: the mouse action reads this directly.
+		GI->SetMouseLookSensitivity(Value);
+	}
+	UpdateLabels();
+}
+
+void UStudyMenuWidget::OnMouseLookSensitivityCommitted()
+{
+	if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>())
+	{
+		GI->SaveLocalSettings();
+	}
 }
 
 void UStudyMenuWidget::OnHeadLightChanged(float Value)
@@ -1114,7 +1167,7 @@ void UStudyMenuWidget::OnConfirmReturnMainClicked()
 
 void UStudyMenuWidget::OnQuitClicked()
 {
-	if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>()) { GI->SaveHeadLightSetting(); }
+	if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>()) { GI->SaveLocalSettings(); }
 	ApplySettings();
 	UKismetSystemLibrary::QuitGame(this, GetOwningPlayer(), EQuitPreference::Quit, false);
 }
