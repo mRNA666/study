@@ -13,6 +13,7 @@ class USkeletalMeshComponent;
 class UStaticMeshComponent;
 class UAnimSequence;
 class UAnimMontage;
+class UAnimInstance;
 class UCameraComponent;
 class USpotLightComponent;
 class UInputAction;
@@ -86,7 +87,16 @@ class AstudyCharacter : public ACharacter
 	// The looping presentation montage may contain standing idle or crouch pose/locomotion.
 	UPROPERTY(Transient)
 	TObjectPtr<UAnimSequence> ActiveMiningTPLoop;
-	bool bMiningTPSwingWasCrouched = false;
+	// Crouch uses the real body mesh's independent full-body sequence player.
+	// Save standing animation configuration once and restore it on leaving crouch.
+	TWeakObjectPtr<USkeletalMeshComponent> MiningCrouchPresentationBody;
+	UPROPERTY(Transient)
+	TSubclassOf<UAnimInstance> MiningStandingAnimClass;
+	uint8 MiningStandingAnimMode = 0;
+	uint8 MiningStandingTickOption = 0;
+	bool bMiningStandingPostProcessDisabled = false;
+	bool bMiningStandingUpdateRateOptimized = false;
+	double MiningCrouchSwingEndTime = -1.0;
 	UPROPERTY(Transient)
 	TObjectPtr<UAnimMontage> MiningTPIdleMontage;
 	UPROPERTY(Transient)
@@ -106,6 +116,8 @@ class AstudyCharacter : public ACharacter
 	void ResumeMiningFirstPersonIdle();
 	void PlayMiningThirdPersonSwing();
 	void UpdateMiningThirdPersonIdle();
+	void EnterMiningCrouchPresentation(USkeletalMeshComponent* Body);
+	void LeaveMiningCrouchPresentation();
 
 protected:
 
@@ -637,3 +649,4 @@ public:
 	UCameraComponent* GetFirstPersonCameraComponent() const { return FirstPersonCameraComponent; }
 
 };
+

@@ -28,11 +28,13 @@ sc.world=bpy.data.worlds.new('Miner editorial background');sc.world.color=(.13,.
 c=sc.camera;c.data.type='ORTHO';c.data.ortho_scale=1.68
 sc.render.resolution_x=720;sc.render.resolution_y=640;sc.render.resolution_percentage=100;sc.render.image_settings.file_format='PNG'
 rig.animation_data_create()
-for mode,f,angle,name in [('WalkFwd',19,(-3.0,2.8,1.25),'walk-front'),('WalkFwd',9,(.18,4.,1.06),'walk-side'),('WalkRight',15,(-4.,1.0,1.20),'strafe'),('Swing',6,(-2.8,3.5,1.4),'mine')]:
+for mode,f,angle,name in [('Idle',1,(-3.0,2.8,1.25),'kneel-front'),('Idle',1,(.18,4.,1.06),'kneel-side'),('WalkFwd',19,(-3.0,2.8,1.25),'walk-front'),('WalkFwd',9,(.18,4.,1.06),'walk-side'),('WalkRight',15,(-4.,1.0,1.20),'strafe'),('Swing',6,(-2.8,3.5,1.4),'mine')]:
  rig.animation_data.action=bpy.data.actions['AN_Pickaxe_TP_Crouch'+mode];sc.frame_set(f);bpy.context.view_layer.update()
  grip,q=local_grip_pose(rig,'r',ref['r'])
  for o in pick:o.matrix_world=Matrix.Translation(grip)@q.to_matrix().to_4x4()@Matrix.Scale(.72,4)@trans[o]
  c.location=angle;c.rotation_euler=(Vector((0.,0.,.59))-c.location).to_track_quat('-Z','Y').to_euler()
  bpy.context.view_layer.update();sc.render.filepath=str(dest/('MinerCrouch-'+name+'.png'));bpy.ops.render.render(write_still=True)
+
+
 
 

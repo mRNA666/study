@@ -28,13 +28,16 @@ for tag,L in [('Idle',2.),('Swing',.4),('WalkFwd',.8),('WalkBack',.8),('WalkLeft
   def p(b):
    t=unreal.AnimPoseExtensions.get_bone_pose(po,b,unreal.AnimPoseSpaces.WORLD).translation
    return [round(t.x,2),round(t.y,2),round(t.z,2)]
-  poses.append([f,p('pelvis'),p('head'),p('foot_l'),p('foot_r'),p('hand_r')])
+  poses.append([f,p('pelvis'),p('head'),p('foot_l'),p('foot_r'),p('hand_r'),p('calf_r'),p('calf_l')])
   rz.append(p('root'))
  assert max(abs(v) for point in rz for v in point)<.01,'Root motion'
  # These are joint centers, not skin bounds: real helmet/sole measured in Blender.
- assert all(34 < row[1][2] < 43 and 94 < row[2][2] < 113 for row in poses),(name,poses[0])
+ assert all(44 < row[1][2] < 52 and 90 < row[2][2] < 116 for row in poses),(name,poses[0])
+ if tag in ('Idle','Swing'):
+  assert all(6.3 < row[6][2] < 6.7 and row[7][2] > 30 and 19.5 < row[4][2] < 19.9 and 8.1 < row[3][2] < 8.4 for row in poses),(name,poses[0])
  result[name]=dict(seconds=length,native_tracks=len(tracks),skeleton=sk.get_path_name(),frame_positions_cm=poses)
  unreal.log('CROUCH_SEQUENCE '+name+' tracks='+str(len(tracks))+' duration='+str(length)+' head='+str(poses[0][2])+' pelvis='+str(poses[0][1]))
 (root/'Saved/CrouchVoice_20261227/CrouchUEAssets.json').write_text(json.dumps(result,indent=1),encoding='utf8')
 unreal.log('CROUCH_SIX_ASSETS_READY')
+
 

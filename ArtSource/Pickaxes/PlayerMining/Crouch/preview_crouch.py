@@ -36,3 +36,5 @@ for ac in list(bpy.data.actions):
  summary[tag]={'frames':len(vals),'lowest_skin_cm':min(row[1] for row in vals),'highest_skin_cm':max(row[2] for row in vals),'max_higher_of_standing_sole_minima_cm':max(stance),'samples_frame_min_max_leftsole_rightsole_cm':vals}
  print('CROUCH_SKINNED',tag,min(row[1] for row in vals),max(row[2] for row in vals),max(stance),flush=True)
 (out/'CrouchMinerSkinSurface.json').write_text(json.dumps(summary,indent=1),encoding='utf8')
+
+

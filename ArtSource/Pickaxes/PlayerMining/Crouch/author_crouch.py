@@ -6,7 +6,7 @@ from mathutils import Matrix,Vector,Quaternion
 from math import pi,cos,sin,sqrt
 proj=Path(bpy.data.filepath).resolve().parents[4]
 base=proj/'ArtSource/Pickaxes/PlayerMining'
-out=base/'Crouch'
+out=Path(sys.argv[sys.argv.index('--out')+1]).resolve() if '--out' in sys.argv else base/'Crouch'
 OUTDIR=out
 prior=(base/'author_player_mining.py').read_text(encoding='utf8')
 exec(compile(prior[:prior.rfind('main()')],str(base/'author_player_mining.py'),'exec'))
@@ -58,6 +58,22 @@ def lift_clear_hand(sd,offset):
  aim_joint(rig,'upperarm_'+sd,'lowerarm_'+sd,bend-sh)
  aim_joint(rig,'lowerarm_'+sd,'hand_'+sd,goal-bw(rig,'lowerarm_'+sd))
  set_world_rotation(rig,'hand_'+sd,q)
+
+def pose_walk_left_arm(direction, phase):
+ # In the deep forward lean the projected source elbow can oppose the preferred
+ # pole. Give the free arm a continuous bend plane instead of blending poles.
+ # When the left foot leads, the left arm swings back to balance the stride.
+ stride = cos(phase) * direction.dot(F)
+ lateral = direction.dot(R)
+ reach = .58 - .12 * stride
+ spread = .22 + .18 * abs(lateral) + .06 * lateral * cos(phase)
+ upper = -F * (.72 + .1 * stride) - R * .54 - U * .54
+ forearm = F * reach - R * spread - U * .77
+ aim_joint(rig, 'upperarm_l', 'lowerarm_l', upper)
+ aim_joint(rig, 'lowerarm_l', 'hand_l', forearm)
+ # Keep the fingertips on the forearm line with a slight relaxed wrist drop.
+ aim_joint(rig, 'hand_l', 'middle_01_l', forearm - U * .22)
+
 def posekey(rec,previous,frame):
  for p in bones:
   loc,rot,sc=rec[p.name]
@@ -82,26 +98,43 @@ for tag,N,dir,extent in specs:
   for sd in ('l','r'):
    h=bw(rig,'thigh_'+sd);k=bw(rig,'calf_'+sd);e=bw(rig,'foot_'+sd)
    legs[sd]=(e.copy(),world_quat(rig,'foot_'+sd),(h-k).length,(k-e).length)
-  delta=-F*(.245 if dir is not None else .220)-U*(.558+(.010*(1-cos(2*aphase)) if dir is not None else 0.))
-  if dir is not None:delta+=R*(.023*sin(aphase))
-  p=rig.pose.bones['pelvis']
-  relative=rig.matrix_world.inverted_safe().to_3x3()@delta
-  pm=p.matrix.copy();pm.translation+=relative;p.matrix=pm;update()
-  rotate_axis(rig,'spine_01',R,-15.)
-  rotate_axis(rig,'spine_03',R,-4.)
-  rotate_axis(rig,'neck_01',R,7.)
-  if dir is not None:rotate_axis(rig,'spine_03',U,3.*sin(aphase))
-  for sd in ('l','r'):
-   outward=1. if sd=='r' else -1.
-   e,q,a,b=legs[sd]
-   goal=e+R*(outward*(.104 if tag in ('WalkLeft','WalkRight') else .040))
-   if dir is not None:
+  delta=Vector((0.,0.,0.))
+  # Two variants with the same head clearance. The stationary pose is truly kneeling;
+  # movement is a low creeping gait on soles, not sliding along a kneeling knee.
+  height=.473 if dir is None else .508
+  back=.133 if dir is None else .095
+  lean=-39.5 if dir is None else -46.
+  delta=-F*back+U*(height-bw(rig,'pelvis').z-(.008*(1-cos(2*aphase)) if dir is not None else 0.))
+  if dir is not None:delta+=R*(.027*sin(aphase))
+  p=rig.pose.bones['pelvis'];pm=p.matrix.copy();pm.translation+=rig.matrix_world.inverted_safe().to_3x3()@delta;p.matrix=pm;update()
+  rotate_axis(rig,'spine_01',R,lean*.63)
+  rotate_axis(rig,'spine_03',R,lean*.37)
+  rotate_axis(rig,'neck_01',R,30.)
+  if dir is not None: rotate_axis(rig,'spine_03',U,2.4*sin(aphase))
+  if dir is None:
+   e,q,a,b=legs['l'];goal=e+F*.350-R*.066
+   errs.append(solve_leg('l',goal,q,a,b))
+   # Place the right patella at the ground with the sole/toe behind it.
+   e,q,a,b=legs['r'];h=bw(rig,'thigh_r');dz=.065-h.z;dy=.050
+   k=h+F*sqrt(a*a-dz*dz-dy*dy)+R*dy+U*dz
+   az=.197-k.z;ay=.014
+   e=k-F*sqrt(b*b-az*az-ay*ay)+U*az+R*ay
+   aim_joint(rig,'thigh_r','calf_r',k-h);aim_joint(rig,'calf_r','foot_r',e-bw(rig,'calf_r'))
+   set_world_rotation(rig,'foot_r',Quaternion(R,math.radians(-135.))@q)
+   errs.append((bw(rig,'foot_r')-e).length)
+  else:
+   for sd in ('l','r'):
+    outward=1. if sd=='r' else -1.;e,q,a,b=legs[sd]
+    goal=e+R*(outward*(.104 if tag in ('WalkLeft','WalkRight') else .040))+F*(.080 if tag.startswith('Walk') else 0.)
     offset,lift=step(t+(0.5 if sd=='r' else 0.))
-    # Flat boots on contact; swing foot is raised only while unloaded.
-    goal+=dir*(extent*offset)+U*(.057*lift)
-   errs.append(solve_leg(sd,goal,q,a,b))
-  lift_clear_hand('r',F*.100+R*.085+U*.20)
-  lift_clear_hand('l',F*.11-R*.09+U*.225)
+    goal+=dir*(extent*offset)+U*(.075*lift)
+    if tag in ('WalkLeft','WalkRight'):goal+=F*(.10 if sd=='l' else -.065)
+    errs.append(solve_leg(sd,goal,q,a,b))
+  lift_clear_hand('r',F*.15+R*.10+U*.18)
+  if dir is None:
+   lift_clear_hand('l',F*.12-R*.115+U*.205)
+  else:
+   pose_walk_left_arm(dir, aphase)
   measure.append([f,*[round(bw(rig,n).z,4) for n in ('head','pelvis','foot_l','foot_r')]])
   records[f]={p.name:tuple(v.copy() for v in p.matrix_basis.decompose()) for p in bones}
  name='AN_Pickaxe_TP_Crouch'+tag;names.append(name)
@@ -132,5 +165,3 @@ bpy.context.preferences.filepaths.save_version=0
 bpy.ops.wm.save_as_mainfile(filepath=str(save),compress=True)
 (out/'CrouchAuthoring.json').write_text(json.dumps(summary,indent=1),encoding='utf8')
 print('CROUCH_CONSTRUCTION_DONE',len(names),flush=True)
-
-
