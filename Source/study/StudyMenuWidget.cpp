@@ -13,11 +13,18 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
+#include "Components/ButtonSlot.h"
+#include "Brushes/SlateRoundedBoxBrush.h"
+#include "Brushes/SlateNoResource.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/EditableTextBox.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
+#include "Components/Image.h"
+#include "Components/ScaleBox.h"
+#include "Components/ScaleBoxSlot.h"
+#include "Engine/Texture2D.h"
 #include "Components/ScrollBox.h"
 #include "Components/SizeBox.h"
 #include "Components/Slider.h"
@@ -40,39 +47,181 @@
 
 namespace
 {
+	// A single presentation canvas keeps the backdrop and text anchored left
+	// even when the screen isn't 16:9. The picture uses independent cover scaling.
+	constexpr float MenuWidth = 1600.f;
+	constexpr float MenuHeight = 900.f;
+	constexpr float MenuLeft = 72.f;
+	constexpr float NavWidth = 434.f;
+	const FLinearColor MenuGold(FColor(246, 218, 159));
+	const FLinearColor MenuPaper(FColor(244, 234, 211));
+	const FLinearColor MenuDim(FColor(210, 199, 179));
+	const FLinearColor MenuLine(FColor(227, 170, 82));
 
-	USizeBox* MakeButton(UWidgetTree* Tree, const FString& Label, float W, float H, UButton*& OutButton,
-		int32 FontSize = 26, EStudyButtonStyle Role = EStudyButtonStyle::Secondary)
+	FSlateBrush MenuBrush(const FLinearColor& Fill, const FLinearColor& Edge, float Width)
 	{
-		return StudyUI::SizedButton(Tree, Label, W, H, OutButton, FontSize, Role);
+		return FSlateRoundedBoxBrush(Fill, 2.f, Edge, Width);
+	}
+
+	FSlateBrush MenuIdleBrush()
+	{
+		return MenuBrush(FLinearColor::Transparent, FLinearColor::Transparent, 0.f);
+	}
+
+	UTextBlock* MenuText(UWidgetTree* Tree, const FString& Label, int32 Size, const FLinearColor& Color, bool bBold = false)
+	{
+		UTextBlock* Text = StudyUI::Text(Tree, Label, Size, Color, bBold);
+		Text->SetShadowOffset(FVector2D(1.3f, 1.8f));
+		Text->SetShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, .82f));
+		return Text;
 	}
 
 	USizeBox* MenuUIWidthBox(UWidgetTree* Tree, UWidget* W, float Width)
 	{
-		USizeBox* Box = Tree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+		USizeBox* Box = Tree->ConstructWidget<USizeBox>();
 		Box->SetWidthOverride(Width);
 		Box->AddChild(W);
 		return Box;
 	}
 
-	void MenuUIRow(UVerticalBox* Box, UWidget* W, float PadY = 10.f)
+	USizeBox* MenuUISizeBox(UWidgetTree* Tree, UWidget* W, float Width, float Height)
+	{
+		USizeBox* Box = MenuUIWidthBox(Tree, W, Width);
+		Box->SetHeightOverride(Height);
+		return Box;
+	}
+
+	void MenuUIRow(UVerticalBox* Box, UWidget* W, float PadY = 5.f)
 	{
 		if (UVerticalBoxSlot* Slot = Box->AddChildToVerticalBox(W))
 		{
 			Slot->SetPadding(FMargin(0.f, PadY));
-			Slot->SetHorizontalAlignment(HAlign_Center);
+			Slot->SetHorizontalAlignment(HAlign_Left);
 		}
 	}
 
-	void PlaceCenter(UCanvasPanel* Canvas, UWidget* W)
+	USizeBox* MakeButton(UWidgetTree* Tree, const FString& Label, float W, float H, UButton*& OutButton,
+		int32 FontSize = 27, EStudyButtonStyle Role = EStudyButtonStyle::Secondary)
+	{
+		UButton* B = Tree->ConstructWidget<UButton>();
+		const FLinearColor Edge = Role == EStudyButtonStyle::Danger ? FLinearColor(FColor(244, 176, 119)) : MenuLine;
+		FButtonStyle Style = B->GetStyle();
+		Style.SetNormal(MenuIdleBrush());
+		Style.SetHovered(MenuBrush(FLinearColor(.040f, .026f, .011f, .46f), Edge, 1.5f));
+		Style.SetPressed(MenuBrush(FLinearColor(.075f, .045f, .014f, .68f), Edge, 2.f));
+		Style.SetDisabled(MenuIdleBrush());
+		Style.SetNormalPadding(FMargin(14.f, 2.f));
+		Style.SetPressedPadding(FMargin(14.f, 2.f));
+		B->SetStyle(Style);
+		B->SetBackgroundColor(FLinearColor::White);
+		UTextBlock* Text = MenuText(Tree, Label, FontSize, MenuGold, true);
+		if (UButtonSlot* Slot = Cast<UButtonSlot>(B->AddChild(Text)))
+		{
+			Slot->SetPadding(FMargin(0.f));
+			Slot->SetHorizontalAlignment(HAlign_Left);
+			Slot->SetVerticalAlignment(VAlign_Center);
+		}
+		OutButton = B;
+		return MenuUISizeBox(Tree, B, W, H);
+	}
+
+	void MenuInput(UEditableTextBox* Box, int32 FontSize)
+	{
+		StudyUI::Input(Box, FontSize);
+		FEditableTextBoxStyle Style = Box->GetWidgetStyle();
+		const FLinearColor Surface(.025f, .019f, .012f, .85f);
+		const FLinearColor Outline(FColor(116, 97, 69));
+		Style.BackgroundImageNormal = MenuBrush(Surface, Outline, 1.f);
+		Style.BackgroundImageHovered = MenuBrush(Surface, MenuLine, 1.f);
+		Style.BackgroundImageFocused = MenuBrush(Surface, MenuGold, 1.5f);
+		Style.BackgroundImageReadOnly = MenuBrush(Surface, Outline, 1.f);
+		Style.ForegroundColor = MenuPaper;
+		Style.FocusedForegroundColor = MenuPaper;
+		Style.TextStyle.ColorAndOpacity = FSlateColor(MenuPaper);
+		Box->SetWidgetStyle(Style);
+		Box->SetForegroundColor(MenuPaper);
+	}
+
+	void PlaceLeft(UCanvasPanel* Canvas, UWidget* W, float Top = 103.f)
 	{
 		if (UCanvasPanelSlot* Slot = Canvas->AddChildToCanvas(W))
 		{
-			Slot->SetAnchors(FAnchors(0.5f, 0.5f));
-			Slot->SetAlignment(FVector2D(0.5f, 0.5f));
+			Slot->SetAnchors(FAnchors(0.f, 0.f));
+			Slot->SetPosition(FVector2D(MenuLeft, Top));
 			Slot->SetAutoSize(true);
-			Slot->SetPosition(FVector2D::ZeroVector);
 		}
+	}
+
+	void FillCanvas(UCanvasPanel* Canvas, UWidget* W)
+	{
+		if (UCanvasPanelSlot* Slot = Canvas->AddChildToCanvas(W))
+		{
+			Slot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
+			Slot->SetOffsets(FMargin(0.f));
+		}
+	}
+
+	void AlignScaleBox(UScaleBox* Scale, UWidget* Child)
+	{
+		if (UScaleBoxSlot* Slot = Cast<UScaleBoxSlot>(Scale->AddChild(Child)))
+		{
+			Slot->SetHorizontalAlignment(HAlign_Left);
+			Slot->SetVerticalAlignment(VAlign_Center);
+		}
+	}
+
+	void Gap(UWidgetTree* Tree, UVerticalBox* Page, float Height)
+	{
+		USpacer* Spacer = Tree->ConstructWidget<USpacer>();
+		Spacer->SetSize(FVector2D(0.f, Height));
+		MenuUIRow(Page, Spacer, 0.f);
+	}
+
+	void PageHeading(UWidgetTree* Tree, UVerticalBox* Page, const FString& Title)
+	{
+		MenuUIRow(Page, MenuText(Tree, TEXT("脏金   /   DIRTY GOLD"), 22, MenuDim, true), 0.f);
+		Gap(Tree, Page, 12.f);
+		MenuUIRow(Page, MenuText(Tree, Title, 48, MenuGold, true), 0.f);
+		Gap(Tree, Page, 24.f);
+	}
+
+	UBorder* ReadingPanel(UWidgetTree* Tree, UWidget* Content, float Padding = 16.f)
+	{
+		UBorder* Border = Tree->ConstructWidget<UBorder>();
+		Border->SetBrush(MenuBrush(FLinearColor(.013f,.010f,.007f,.70f), FLinearColor(.25f,.18f,.10f,.48f), .65f));
+		Border->SetPadding(FMargin(Padding));
+		Border->SetContent(Content);
+		return Border;
+	}
+
+	// The stock CoreStyle scroll arrows/shadows can become bright strips when
+	// painted over this warm reading panel. Use only a restrained gold thumb.
+	void MenuScrollStyle(UScrollBox* Scroll)
+	{
+		const FSlateNoResource NoShadow;
+		const FSlateBrush Track = MenuBrush(FLinearColor(.025f, .018f, .010f, .26f), FLinearColor::Transparent, 0.f);
+		const FSlateBrush Thumb = MenuBrush(FLinearColor(FColor(175, 132, 69, 215)), FLinearColor::Transparent, 0.f);
+		const FSlateBrush ThumbActive = MenuBrush(MenuGold, FLinearColor::Transparent, 0.f);
+		FScrollBoxStyle BoxStyle = Scroll->GetWidgetStyle();
+		BoxStyle.SetBarThickness(6.f);
+		BoxStyle.SetTopShadowBrush(NoShadow);
+		BoxStyle.SetBottomShadowBrush(NoShadow);
+		BoxStyle.SetLeftShadowBrush(NoShadow);
+		BoxStyle.SetRightShadowBrush(NoShadow);
+		Scroll->SetWidgetStyle(BoxStyle);
+		FScrollBarStyle BarStyle = Scroll->GetWidgetBarStyle();
+		BarStyle.SetVerticalBackgroundImage(Track);
+		BarStyle.SetHorizontalBackgroundImage(Track);
+		BarStyle.SetVerticalTopSlotImage(NoShadow);
+		BarStyle.SetVerticalBottomSlotImage(NoShadow);
+		BarStyle.SetHorizontalTopSlotImage(NoShadow);
+		BarStyle.SetHorizontalBottomSlotImage(NoShadow);
+		BarStyle.SetNormalThumbImage(Thumb);
+		BarStyle.SetHoveredThumbImage(ThumbActive);
+		BarStyle.SetDraggedThumbImage(ThumbActive);
+		Scroll->SetWidgetBarStyle(BarStyle);
+		Scroll->SetScrollbarThickness(FVector2D(6.f, 6.f));
+		Scroll->SetScrollbarPadding(FMargin(7.f, 3.f, 1.f, 3.f));
 	}
 
 	const TCHAR* PageName(EStudyMenuPage Page)
@@ -104,109 +253,125 @@ TSharedRef<SWidget> UStudyMenuWidget::RebuildWidget()
 
 void UStudyMenuWidget::BuildLayout()
 {
-	const FStudyUIStyle& Theme = StudyUI::Theme();
-	const FLinearColor Gold = Theme.Accent;
-	const FLinearColor Dim = Theme.Muted;
-	const FLinearColor WarmWhite = Theme.Text;
-
-	RootBorder = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	RootBorder->SetBrushColor(Theme.Canvas);
+	RootBorder = WidgetTree->ConstructWidget<UBorder>();
+	RootBorder->SetBrushColor(FLinearColor(FColor(23, 19, 15)));
 	RootBorder->SetPadding(FMargin(0.f));
 	WidgetTree->RootWidget = RootBorder;
+	UCanvasPanel* Frame = WidgetTree->ConstructWidget<UCanvasPanel>();
+	RootBorder->SetContent(Frame);
+	Frame->SetClipping(EWidgetClipping::ClipToBounds);
 
-	UCanvasPanel* Canvas = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass());
-	RootBorder->SetContent(Canvas);
-
-	// ---------------- 主菜单：大标题不变，下面四个入口 ----------------
-	MainPage = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	PlaceCenter(Canvas, MainPage);
-	MenuUIRow(MainPage, StudyUI::Text(WidgetTree, TEXT("脏  金"), 88, Gold, true), 0.f);
-	MenuUIRow(MainPage, StudyUI::Text(WidgetTree, TEXT("D I R T Y   G O L D"), 20, Dim), 4.f);
-
+	// The texture is a real camp render; only the left reading area is
+	// softly defocused/shaded in the asset. Do not draw it over live gameplay.
+	MenuBackgroundFrame = WidgetTree->ConstructWidget<UScaleBox>();
+	MenuBackgroundFrame->SetStretch(EStretch::ScaleToFill);
+	MenuBackgroundFrame->SetVisibility(ESlateVisibility::HitTestInvisible);
+	MenuBackgroundFrame->SetClipping(EWidgetClipping::ClipToBounds);
+	UImage* Backdrop = WidgetTree->ConstructWidget<UImage>();
+	if (UTexture2D* CampImage = LoadObject<UTexture2D>(nullptr,
+		TEXT("/Game/UI/Menu/T_MenuCampBackground.T_MenuCampBackground")))
 	{
-		USpacer* GapMain = WidgetTree->ConstructWidget<USpacer>(USpacer::StaticClass());
-		GapMain->SetSize(FVector2D(0.f, 42.f));
-		MenuUIRow(MainPage, GapMain, 0.f);
+		Backdrop->SetBrushFromTexture(CampImage, true);
+	}
+	else
+	{
+		Backdrop->SetColorAndOpacity(FLinearColor::Transparent); // Remain readable if the asset is missing.
+		Backdrop->SetDesiredSizeOverride(FVector2D(MenuWidth, MenuHeight));
+	}
+	AlignScaleBox(MenuBackgroundFrame, Backdrop);
+	FillCanvas(Frame, MenuBackgroundFrame);
+
+	UCanvasPanel* Canvas = WidgetTree->ConstructWidget<UCanvasPanel>();
+	UScaleBox* ContentScale = WidgetTree->ConstructWidget<UScaleBox>();
+	ContentScale->SetStretch(EStretch::ScaleToFit);
+	// The live canvas scales down for short/narrow windows instead of cropping
+	// the last actionable row. Left align under the artwork's darkened strip.
+	AlignScaleBox(ContentScale, MenuUISizeBox(WidgetTree, Canvas, MenuWidth, MenuHeight));
+	FillCanvas(Frame, ContentScale);
+
+	// Main: the four primary entries are immediately accessible.
+	MainPage = WidgetTree->ConstructWidget<UVerticalBox>();
+	PlaceLeft(Canvas, MainPage, 100.f);
+	MenuUIRow(MainPage, MenuText(WidgetTree, TEXT("脏金"), 136, MenuGold, true), 0.f);
+	MenuUIRow(MainPage, MenuText(WidgetTree, TEXT("D I R T Y    G O L D"), 20, MenuDim, true), 0.f);
+	Gap(WidgetTree, MainPage, 42.f);
+	{
+		UButton* Btn = nullptr;
+		MenuUIRow(MainPage, MakeButton(WidgetTree, TEXT("单人游戏"), NavWidth, 65.f, Btn, 34), 2.f);
+		InitialButtons.Add(EStudyMenuPage::Main, Btn);
+		Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnSinglePlayerClicked);
 	}
 	{
 		UButton* Btn = nullptr;
-		MenuUIRow(MainPage, MakeButton(WidgetTree, TEXT("开始游戏"), 360.f, 64.f, Btn, 26, EStudyButtonStyle::Primary));
-		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnStartClicked); }
+		MenuUIRow(MainPage, MakeButton(WidgetTree, TEXT("多人游戏"), NavWidth, 65.f, Btn, 34), 2.f);
+		Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnMultiplayerClicked);
 	}
+	{
+		UButton* Btn = nullptr;
+		MenuUIRow(MainPage, MakeButton(WidgetTree, TEXT("设置"), NavWidth, 65.f, Btn, 34), 2.f);
+		Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnSettingsClicked);
+	}
+	{
+		UButton* Btn = nullptr;
+		MenuUIRow(MainPage, MakeButton(WidgetTree, TEXT("退出游戏"), NavWidth, 65.f, Btn, 34), 2.f);
+		Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnQuitClicked);
+	}
+	Gap(WidgetTree, MainPage, 26.f);
+	MenuUIRow(MainPage, MenuText(WidgetTree, TEXT("矿工身份   /   玩家名称"), 16, MenuDim), 1.f);
 	{
 		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
 		PlayerNameBox = WidgetTree->ConstructWidget<UEditableTextBox>();
-		StudyUI::Input(PlayerNameBox, 19);
-		PlayerNameBox->SetHintText(FText::FromString(TEXT("用户名（最多 24 字符）")));
+		MenuInput(PlayerNameBox, 19);
+		PlayerNameBox->SetHintText(FText::FromString(TEXT("用户名（24字内）")));
 		PlayerNameBox->OnTextCommitted.AddDynamic(this, &UStudyMenuWidget::OnNameCommitted);
-		UHorizontalBoxSlot* NameSlot = Row->AddChildToHorizontalBox(MenuUIWidthBox(WidgetTree, PlayerNameBox, 219.f));
-		NameSlot->SetVerticalAlignment(VAlign_Fill);
-		NameSlot->SetPadding(FMargin(0.f, 0.f, 8.f, 0.f));
-
-		UButton* ColorButton = nullptr;
-		Row->AddChildToHorizontalBox(MakeButton(WidgetTree, TEXT("名字颜色"), 133.f, 44.f, ColorButton, 18));
-		if (ColorButton)
+		if (UHorizontalBoxSlot* NameSlot = Row->AddChildToHorizontalBox(MenuUISizeBox(WidgetTree, PlayerNameBox, 262.f, 44.f)))
 		{
-			ColorButton->SetToolTipText(FText::FromString(TEXT("切换名字、矿帽、臂带和背包条带的颜色")));
-			PlayerNameColorText = Cast<UTextBlock>(ColorButton->GetChildAt(0));
-			ColorButton->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnNameColorClicked);
+			NameSlot->SetPadding(FMargin(0.f, 0.f, 8.f, 0.f));
 		}
-		MenuUIRow(MainPage, Row, 2.f);
+		UButton* ColorButton = nullptr;
+		Row->AddChildToHorizontalBox(MakeButton(WidgetTree, TEXT("名字颜色"), 164.f, 44.f, ColorButton, 19));
+		ColorButton->SetToolTipText(FText::FromString(TEXT("切换名字、矿帽、臂带和背包条带的颜色")));
+		PlayerNameColorText = Cast<UTextBlock>(ColorButton->GetChildAt(0));
+		ColorButton->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnNameColorClicked);
+		MenuUIRow(MainPage, Row, 3.f);
 	}
 	{
 		UButton* Btn = nullptr;
-		MenuUIRow(MainPage, MakeButton(WidgetTree, TEXT("游戏说明"), 360.f, 64.f, Btn));
-		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnHelpClicked); }
-	}
-	{
-		UButton* Btn = nullptr;
-		MenuUIRow(MainPage, MakeButton(WidgetTree, TEXT("设置"), 360.f, 64.f, Btn));
-		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnSettingsClicked); }
-	}
-	{
-		UButton* Btn = nullptr;
-		MenuUIRow(MainPage, MakeButton(WidgetTree, TEXT("退出游戏"), 360.f, 64.f, Btn, 26, EStudyButtonStyle::Danger));
-		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnQuitClicked); }
+		MenuUIRow(MainPage, MakeButton(WidgetTree, TEXT("游戏说明  ›"), 244.f, 40.f, Btn, 20), 4.f);
+		Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnHelpClicked);
 	}
 
-	// ---------------- 开始游戏 -> 单人 / 多人 ----------------
-	ModePage = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	PlaceCenter(Canvas, ModePage);
-	MenuUIRow(ModePage, StudyUI::Text(WidgetTree, TEXT("开始游戏"), 56, Gold, true), 0.f);
+	// Keep the earlier mode-select page valid for existing callers. It uses
+	// exactly the same scene and typography, although Main now has direct entries.
+	ModePage = WidgetTree->ConstructWidget<UVerticalBox>();
+	PlaceLeft(Canvas, ModePage);
+	PageHeading(WidgetTree, ModePage, TEXT("开始游戏"));
 	{
-		USpacer* Gap = WidgetTree->ConstructWidget<USpacer>(USpacer::StaticClass());
-		Gap->SetSize(FVector2D(0.f, 24.f));
-		MenuUIRow(ModePage, Gap, 0.f);
+		UButton* Btn = nullptr;
+		MenuUIRow(ModePage, MakeButton(WidgetTree, TEXT("单人游戏"), NavWidth, 64.f, Btn, 31));
+		InitialButtons.Add(EStudyMenuPage::ModeSelect, Btn);
+		Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnSinglePlayerClicked);
 	}
 	{
 		UButton* Btn = nullptr;
-		MenuUIRow(ModePage, MakeButton(WidgetTree, TEXT("单人游戏"), 360.f, 66.f, Btn));
-		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnSinglePlayerClicked); }
+		MenuUIRow(ModePage, MakeButton(WidgetTree, TEXT("多人游戏"), NavWidth, 64.f, Btn, 31));
+		Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnMultiplayerClicked);
 	}
 	{
 		UButton* Btn = nullptr;
-		MenuUIRow(ModePage, MakeButton(WidgetTree, TEXT("多人游戏"), 360.f, 66.f, Btn));
-		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnMultiplayerClicked); }
-	}
-	{
-		UButton* Btn = nullptr;
-		MenuUIRow(ModePage, MakeButton(WidgetTree, TEXT("返回"), 240.f, 52.f, Btn, 22), 14.f);
-		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnBackClicked); }
+		MenuUIRow(ModePage, MakeButton(WidgetTree, TEXT("‹  返回"), 240.f, 54.f, Btn, 23), 16.f);
+		Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnBackClicked);
 	}
 
-	// ---------------- 游戏说明 ----------------
-	HelpPage = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	PlaceCenter(Canvas, HelpPage);
-	MenuUIRow(HelpPage, StudyUI::Text(WidgetTree, TEXT("游戏说明"), 50, Gold, true), 0.f);
+	// Help: full original copy, scrollable, with the same left-anchored heading.
+	HelpPage = WidgetTree->ConstructWidget<UVerticalBox>();
+	PlaceLeft(Canvas, HelpPage, 70.f);
+	PageHeading(WidgetTree, HelpPage, TEXT("游戏说明"));
 	{
-		USizeBox* TextSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-		TextSize->SetWidthOverride(940.f);
-		TextSize->SetHeightOverride(470.f);
-
-		UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass());
+		UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>();
+		MenuScrollStyle(Scroll);
 		Scroll->SetScrollBarVisibility(ESlateVisibility::Visible);
-
-		UTextBlock* Body = StudyUI::Text(WidgetTree,
+		UTextBlock* Body = MenuText(WidgetTree,
 			TEXT("《脏金》是一场为期 12 天的资产竞赛。\n\n")
 			TEXT("【目标与模式】\n")
 			TEXT("每人开局 4,000 币。买开采权下矿、挖金、变现与交易，第 12 天结束后以净资产排行分胜负。单人与你的三个模拟对手竞争；多人支持 1–4 名玩家，经济与界面规则相同。\n\n")
@@ -231,145 +396,131 @@ void UStudyMenuWidget::BuildLayout()
 			TEXT("【操作】\n")
 			TEXT("WASD 移动 · 左 Ctrl 按住下蹲/松开起身 · 空格跳跃 · 鼠标左键挖矿 · E 交互/拾取 · B 工艺品背包 · Tab 资产排行 · V 按住说话（多人） · T 头灯 · Esc 设置菜单。\n")
 			TEXT("对话中：数字键选择选项 · 方向键/滚轮翻页并滚正文 · 回车确认 · Esc 或 E 关闭对话。"),
-			16, WarmWhite);
+			19, MenuPaper);
 		Body->SetAutoWrapText(true);
-		Body->SetWrapTextAt(900.f);
-		// 保持 Slate 默认的整数行高。这里原先设 1.15 会让字体行高累计成 18.4px 的浮点误差，
-		// 首次打开说明页时 Slate TextLayout 校验失败并触发 ensure（开发版栈回溯实测卡约 0.55 秒）。
+		Body->SetWrapTextAt(492.f);
 		Scroll->AddChild(Body);
-		TextSize->AddChild(Scroll);
-
-		UBorder* Panel = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-		StudyUI::Panel(Panel);
-		Panel->SetPadding(FMargin(22.f, 16.f));
-		Panel->SetContent(TextSize);
-		MenuUIRow(HelpPage, Panel, 12.f);
+		UBorder* Panel = ReadingPanel(WidgetTree, MenuUISizeBox(WidgetTree, Scroll, 526.f, 488.f));
+		MenuUIRow(HelpPage, Panel, 10.f);
 	}
 	{
 		UButton* Btn = nullptr;
-		MenuUIRow(HelpPage, MakeButton(WidgetTree, TEXT("返回"), 240.f, 52.f, Btn, 22), 6.f);
-		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnBackClicked); }
+		MenuUIRow(HelpPage, MakeButton(WidgetTree, TEXT("‹  返回"), 220.f, 52.f, Btn, 23), 5.f);
+		InitialButtons.Add(EStudyMenuPage::Help, Btn);
+		Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnBackClicked);
 	}
 
-	// ---------------- 多人游戏：仅三个入口 ----------------
-	MultiplayerPage = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	PlaceCenter(Canvas, MultiplayerPage);
-	MenuUIRow(MultiplayerPage, StudyUI::Text(WidgetTree, TEXT("多人游戏"), 54, Gold, true), 10.f);
+	// Multiplayer/room creation retain the original controls and callbacks.
+	MultiplayerPage = WidgetTree->ConstructWidget<UVerticalBox>();
+	PlaceLeft(Canvas, MultiplayerPage);
+	PageHeading(WidgetTree, MultiplayerPage, TEXT("多人游戏"));
 	{
 		UButton* Btn = nullptr;
-		MenuUIRow(MultiplayerPage, MakeButton(WidgetTree, TEXT("创建房间"), 380.f, 64.f, Btn, 26, EStudyButtonStyle::Primary), 10.f);
+		MenuUIRow(MultiplayerPage, MakeButton(WidgetTree, TEXT("创建房间"), NavWidth, 65.f, Btn, 32));
+		InitialButtons.Add(EStudyMenuPage::Multiplayer, Btn);
 		HostButton = Btn;
-		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnHostClicked); }
+		Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnHostClicked);
 	}
 	{
 		UButton* Btn = nullptr;
-		MenuUIRow(MultiplayerPage, MakeButton(WidgetTree, TEXT("加入游戏"), 380.f, 64.f, Btn, 26, EStudyButtonStyle::Primary), 10.f);
-		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnJoinPageClicked); }
+		MenuUIRow(MultiplayerPage, MakeButton(WidgetTree, TEXT("加入游戏"), NavWidth, 65.f, Btn, 32));
+		Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnJoinPageClicked);
 	}
-	{
-		UButton* Btn = nullptr;
-		MenuUIRow(MultiplayerPage, MakeButton(WidgetTree, TEXT("返回"), 380.f, 64.f, Btn, 26), 10.f);
-		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnBackClicked); }
-	}
-	HostStatusText = StudyUI::Text(WidgetTree, TEXT(""), 17, Dim);
+	HostStatusText = MenuText(WidgetTree, TEXT(""), 19, MenuDim);
 	HostStatusText->SetAutoWrapText(true);
+	HostStatusText->SetWrapTextAt(440.f);
 	HostStatusText->SetVisibility(ESlateVisibility::Collapsed);
-	MenuUIRow(MultiplayerPage, HostStatusText, 8.f);
+	MenuUIRow(MultiplayerPage, MenuUIWidthBox(WidgetTree, HostStatusText, 440.f), 7.f);
+	{
+		UButton* Btn = nullptr;
+		MenuUIRow(MultiplayerPage, MakeButton(WidgetTree, TEXT("‹  返回"), 240.f, 54.f, Btn, 23), 16.f);
+		Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnBackClicked);
+	}
 
-	// ---------------- 加入：仅输入房间码 ----------------
-	JoinPage = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	PlaceCenter(Canvas, JoinPage);
-	MenuUIRow(JoinPage, StudyUI::Text(WidgetTree, TEXT("加入游戏"), 54, Gold, true), 10.f);
-	MenuUIRow(JoinPage, StudyUI::Text(WidgetTree, TEXT("输入房主分享的房间码"), 20, WarmWhite), 8.f);
-	JoinCodeBox = WidgetTree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass());
-	StudyUI::Input(JoinCodeBox, 32);
+	JoinPage = WidgetTree->ConstructWidget<UVerticalBox>();
+	PlaceLeft(Canvas, JoinPage);
+	PageHeading(WidgetTree, JoinPage, TEXT("加入游戏"));
+	MenuUIRow(JoinPage, MenuText(WidgetTree, TEXT("输入房主分享的房间码"), 24, MenuPaper), 7.f);
+	JoinCodeBox = WidgetTree->ConstructWidget<UEditableTextBox>();
+	MenuInput(JoinCodeBox, 32);
 	JoinCodeBox->SetHintText(FText::FromString(TEXT("房间码（8 或 11 位）")));
 	JoinCodeBox->OnTextChanged.AddDynamic(this, &UStudyMenuWidget::OnJoinCodeChanged);
 	JoinCodeBox->OnTextCommitted.AddDynamic(this, &UStudyMenuWidget::OnJoinCodeCommitted);
-	MenuUIRow(JoinPage, MenuUIWidthBox(WidgetTree, JoinCodeBox, 380.f), 8.f);
+	MenuUIRow(JoinPage, MenuUISizeBox(WidgetTree, JoinCodeBox, 434.f,  60.f), 7.f);
 	{
 		UButton* Btn = nullptr;
-		MenuUIRow(JoinPage, MakeButton(WidgetTree, TEXT("加入游戏"), 380.f, 64.f, Btn, 26, EStudyButtonStyle::Primary), 8.f);
+		MenuUIRow(JoinPage, MakeButton(WidgetTree, TEXT("加入游戏"), NavWidth, 62.f, Btn, 30), 8.f);
 		JoinButton = Btn;
-		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnJoinClicked); }
+		Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnJoinClicked);
 	}
-	JoinStatusText = StudyUI::Text(WidgetTree, TEXT(""), 17, Dim);
-	JoinStatusText->SetWrapTextAt(500.f);
+	JoinStatusText = MenuText(WidgetTree, TEXT(""), 19, MenuDim);
+	JoinStatusText->SetAutoWrapText(true);
+	JoinStatusText->SetWrapTextAt(434.f);
 	JoinStatusText->SetVisibility(ESlateVisibility::Collapsed);
-	MenuUIRow(JoinPage, JoinStatusText, 4.f);
-	MenuUIRow(JoinPage, StudyUI::Text(WidgetTree, TEXT("同一局域网内直接加入，大小写和短横线均可忽略。"), 16, Dim), 6.f);
+	MenuUIRow(JoinPage, MenuUIWidthBox(WidgetTree, JoinStatusText, 434.f), 4.f);
+	UTextBlock* JoinHint = MenuText(WidgetTree, TEXT("同一局域网内直接加入，大小写和短横线均可忽略。"), 18, MenuDim);
+	JoinHint->SetAutoWrapText(true);
+	JoinHint->SetWrapTextAt(434.f);
+	MenuUIRow(JoinPage, MenuUIWidthBox(WidgetTree, JoinHint, 434.f), 8.f);
 	{
 		UButton* Btn = nullptr;
-		MenuUIRow(JoinPage, MakeButton(WidgetTree, TEXT("返回"), 240.f, 52.f, Btn, 22), 8.f);
-		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnBackClicked); }
+		MenuUIRow(JoinPage, MakeButton(WidgetTree, TEXT("‹  返回"), 240.f, 54.f, Btn, 23), 16.f);
+		Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnBackClicked);
 	}
 
-	// ---------------- 设置 / ESC 暂停页 ----------------
-	PausePage = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	PlaceCenter(Canvas, PausePage);
-	MenuUIRow(PausePage, StudyUI::Text(WidgetTree, TEXT("设  置"), 56, Gold, true), 0.f);
-	MenuUIRow(PausePage, StudyUI::Text(WidgetTree, TEXT("单人暂停；联机时钟与游玩继续，仅锁定本机操作"), 16, StudyUI::Theme().Muted), 2.f);
+	// Settings content is one compact scroll panel shared by menu and pause.
+	// Only the background and bottom exits depend on whether a match is active.
+	PausePage = WidgetTree->ConstructWidget<UVerticalBox>();
+	PlaceLeft(Canvas, PausePage, 70.f);
+	PageHeading(WidgetTree, PausePage, TEXT("设置"));
+	PauseHint = MenuText(WidgetTree, TEXT("单人暂停；联机时钟与游玩继续，仅锁定本机操作"), 18, MenuDim);
+	PauseHint->SetWrapTextAt(500.f);
+	MenuUIRow(PausePage, MenuUIWidthBox(WidgetTree, PauseHint, 500.f), 4.f);
+
+	UVerticalBox* Controls = WidgetTree->ConstructWidget<UVerticalBox>();
+	auto SliderRow = [this, Controls](const FString& Label, USlider*& Control, UTextBlock*& ValueText)
 	{
-		USpacer* GapPause = WidgetTree->ConstructWidget<USpacer>(USpacer::StaticClass());
-		GapPause->SetSize(FVector2D(0.f, 26.f));
-		MenuUIRow(PausePage, GapPause, 0.f);
-	}
+		UVerticalBox* Section = WidgetTree->ConstructWidget<UVerticalBox>();
+		UHorizontalBox* Heading = WidgetTree->ConstructWidget<UHorizontalBox>();
+		UTextBlock* Name = MenuText(WidgetTree, Label, 23, MenuPaper, true);
+		if (UHorizontalBoxSlot* S = Heading->AddChildToHorizontalBox(Name))
+		{
+			S->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+			S->SetVerticalAlignment(VAlign_Center);
+		}
+		ValueText = MenuText(WidgetTree, TEXT("100%"), 22, MenuGold, true);
+		if (UHorizontalBoxSlot* S = Heading->AddChildToHorizontalBox(ValueText)) { S->SetVerticalAlignment(VAlign_Center); }
+		MenuUIRow(Section, MenuUIWidthBox(WidgetTree, Heading, 458.f), 2.f);
+		Control = WidgetTree->ConstructWidget<USlider>();
+		Control->SetSliderBarColor(FLinearColor(FColor(138, 117, 86)));
+		Control->SetSliderHandleColor(MenuGold);
+		MenuUIRow(Section, MenuUISizeBox(WidgetTree, Control, 458.f, 34.f), 3.f);
+		MenuUIRow(Controls, Section, 8.f);
+	};
 	{
-		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-		VolumeSlider = WidgetTree->ConstructWidget<USlider>(USlider::StaticClass());
-		StudyUI::Slider(VolumeSlider);
+		USlider* Slider = nullptr; UTextBlock* Value = nullptr;
+		SliderRow(TEXT("主音量"), Slider, Value);
+		VolumeSlider = Slider; VolumeValueText = Value;
 		VolumeSlider->SetMinValue(0.f);
 		VolumeSlider->SetMaxValue(1.f);
 		VolumeSlider->SetStepSize(0.01f);
 		VolumeSlider->SetValue(0.7f);
 		VolumeSlider->OnValueChanged.AddDynamic(this, &UStudyMenuWidget::OnVolumeChanged);
-		VolumeValueText = StudyUI::Text(WidgetTree, TEXT("70%"), 24, Dim);
-
-		if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(MenuUIWidthBox(WidgetTree, StudyUI::Text(WidgetTree, TEXT("主音量"), 24, Dim), 150.f)))
-		{
-			S->SetVerticalAlignment(VAlign_Center);
-		}
-		if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(MenuUIWidthBox(WidgetTree, VolumeSlider, 320.f)))
-		{
-			S->SetVerticalAlignment(VAlign_Center);
-		}
-		if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(VolumeValueText))
-		{
-			S->SetVerticalAlignment(VAlign_Center);
-			S->SetPadding(FMargin(16.f, 0.f, 0.f, 0.f));
-		}
-		MenuUIRow(PausePage, Row, 12.f);
 	}
 	{
-		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-		HeadLightSlider = WidgetTree->ConstructWidget<USlider>(USlider::StaticClass());
-		StudyUI::Slider(HeadLightSlider);
+		USlider* Slider = nullptr; UTextBlock* Value = nullptr;
+		SliderRow(TEXT("头灯亮度"), Slider, Value);
+		HeadLightSlider = Slider; HeadLightValueText = Value;
 		HeadLightSlider->SetMinValue(0.f);
 		HeadLightSlider->SetMaxValue(UstudyGameInstance::MaxHeadLightScale);
 		HeadLightSlider->SetStepSize(0.05f);
 		HeadLightSlider->SetValue(1.f);
 		HeadLightSlider->OnValueChanged.AddDynamic(this, &UStudyMenuWidget::OnHeadLightChanged);
-		HeadLightValueText = StudyUI::Text(WidgetTree, TEXT("100%"), 24, Dim);
-
-		if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(MenuUIWidthBox(WidgetTree, StudyUI::Text(WidgetTree, TEXT("头灯亮度"), 24, Dim), 150.f)))
-		{
-			S->SetVerticalAlignment(VAlign_Center);
-		}
-		if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(MenuUIWidthBox(WidgetTree, HeadLightSlider, 320.f)))
-		{
-			S->SetVerticalAlignment(VAlign_Center);
-		}
-		if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(HeadLightValueText))
-		{
-			S->SetVerticalAlignment(VAlign_Center);
-			S->SetPadding(FMargin(16.f, 0.f, 0.f, 0.f));
-		}
-		MenuUIRow(PausePage, Row, 12.f);
 	}
 	{
-		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-		MouseLookSensitivitySlider = WidgetTree->ConstructWidget<USlider>(USlider::StaticClass());
-		StudyUI::Slider(MouseLookSensitivitySlider);
+		USlider* Slider = nullptr; UTextBlock* Value = nullptr;
+		SliderRow(TEXT("鼠标灵敏度"), Slider, Value);
+		MouseLookSensitivitySlider = Slider; MouseLookSensitivityValueText = Value;
 		MouseLookSensitivitySlider->SetMinValue(UstudyGameInstance::MinMouseLookSensitivity);
 		MouseLookSensitivitySlider->SetMaxValue(UstudyGameInstance::MaxMouseLookSensitivity);
 		MouseLookSensitivitySlider->SetStepSize(0.01f);
@@ -378,101 +529,65 @@ void UStudyMenuWidget::BuildLayout()
 		MouseLookSensitivitySlider->OnValueChanged.AddDynamic(this, &UStudyMenuWidget::OnMouseLookSensitivityChanged);
 		MouseLookSensitivitySlider->OnMouseCaptureEnd.AddDynamic(this, &UStudyMenuWidget::OnMouseLookSensitivityCommitted);
 		MouseLookSensitivitySlider->OnControllerCaptureEnd.AddDynamic(this, &UStudyMenuWidget::OnMouseLookSensitivityCommitted);
-		MouseLookSensitivityValueText = StudyUI::Text(WidgetTree, TEXT("100%"), 24, Dim);
-
-		if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(MenuUIWidthBox(WidgetTree, StudyUI::Text(WidgetTree, TEXT("鼠标灵敏度"), 24, Dim), 150.f)))
-		{
-			S->SetVerticalAlignment(VAlign_Center);
-		}
-		if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(MenuUIWidthBox(WidgetTree, MouseLookSensitivitySlider, 320.f)))
-		{
-			S->SetVerticalAlignment(VAlign_Center);
-		}
-		if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(MouseLookSensitivityValueText))
-		{
-			S->SetVerticalAlignment(VAlign_Center);
-			S->SetPadding(FMargin(16.f, 0.f, 0.f, 0.f));
-		}
-		MenuUIRow(PausePage, Row, 12.f);
 	}
 	{
-		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-		if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(MenuUIWidthBox(
-			WidgetTree, StudyUI::Text(WidgetTree, TEXT("语音模式"), 24, Dim), 150.f)))
-		{
-			S->SetVerticalAlignment(VAlign_Center);
-		}
+		MenuUIRow(Controls, MenuText(WidgetTree, TEXT("语音模式"), 23, MenuPaper, true), 5.f);
+		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
 		UButton* PushToTalk = nullptr;
 		UButton* OpenMic = nullptr;
-		Row->AddChildToHorizontalBox(MakeButton(WidgetTree, TEXT("按键说话"), 160.f, 46.f, PushToTalk, 19));
-		Row->AddChildToHorizontalBox(MakeButton(WidgetTree, TEXT("自由麦"), 160.f, 46.f, OpenMic, 19));
-		if (PushToTalk) { PushToTalk->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnVoicePushToTalkClicked); }
-		if (OpenMic) { OpenMic->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnVoiceOpenMicClicked); }
-		VoiceModeValueText = StudyUI::Text(WidgetTree, TEXT("按住 V 发言"), 19, Dim);
-		if (UHorizontalBoxSlot* S = Row->AddChildToHorizontalBox(VoiceModeValueText))
-		{
-			S->SetPadding(FMargin(16.f, 0.f, 0.f, 0.f));
-			S->SetVerticalAlignment(VAlign_Center);
-		}
-		MenuUIRow(PausePage, Row, 12.f);
-		UTextBlock* VoiceHint = StudyUI::Text(WidgetTree, TEXT("局内近距离语音：4 米内正常，24 米外静音；菜单或失焦自动关麦。"), 16, Dim);
-		VoiceHint->SetWrapTextAt(610.f);
-		MenuUIRow(PausePage, VoiceHint, 6.f);
+		Row->AddChildToHorizontalBox(MakeButton(WidgetTree, TEXT("按键说话"), 176.f, 44.f, PushToTalk, 21));
+		Row->AddChildToHorizontalBox(MakeButton(WidgetTree, TEXT("自由麦"), 144.f, 44.f, OpenMic, 21));
+		PushToTalk->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnVoicePushToTalkClicked);
+		OpenMic->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnVoiceOpenMicClicked);
+		MenuUIRow(Controls, Row, 3.f);
+		VoiceModeValueText = MenuText(WidgetTree, TEXT("按住 V 发言"), 20, MenuGold);
+		MenuUIRow(Controls, VoiceModeValueText, 3.f);
+		UTextBlock* VoiceHint = MenuText(WidgetTree, TEXT("局内近距离语音：4 米内正常，24 米外静音；菜单或失焦自动关麦。"), 17, MenuDim);
+		VoiceHint->SetAutoWrapText(true);
+		VoiceHint->SetWrapTextAt(458.f);
+		MenuUIRow(Controls, MenuUIWidthBox(WidgetTree, VoiceHint, 458.f), 4.f);
 	}
-	{
-		USpacer* Gap = WidgetTree->ConstructWidget<USpacer>(USpacer::StaticClass());
-		Gap->SetSize(FVector2D(0.f, 22.f));
-		MenuUIRow(PausePage, Gap, 0.f);
-	}
+	UScrollBox* SettingsScroll = WidgetTree->ConstructWidget<UScrollBox>();
+	MenuScrollStyle(SettingsScroll);
+	SettingsScroll->SetScrollBarVisibility(ESlateVisibility::Visible);
+	SettingsScroll->AddChild(Controls);
+	MenuUIRow(PausePage, ReadingPanel(WidgetTree, MenuUISizeBox(WidgetTree, SettingsScroll, 486.f, 425.f)), 6.f);
 	{
 		UButton* Btn = nullptr;
-		UHorizontalBox* Buttons = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-		USizeBox* Box = MakeButton(WidgetTree, TEXT("继续游戏"), 250.f, 58.f, Btn, 24, EStudyButtonStyle::Primary);
-		SettingsBackText = Btn ? Cast<UTextBlock>(Btn->GetChildAt(0)) : nullptr;
-		Buttons->AddChildToHorizontalBox(Box);
-		if (Btn) { Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnResumeClicked); }
+		MenuUIRow(PausePage, MakeButton(WidgetTree, TEXT("继续游戏"), 300.f, 55.f, Btn, 25), 4.f);
+		InitialButtons.Add(EStudyMenuPage::Settings, Btn);
+		SettingsBackText = Cast<UTextBlock>(Btn->GetChildAt(0));
+		Btn->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnResumeClicked);
 		UButton* LeaveButton = nullptr;
-		ReturnMainButtonBox = MakeButton(WidgetTree, TEXT("返回主菜单"), 250.f, 58.f, LeaveButton, 24, EStudyButtonStyle::Secondary);
-		if (UHorizontalBoxSlot* LeaveSlot = Buttons->AddChildToHorizontalBox(ReturnMainButtonBox))
-		{
-			LeaveSlot->SetPadding(FMargin(14.f, 0.f, 0.f, 0.f));
-		}
-		if (LeaveButton) { LeaveButton->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnRequestReturnMainClicked); }
-		MenuUIRow(PausePage, Buttons);
+		ReturnMainButtonBox = MakeButton(WidgetTree, TEXT("返回主菜单"), 300.f, 55.f, LeaveButton, 25);
+		MenuUIRow(PausePage, ReturnMainButtonBox, 4.f);
+		LeaveButton->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnRequestReturnMainClicked);
 	}
 
-	// Leaving an active match is deliberate. Use the same centered, dark menu
-	// style for a one-step confirmation instead of discarding a run on a misclick.
-	ReturnConfirmPage = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	PlaceCenter(Canvas, ReturnConfirmPage);
-	MenuUIRow(ReturnConfirmPage, StudyUI::Text(WidgetTree, TEXT("返 回 主 菜 单？"), 40, Gold, true), 12.f);
-	ReturnConfirmBody = StudyUI::Text(WidgetTree, TEXT(""), 22, StudyUI::Theme().Text);
-	ReturnConfirmBody->SetWrapTextAt(590.f);
-	ReturnConfirmBody->SetJustification(ETextJustify::Center);
-	MenuUIRow(ReturnConfirmPage, MenuUIWidthBox(WidgetTree, ReturnConfirmBody, 590.f), 12.f);
+	ReturnConfirmPage = WidgetTree->ConstructWidget<UVerticalBox>();
+	PlaceLeft(Canvas, ReturnConfirmPage);
+	PageHeading(WidgetTree, ReturnConfirmPage, TEXT("返回主菜单？"));
+	ReturnConfirmBody = MenuText(WidgetTree, TEXT(""), 23, MenuPaper);
+	ReturnConfirmBody->SetAutoWrapText(true);
+	ReturnConfirmBody->SetWrapTextAt(442.f);
+	MenuUIRow(ReturnConfirmPage, ReadingPanel(WidgetTree, MenuUIWidthBox(WidgetTree, ReturnConfirmBody, 450.f)), 8.f);
 	{
-		UHorizontalBox* Buttons = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 		UButton* CancelButton = nullptr;
-		Buttons->AddChildToHorizontalBox(MakeButton(WidgetTree, TEXT("取消"), 220.f, 56.f, CancelButton, 24));
-		if (CancelButton) { CancelButton->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnBackClicked); }
+		MenuUIRow(ReturnConfirmPage, MakeButton(WidgetTree, TEXT("取消，继续游戏"), NavWidth, 59.f, CancelButton, 25), 8.f);
+		InitialButtons.Add(EStudyMenuPage::ReturnConfirm, CancelButton);
+		CancelButton->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnBackClicked);
 		UButton* LeaveButton = nullptr;
-		USizeBox* LeaveBox = MakeButton(WidgetTree, TEXT("确认返回"), 220.f, 56.f, LeaveButton, 24, EStudyButtonStyle::Danger);
+		MenuUIRow(ReturnConfirmPage, MakeButton(WidgetTree, TEXT("确认返回主菜单"), NavWidth, 59.f, LeaveButton, 25, EStudyButtonStyle::Danger), 8.f);
 		ConfirmReturnButton = LeaveButton;
-		if (UHorizontalBoxSlot* LeaveSlot = Buttons->AddChildToHorizontalBox(LeaveBox))
-		{
-			LeaveSlot->SetPadding(FMargin(14.f, 0.f, 0.f, 0.f));
-		}
-		if (LeaveButton) { LeaveButton->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnConfirmReturnMainClicked); }
-		MenuUIRow(ReturnConfirmPage, Buttons, 18.f);
+		LeaveButton->OnClicked.AddDynamic(this, &UStudyMenuWidget::OnConfirmReturnMainClicked);
 	}
 
-	MainPage->SetVisibility(ESlateVisibility::Collapsed);
-	ModePage->SetVisibility(ESlateVisibility::Collapsed);
-	HelpPage->SetVisibility(ESlateVisibility::Collapsed);
-	MultiplayerPage->SetVisibility(ESlateVisibility::Collapsed);
-	JoinPage->SetVisibility(ESlateVisibility::Collapsed);
-	PausePage->SetVisibility(ESlateVisibility::Collapsed);
-	ReturnConfirmPage->SetVisibility(ESlateVisibility::Collapsed);
+	MenuButtons.Reset();
+	WidgetTree->ForEachWidget([this](UWidget* Widget)
+	{
+		if (UButton* Button = Cast<UButton>(Widget)) { MenuButtons.Add(Button); }
+	});
+	ApplyPagePresentation(EStudyMenuPage::None, true);
 }
 
 // ---------------- 生命周期 ----------------
@@ -601,6 +716,102 @@ void UStudyMenuWidget::TogglePauseMenu()
 	ShowPauseMenu();
 }
 
+void UStudyMenuWidget::ApplyPagePresentation(EStudyMenuPage Page, bool bFromMain)
+{
+	if (MainPage) { MainPage->SetVisibility(Page == EStudyMenuPage::Main ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
+	if (ModePage) { ModePage->SetVisibility(Page == EStudyMenuPage::ModeSelect ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
+	if (HelpPage) { HelpPage->SetVisibility(Page == EStudyMenuPage::Help ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
+	if (MultiplayerPage) { MultiplayerPage->SetVisibility(Page == EStudyMenuPage::Multiplayer ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
+	if (JoinPage) { JoinPage->SetVisibility(Page == EStudyMenuPage::JoinGame ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
+	if (PausePage) { PausePage->SetVisibility(Page == EStudyMenuPage::Settings ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
+	if (ReturnConfirmPage) { ReturnConfirmPage->SetVisibility(Page == EStudyMenuPage::ReturnConfirm ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
+	if (ReturnMainButtonBox)
+	{
+		ReturnMainButtonBox->SetVisibility(Page == EStudyMenuPage::Settings && !bFromMain
+			? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	}
+	if (PauseHint)
+	{
+		PauseHint->SetText(FText::FromString(bFromMain
+			? TEXT("音量、头灯、鼠标与语音")
+			: TEXT("单人暂停；联机继续，仅锁定本机操作")));
+	}
+	if (SettingsBackText) { SettingsBackText->SetText(FText::FromString(bFromMain ? TEXT("‹  返回") : TEXT("继续游戏"))); }
+
+	const bool bPauseStyle = ((Page == EStudyMenuPage::Settings || Page == EStudyMenuPage::ReturnConfirm) && !bFromMain);
+	if (MenuBackgroundFrame)
+	{
+		MenuBackgroundFrame->SetVisibility(bPauseStyle ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
+	if (RootBorder)
+	{
+		// No menu camp in a live match. Keep its current scene visible through
+		// the same warm-dark overlay and compact reading panel.
+		RootBorder->SetBrushColor(StudyUI::WithOpacity(FLinearColor(FColor(23, 19, 15)), bPauseStyle ? .68f : 1.f));
+	}
+	if (const TWeakObjectPtr<UButton>* Default = InitialButtons.Find(Page))
+	{
+		HighlightMenuButton(Default->Get());
+	}
+	else { HighlightMenuButton(nullptr); }
+}
+
+void UStudyMenuWidget::HighlightMenuButton(UButton* Button)
+{
+	if (HighlightedButton.Get() == Button) { return; }
+	if (UButton* Previous = HighlightedButton.Get())
+	{
+		FButtonStyle Style = Previous->GetStyle();
+		Style.SetNormal(MenuIdleBrush());
+		Previous->SetStyle(Style);
+	}
+	HighlightedButton = Button;
+	if (Button)
+	{
+		FButtonStyle Style = Button->GetStyle();
+		Style.SetNormal(Style.Hovered);
+		Button->SetStyle(Style);
+	}
+}
+
+void UStudyMenuWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
+{
+	Super::NativeTick(MyGeometry, InDeltaTime);
+	if (!bMenuOpen) { return; }
+	UButton* Focused = nullptr;
+	for (const TWeakObjectPtr<UButton>& Candidate : MenuButtons)
+	{
+		UButton* Button = Candidate.Get();
+		if (!Button || !Button->GetIsEnabled()) { continue; }
+		if (Button->IsHovered())
+		{
+			HighlightMenuButton(Button);
+			return;
+		}
+		if (Button->HasKeyboardFocus()) { Focused = Button; }
+	}
+	HighlightMenuButton(Focused);
+}
+
+#if WITH_EDITOR
+void UStudyMenuWidget::PrepareEditorPreview(EStudyMenuPage Page, bool bFromMain)
+{
+	// Design-time render only; never touch a real owning PC or the game instance.
+	if (GetOwningPlayer()) { return; }
+	bSettingsFromMain = bFromMain;
+	bMenuOpen = true;
+	CurrentPage = Page;
+	TakeWidget();
+	if (ReturnConfirmBody && Page == EStudyMenuPage::ReturnConfirm)
+	{
+		ReturnConfirmBody->SetText(FText::FromString(TEXT("当前单人对局将结束。进度不会保存，下一次游戏将重新开始。")));
+	}
+	ApplyPagePresentation(Page, bFromMain);
+	UpdateLabels();
+	SetVisibility(ESlateVisibility::Visible);
+}
+#endif
+
 void UStudyMenuWidget::ShowPage(EStudyMenuPage Page)
 {
 	if (CurrentPage == EStudyMenuPage::Settings && Page != EStudyMenuPage::Settings)
@@ -615,24 +826,7 @@ void UStudyMenuWidget::ShowPage(EStudyMenuPage Page)
 	CurrentPage = Page;
 	SetVisibility(ESlateVisibility::Visible);
 
-	if (MainPage) { MainPage->SetVisibility(Page == EStudyMenuPage::Main ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
-	if (ModePage) { ModePage->SetVisibility(Page == EStudyMenuPage::ModeSelect ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
-	if (HelpPage) { HelpPage->SetVisibility(Page == EStudyMenuPage::Help ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
-	if (MultiplayerPage) { MultiplayerPage->SetVisibility(Page == EStudyMenuPage::Multiplayer ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
-	if (JoinPage) { JoinPage->SetVisibility(Page == EStudyMenuPage::JoinGame ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
-	if (PausePage) { PausePage->SetVisibility(Page == EStudyMenuPage::Settings ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
-	if (ReturnConfirmPage) { ReturnConfirmPage->SetVisibility(Page == EStudyMenuPage::ReturnConfirm ? ESlateVisibility::Visible : ESlateVisibility::Collapsed); }
-	if (ReturnMainButtonBox)
-	{
-		ReturnMainButtonBox->SetVisibility(Page == EStudyMenuPage::Settings && !bSettingsFromMain
-			? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-	}
-
-	const bool bPauseStyle = ((Page == EStudyMenuPage::Settings || Page == EStudyMenuPage::ReturnConfirm) && !bSettingsFromMain);
-	if (RootBorder)
-	{
-		RootBorder->SetBrushColor(StudyUI::WithOpacity(StudyUI::Theme().Canvas, bPauseStyle ? 0.62f : 1.f));
-	}
+	ApplyPagePresentation(Page, bSettingsFromMain);
 
 	if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>())
 	{
@@ -662,6 +856,11 @@ void UStudyMenuWidget::ShowPage(EStudyMenuPage Page)
 		UGameplayStatics::SetGamePaused(this, true);
 	}
 	if (Page == EStudyMenuPage::JoinGame && JoinCodeBox) { JoinCodeBox->SetKeyboardFocus(); }
+	else if (const TWeakObjectPtr<UButton>* Default = InitialButtons.Find(Page))
+	{
+		if (UButton* Button = Default->Get(); Button && Button->GetIsEnabled()) { Button->SetKeyboardFocus(); }
+		else { SetKeyboardFocus(); }
+	}
 	else { SetKeyboardFocus(); }
 	UE_LOG(LogTemp, Log, TEXT("[Menu] 页面 -> %s | 设置来自主菜单=%d"), PageName(Page), bSettingsFromMain ? 1 : 0);
 }
@@ -676,7 +875,7 @@ void UStudyMenuWidget::GoBack()
 		ShowPage(EStudyMenuPage::Main);
 		break;
 	case EStudyMenuPage::Multiplayer:
-		ShowPage(EStudyMenuPage::ModeSelect);
+		ShowPage(bMultiplayerFromModeSelect ? EStudyMenuPage::ModeSelect : EStudyMenuPage::Main);
 		break;
 	case EStudyMenuPage::JoinGame:
 		if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>())
@@ -775,7 +974,7 @@ void UStudyMenuWidget::UpdateLabels()
 	}
 	if (SettingsBackText && CurrentPage == EStudyMenuPage::Settings)
 	{
-		SettingsBackText->SetText(FText::FromString(bSettingsFromMain ? TEXT("返回") : TEXT("继续游戏")));
+		SettingsBackText->SetText(FText::FromString(bSettingsFromMain ? TEXT("‹  返回") : TEXT("继续游戏")));
 	}
 }
 
@@ -899,6 +1098,9 @@ void UStudyMenuWidget::RefreshIdentityControls()
 
 void UStudyMenuWidget::OnSinglePlayerClicked()
 {
+	// The direct main-page entry still commits the identity, exactly as the
+	// previous "start game" entry did before selecting a mode.
+	if (CurrentPage == EStudyMenuPage::Main && PlayerNameBox) { OnNameCommitted(PlayerNameBox->GetText(), ETextCommit::Default); }
 	// 单人游戏：保留原来的单机 GameMode、GameInstance 和三个 AI 对手。
 	if (UstudyGameInstance* GI = GetGameInstance<UstudyGameInstance>())
 	{
@@ -917,6 +1119,8 @@ void UStudyMenuWidget::OnSinglePlayerClicked()
 
 void UStudyMenuWidget::OnMultiplayerClicked()
 {
+	if (CurrentPage == EStudyMenuPage::Main && PlayerNameBox) { OnNameCommitted(PlayerNameBox->GetText(), ETextCommit::Default); }
+	bMultiplayerFromModeSelect = CurrentPage == EStudyMenuPage::ModeSelect;
 	ShowPage(EStudyMenuPage::Multiplayer);
 }
 

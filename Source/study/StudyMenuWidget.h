@@ -13,6 +13,7 @@ class UTextBlock;
 class UVerticalBox;
 class USlider;
 class USizeBox;
+class UScaleBox;
 
 /** 主菜单当前显示的页。 */
 enum class EStudyMenuPage : uint8
@@ -59,9 +60,15 @@ public:
 	/** 把当前的音量 / 头灯亮度应用到游戏。 */
 	void ApplySettings();
 
+#if WITH_EDITOR
+	/** Pure transient menu presentation for editor-only UMG image rendering. */
+	void PrepareEditorPreview(EStudyMenuPage Page, bool bFromMain = true);
+#endif
+
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
+	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 	virtual FReply NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
 
 	UFUNCTION() void OnStartClicked();
@@ -91,6 +98,8 @@ protected:
 
 	void BuildLayout();
 	void ShowPage(EStudyMenuPage Page);
+	void ApplyPagePresentation(EStudyMenuPage Page, bool bFromMain);
+	void HighlightMenuButton(UButton* Button);
 	void GoBack();
 	void SetInputLocked(bool bLocked);
 	void UpdateLabels();
@@ -102,6 +111,11 @@ protected:
 
 	/** 整块黑底（主菜单系列页不透明 / ESC 设置页半透明）。 */
 	UPROPERTY() TObjectPtr<UBorder> RootBorder;
+	UPROPERTY() TObjectPtr<UScaleBox> MenuBackgroundFrame;
+	UPROPERTY() TObjectPtr<UTextBlock> PauseHint;
+	TArray<TWeakObjectPtr<UButton>> MenuButtons;
+	TMap<EStudyMenuPage, TWeakObjectPtr<UButton>> InitialButtons;
+	TWeakObjectPtr<UButton> HighlightedButton;
 
 	UPROPERTY() TObjectPtr<UVerticalBox> MainPage;
 	UPROPERTY() TObjectPtr<UEditableTextBox> PlayerNameBox;
@@ -130,6 +144,7 @@ protected:
 	UPROPERTY() TObjectPtr<UButton> JoinButton;
 	UPROPERTY() TObjectPtr<UTextBlock> JoinStatusText;
 
+	bool bMultiplayerFromModeSelect = false;
 	bool bHostCreating = false;
 	bool bUpdatingJoinCode = false;
 	bool bMenuInputLockApplied = false;

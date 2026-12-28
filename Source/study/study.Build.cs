@@ -45,7 +45,11 @@ public class study : ModuleRules
 			PrivateDependencyModuleNames.AddRange(new string[] {
 				"UnrealEd",
 				"GeometryScriptingCore",
-				"GeometryScriptingEditor"
+				"GeometryScriptingEditor",
+				"RenderCore",
+				"SlateRHIRenderer",
+				"RHI",
+				"ImageCore"
 			});
 		}
 
